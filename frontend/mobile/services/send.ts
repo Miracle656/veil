@@ -21,11 +21,12 @@ import { buildInTime } from '../lib/networkTime';
 import { WRONG_PLATFORM_ERROR_MESSAGE, fetchContractOrigin, isFirstSpend, isWebOrigin, markFirstSpendCompleted } from '../lib/platformLimitation';
 import { resolveRequestedAsset } from '../lib/requestedAsset';
 import { buildStellarMemo, parseSep7Uri, validateMemo } from '../lib/sep7';
-import { getWalletAddress } from '../lib/walletStore';
+import { getPasskeyId, getWalletAddress } from '../lib/walletStore';
 import { inDoubt, rememberPaid, settlePaid } from '../shared/lib/depositsPaid';
 import { asDepositAsset, issuerOf } from '../shared/lib/depositToPay';
 import { freeForCall, inclusionFee } from '../shared/lib/fees';
 import { isHorizonNotFound, loadPayingAccount } from '../shared/lib/horizonError';
+import { NETWORKS } from '../shared/lib/network';
 import { requirePasskey } from '../shared/lib/passkeyAuth';
 import { getFeePayerKeypair } from '../shared/lib/passkeySigner';
 import { signAndSubmitSorobanXdr } from '../shared/lib/sorobanTx';
@@ -36,7 +37,7 @@ import { TX_VALID_SECONDS, applyTxDeadline } from '../shared/lib/txValidity';
 import { balanceUnits, freeXlm, type HorizonAccount } from '../shared/lib/yield/spending';
 import { formatUnits, parseUnits } from '../shared/lib/yield/units';
 import { act, type Ended, type Ticket, type Told } from './act';
-import { pay, quotePay, readPayable, settlePayment, toPay, type DepositRequest, type PayQuote } from './deposits';
+import { pay, quotePay, readPayable, settlePayment, toPay, type Payable, type PayQuote } from './deposits';
 import { readPrices } from './home';
 import { reading, ready, spendingAccount } from './read';
 import { NO_ANSWER, SOMETHING_WRONG, say } from './say';
@@ -190,7 +191,7 @@ export interface Recipient {
   /** name*domain, when that was typed. */
   name: string | null;
   /** For one with a number in it: all that its link says. */
-  request: DepositRequest | null;
+  request: Payable | null;
   /** The account or wallet that such an address pays. */
   behind: string | null;
 }
@@ -254,24 +255,29 @@ export async function readTo(text: string): Promise<To> {
   return typed.length >= 56 || /\s/.test(typed) ? { is: 'no', why: NOT_RIGHT } : { is: 'unfinished' };
 }
 
-const forAnother = (name: string) => `This request is for another network, and the app is on ${name === 'mainnet' ? 'mainnet' : 'the test network'} now.`;
+const ON = { mainnet: 'mainnet', testnet: 'the test network' };
 
-/** Why a link that names a network ("mainnet", "testnet") cannot be used now, or null when it names this one. */
-export async function forOtherNetwork(named: string): Promise<string | null> {
-  const { name } = await ready();
-  const meant = named.trim().toLowerCase();
-  return (meant === 'public' ? 'mainnet' : meant) === name ? null : forAnother(name);
+/** Why a request for the network with this passphrase, or of this name, cannot be paid on `network`, or null when it is for this one. The website says it in the same words. */
+function meantFor(named: string, { name, networkPassphrase }: { name: 'mainnet' | 'testnet'; networkPassphrase: string }): string | null {
+  const said = named.trim();
+  if (said === networkPassphrase) return null;
+  const word = said.toLowerCase();
+  if ((word === 'public' ? 'mainnet' : word) === name) return null;
+  const other = name === 'mainnet' ? 'testnet' : 'mainnet';
+  const meant = said === NETWORKS[other].networkPassphrase || word === other || (word === 'public' && other === 'mainnet') ? ON[other] : 'another network';
+  return `This request is for ${meant}, and your wallet is on ${ON[name]} now.`;
 }
+
+/** The same for the network that the wallet is on now. */
+export const forOtherNetwork = async (named: string): Promise<string | null> => meantFor(named, await ready());
 
 /** A payment request of SEP-7: web+stellar:pay?destination=…. All of it is taken, or none. */
 async function readRequest(uri: string): Promise<To> {
   const said = parseSep7Uri(uri);
   if (!said?.destination) return { is: 'no', why: 'This code is not a payment request that Veil can read.' };
-  const { name, networkPassphrase } = await ready();
-  const meant = /[?&]network_passphrase=([^&]*)/.exec(uri)?.[1];
-  if (meant && decodeURIComponent(meant.replace(/\+/g, ' ')) !== networkPassphrase) {
-    return { is: 'no', why: forAnother(name) };
-  }
+  const named = /[?&]network_passphrase=([^&]*)/.exec(uri)?.[1];
+  const elsewhere = named ? await forOtherNetwork(decodeURIComponent(named.replace(/\+/g, ' '))) : null;
+  if (elsewhere) return { is: 'no', why: elsewhere };
   const read = await readTo(said.destination);
   if (read.is !== 'ready') return { is: 'no', why: NOT_RIGHT };
   return withAsked(read, { amount: said.amount, code: said.assetCode, issuer: said.assetIssuer, memo: said.memo, memoType: said.memoType });
@@ -325,6 +331,8 @@ export interface SendQuote extends Ticket {
   /** For an address with a number in it. */
   numbered: PayQuote | null;
   wallet: string | null;
+  /** Whether a passkey is asked for. A test wallet can have none, and is signed for by its key alone. */
+  passkey: boolean;
 }
 
 export type Quoted = { ok: true; quote: SendQuote } | { ok: false; why: string; /** This much of the coin has to be moved from the wallet first. */ move?: bigint; /** It cannot be paid without a memo. */ memo?: true };
@@ -391,6 +399,8 @@ export function quoteSend({ now, coin, typed, to, memo }: { now: SendNow; coin: 
       opens,
       note: together(earlier, mine ? 'This address is your own. The money goes out and comes straight back, so only the network fee is spent.' : opens ? 'This account is not on Stellar yet. Your payment opens it.' : null),
       numbered: null,
+      // When it cannot be read, the button promises the question rather than none.
+      passkey: (await getPasskeyId().catch(() => 'unread')) !== null,
     };
     if (to.kind === 'numbered') {
       const numbered = await quotePay({ request: to.request!, asset, typed });

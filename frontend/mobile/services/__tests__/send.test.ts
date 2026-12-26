@@ -73,7 +73,7 @@ describe('to whom', () => {
     expect(await readTo(`web+stellar:pay?destination=${other}&amount=2.5&memo=77&memo_type=MEMO_ID`)).toMatchObject({ is: 'ready', asked: { amount: '2.5', memo: { text: '77', type: 'id' } } });
     expect(await readTo(`web+stellar:pay?destination=${other}&asset_code=USDC`)).toMatchObject({ is: 'no', why: expect.stringContaining('who issued it') });
     expect(await readTo(`web+stellar:pay?destination=${numbered}&memo=77`)).toMatchObject({ is: 'no', why: expect.stringContaining('takes no memo') });
-    expect(await readTo(`web+stellar:pay?destination=${other}&network_passphrase=Public+Global+Stellar+Network+%3B+September+2015`)).toMatchObject({ is: 'no', why: expect.stringContaining('another network') });
+    expect(await readTo(`web+stellar:pay?destination=${other}&network_passphrase=Public+Global+Stellar+Network+%3B+September+2015`)).toMatchObject({ is: 'no', why: 'This request is for mainnet, and your wallet is on the test network now.' });
   });
   it('looks a name up, and says when there is none or no answer', async () => {
     mockLookup.mockResolvedValueOnce({ status: 'resolved', accountId: other });
@@ -101,7 +101,7 @@ describe('to whom', () => {
 describe('out of the wallet', () => {
   const quote = (): SendQuote => ({
     network: 'testnet', account: mockKey.publicKey(), wallet: mockWallet, to: { address: other, kind: 'account', name: null, request: null, behind: null },
-    asset: { code: 'XLM', issuer: null }, amount: units(20), memo: null, from: 'wallet', fee: '', keeps: 0n, opens: false, note: null, numbered: null,
+    asset: { code: 'XLM', issuer: null }, amount: units(20), memo: null, from: 'wallet', fee: '', keeps: 0n, opens: false, note: null, numbered: null, passkey: true,
   });
   const HASH = 'ab'.repeat(32);
   const deploy = jest.fn();

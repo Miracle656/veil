@@ -9,18 +9,20 @@ jest.mock('expo-router', () => {
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => true), getStringAsync: async () => mockPasted }));
 jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
 jest.mock('../../../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 jest.mock('../../../hooks/useNetwork', () => ({ useNetwork: () => ({ networkName: mockNetwork }) }));
 jest.mock('../../../hooks/useTheme', () => ({ useTheme: () => ({ isDark: true }) }));
 jest.mock('../../../services/OnNetwork', () => ({ OnNetwork: ({ children }: { children: (n: string) => unknown }) => children(mockNetwork) }));
 const mockRead = jest.fn();
 const mockBring = jest.fn();
+const mockFindSent = jest.fn();
 const mockForget = jest.fn(async (_hash: string) => undefined);
 const mockTurnOn = jest.fn();
 jest.mock('../../../services/crossChain', () => ({
   ...jest.requireActual('../../../services/crossChain'),
   readRoutes: () => mockRead(),
+  findSent: (...args: unknown[]) => mockFindSent(...args),
   bringIn: (...args: unknown[]) => mockBring(...args),
   forgetTransfer: (hash: string) => mockForget(hash),
   turnUsdcOn: (...args: unknown[]) => mockTurnOn(...args),
@@ -34,7 +36,7 @@ import { OtherChains } from '../OtherChains';
 const HASH = `0x${'7349296e'.repeat(8)}`;
 const ME = 'GA4DQQI3PKY6EDNRSD7BEF7WOIQ5KBCXA62N4V5YANCKCGSWK5PIJCQE';
 const routes: Route[] = sourceChains('testnet').map((chain) => ({ chain, fastFeeBps: chain.fast ? 1.3 : null }));
-const now = (over: object = {}) => ({ routes, why: null, lands: { address: ME, kind: 'spending' }, unfinished: [], ...over });
+const now = (over: object = {}) => ({ routes, why: null, lands: { address: ME, kind: 'spending' }, limits: null, unfinished: [], ...over });
 const arrived = (over: object = {}) => ({ is: 'arrived', now: true, usdc: '15.000001', to: ME, mine: true, hash: 'ab', link: 'https://x', ...over });
 
 let tree: Tree | null = null;
@@ -74,7 +76,7 @@ beforeEach(() => {
   forgetReads();
   mockNetwork = 'testnet';
   mockPasted = '';
-  for (const mock of [mockRead, mockBring, mockForget, mockTurnOn]) mock.mockReset();
+  for (const mock of [mockRead, mockBring, mockForget, mockTurnOn, mockFindSent]) mock.mockReset();
   mockForget.mockResolvedValue(undefined);
   mockRead.mockResolvedValue(now());
 });
@@ -192,12 +194,50 @@ it('offers to turn USDC on when the spending account cannot take it', async () =
   expect(byId(tree!, 'lands-needs')).toBeUndefined();
 });
 
-it('with real money it says that it is closed, and reads nothing', async () => {
+it('with real money it says which chain, how much at a time, and which address to look for on the computer', async () => {
   mockNetwork = 'mainnet';
+  const base = sourceChains('mainnet').filter(({ name }) => name === 'Base').map((chain) => ({ chain, fastFeeBps: 1.3 }));
+  mockRead.mockResolvedValue(now({ routes: base, limits: { least: '1', most: '100' } }));
   await show();
-  expect(words()).toContain('works in the app on testnet only for now');
-  expect(byId(tree!, 'sent-already')).toBeUndefined();
-  expect(mockRead).not.toHaveBeenCalled();
+  expect(words()).toContain('From | Base | For 1 USDC you get');
+  expect(words()).toContain('At a time | 1 to 100 USDC');
+  expect(words()).toContain('It is real money. Before you send, see that the computer shows this address:');
+  expect(byId(tree!, 'chains-lands')).toBeDefined();
+  expect(byId(tree!, 'sent-already')!.props.accessibilityState.disabled).toBe(false);
+});
+
+it('says what else the spending account needs, with nothing to press that would not help', async () => {
+  mockRead.mockResolvedValueOnce(now({ lands: { address: 'CWALLET', kind: 'wallet', needs: 'no-account' }, limits: { least: '1', most: '100' } }));
+  await show();
+  expect(words()).toContain('Your spending account is not on Stellar yet.');
+  expect(byId(tree!, 'turn-on')).toBeUndefined();
+});
+
+it('finds what an account sent, and brings in the one that is chosen', async () => {
+  const account = `0x${'12'.repeat(20)}`;
+  await show();
+  await does('sent-already');
+  type(account);
+  expect(words()).not.toContain('That is not a transaction.');
+  mockFindSent.mockResolvedValue({ found: [{ domain: 6, hash: HASH, usdc: '5', leftAt: new Date() }, { domain: 6, hash: `0x${'9'.repeat(64)}`, usdc: '7', leftAt: null }], since: null, all: true });
+  await does('find');
+  expect(mockFindSent).toHaveBeenCalledWith(6, account);
+  expect(mockBring).not.toHaveBeenCalled();
+  expect(words()).toContain('5 USDC');
+  mockBring.mockResolvedValue(arrived());
+  await does('found-0');
+  expect(mockBring.mock.calls[0][0]).toEqual({ domain: 6, hash: HASH });
+  expect(words()).toContain('It is here');
+});
+
+it('says when an account sent nothing, and that a bridge app may hide it', async () => {
+  await show();
+  await does('sent-already');
+  type(`0x${'34'.repeat(20)}`);
+  mockFindSent.mockResolvedValue({ found: [], since: new Date(2026, 11, 19), all: true });
+  await does('find');
+  expect(words()).toContain('That account sent nothing to this wallet since 19 December.');
+  expect(words()).toContain('bridge app');
 });
 
 it('stops asking when the screen is gone', async () => {

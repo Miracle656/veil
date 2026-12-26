@@ -34,7 +34,9 @@ const Server = Horizon.Server
 import { ContactPicker } from '@/components/ContactPicker'
 import { QrScanner } from '@/components/QrScanner'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
-import { readPaymentRequest, resolveRequestedAsset } from '@/lib/requestedAsset'
+import { ONE_IN_DOUBT, inDoubt, rememberPaid, settlePaid } from '@/lib/depositsPaid'
+import { noteCashOutPaid } from '@/lib/nairaOrders'
+import { forOtherNetwork, readPaymentRequest, resolveRequestedAsset } from '@/lib/requestedAsset'
 // #704: SEP-7 URIs may declare the memo kind; it is parsed alongside the
 // memo so the submit path builds the right Stellar Memo instead of assuming
 // text.
@@ -62,7 +64,7 @@ import { assembleCall, signCall } from '@veil/testnet-fees'
 import { submitClassic } from '@/lib/submitClassic'
 import { notSent } from '@/lib/txFailed'
 import { sendAndWait } from '@/lib/walletInvoke'
-import { LOOK_LIMIT_MS, UNCONFIRMED_MESSAGE, UnconfirmedTransactionError, withTimeLimit } from '@/lib/txUnconfirmed'
+import { LOOK_LIMIT_MS, UnconfirmedTransactionError, withTimeLimit } from '@/lib/txUnconfirmed'
 import { TX_VALID_SECONDS, applyTxDeadline } from '@/lib/txValidity'
 import { fetchPrices } from '@/lib/fetchPrice'
 import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
@@ -279,6 +281,8 @@ function SendPage() {
       setMemo(q.get('memo') ?? '')
       return
     }
+    const other = forOtherNetwork(q.get('network'), getNetworkName())
+    if (other) { setRequestError(other); return }
     const code = q.get('asset') ?? undefined
     const issuer = q.get('issuer') ?? undefined
     if (code || issuer) {
@@ -506,7 +510,8 @@ function SendPage() {
   const deposit = useMemo(() => readDepositAddress(destination), [destination])
   const depositRequest = depositAsked?.address === destination ? depositAsked : null
   /** What this browser sent to it a moment ago, and what had come in for the link before. */
-  const paidBefore = useDepositsPaid(deposit?.ok && step !== 'signing' ? deposit.address : null, getNetworkName())
+  const paidAddress = deposit ? (deposit.ok ? deposit.address : null) : destination.length === 56 ? destination : null
+  const paidBefore = useDepositsPaid(step !== 'signing' ? paidAddress : null, getNetworkName())
   const doubt = paidBefore.find(({ is }) => is === 'sent') ?? null
   /** One that went through, where money is real: perhaps in another tab, while this one stood open. */
   const justPaid = (onDeposits().realMoney && paidBefore.find(({ is }) => is === 'landed')) || null
@@ -551,16 +556,22 @@ function SendPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [already])
 
+  // One that was in doubt and went through is written to its cash-out as well.
+  useEffect(() => {
+    const landed = paidBefore.find(({ is }) => is === 'landed')
+    if (landed) noteCashOutPaid(landed.address, landed.hash)
+  }, [paidBefore])
+
   // The one that was in doubt is found, or can no longer go through.
   useEffect(() => {
-    if (step !== 'unconfirmed' || !reviewed || !txHash) return
+    if (step !== 'unconfirmed' || !txHash) return
     const it = paidBefore.find(({ hash }) => hash === txHash)
     if (it?.is === 'landed') setStep('done')
     if (it?.is === 'gone') {
       setErrorMsg(`${onDeposits().name} did not take this payment, and it can no longer go through. Nothing was paid.`)
       setStep('error')
     }
-  }, [step, reviewed, txHash, paidBefore])
+  }, [step, txHash, paidBefore])
 
   /** What the spending account lacks for the fee, where that is said before the passkey: the XLM it has free, or null when it has enough. */
   const freeXlm = Number(assets.find((a) => a.code === 'XLM' && !a.issuer)?.spendable ?? 0)
@@ -843,6 +854,13 @@ function SendPage() {
       link.spent()
       setTxHash(hash)
     }
+    /** The same for an address without a number: this browser keeps it until it is known what became of it. */
+    let kept: string | null = null
+    const keeping = (hash: string, tx: { timeBounds?: { maxTime: string } | null }) => {
+      sending(hash)
+      rememberPaid({ network: network.name, address: destination, asset: selectedAsset?.code ?? 'XLM', amount: unitsOf(amount)!, hash, until: Number(tx.timeBounds?.maxTime) || Math.floor(Date.now() / 1000) + TX_VALID_SECONDS })
+      kept = hash
+    }
     setTxHash(null)
     setStep('signing')
     setErrorMsg(null)
@@ -896,7 +914,7 @@ function SendPage() {
         const payment = { network: on, address, amount: units, key: feePayerKp, known, onSending: sending }
         let hash: string
         if (behindAddress(address)?.kind === 'account') {
-          // A pay link is Veil's own, and the trial of those can end in another tab.
+          // A pay link is Veil's own, and is paid where those are open.
           if (reviewed.asked && !depositsAreOpen(on)) throw new Error(`${DEPOSITS_CLOSED} Nothing was paid.`)
           hash = await paySpendingAddress({ ...payment, asset, veilFee: veilFee ?? null })
         } else {
@@ -906,6 +924,8 @@ function SendPage() {
         }
         setTxHash(hash)
         // The spending account paid. The wallet's own contract signed nothing, so nothing was linked to this website.
+      } else if (inDoubt(destination, network.name)) {
+        throw new Error(ONE_IN_DOUBT)
       } else if (destination.startsWith('G') && destination.length === 56) {
         const account = await loadPayingAccount(() => horizonServer.loadAccount(feePayerKp.publicKey()))
         const builder = new TransactionBuilder(account, {
@@ -942,7 +962,9 @@ function SendPage() {
         await applyTxDeadline(builder, horizonServer)
         const tx = builder.build()
         tx.sign(feePayerKp)
-        const hash = await submitClassic(horizonServer, tx, sending)
+        const hash = await submitClassic(horizonServer, tx, (hash) => keeping(hash, tx))
+        settlePaid(hash, 'landed')
+        noteCashOutPaid(destination, hash)
         setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
         markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))
@@ -950,9 +972,8 @@ function SendPage() {
         const rpcServer     = new SorobanRpc.Server(network.rpcUrl)
         const feePayerAcct  = await rpcServer.getAccount(feePayerKp.publicKey())
         const sacContract   = new Contract(selectedAsset?.contractId ?? getNativeAssetContractId())
-        const amountStroops = BigInt(Math.round(parseFloat(amount) * 10_000_000))
 
-        const tx = new TransactionBuilder(feePayerAcct, {
+        const builder = new TransactionBuilder(feePayerAcct, {
           fee: inclusionFee(),
           networkPassphrase: network.networkPassphrase,
         })
@@ -960,11 +981,11 @@ function SendPage() {
             'transfer',
             nativeToScVal(feePayerKp.publicKey(), { type: 'address' }),
             nativeToScVal(destination,            { type: 'address' }),
-            nativeToScVal(amountStroops,          { type: 'i128' }),
+            nativeToScVal(unitsOf(amount)!,       { type: 'i128' }),
           ))
           // No memo: Stellar takes none here, and the form says so (memoProblem).
-          .setTimeout(TX_VALID_SECONDS)
-          .build()
+        await applyTxDeadline(builder, horizonServer)
+        const tx = builder.build()
 
         const sim = await rpcServer.simulateTransaction(tx)
         if (SorobanRpc.Api.isSimulationError(sim)) {
@@ -972,7 +993,8 @@ function SendPage() {
         }
         const signed = signCall(assembleCall(tx, sim), feePayerKp)
 
-        const hash = await sendAndWait(rpcServer, signed, 'send', sending)
+        const hash = await sendAndWait(rpcServer, signed, 'send', (hash) => keeping(hash, tx))
+        settlePaid(hash, 'landed')
         setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
         markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))
@@ -986,6 +1008,7 @@ function SendPage() {
         setStep('unconfirmed')
         return
       }
+      if (kept) settlePaid(kept, 'gone')
       if (asked) writePending(asked)
       // Closing the passkey sheet (or letting it time out) puts the user back
       // on the form with their details intact. Nothing was submitted.
@@ -1359,7 +1382,7 @@ function SendPage() {
       unit={code}
       go={
         <>
-          <button type="button" className="btn-gold" onClick={handleSend} disabled={veilFee === undefined || (paying !== null && doubt !== null)}>
+          <button type="button" className="btn-gold" onClick={handleSend} disabled={veilFee === undefined || doubt !== null}>
             Confirm &amp; sign
           </button>
           <button type="button" className="btn-ghost" onClick={() => setStep('form')}>
@@ -1423,7 +1446,7 @@ function SendPage() {
           </div>
         )}
       </dl>
-      {paying && (doubt ? <OnItsWay doubt={doubt} /> : <JustPaid paid={justPaid} />)}
+      {doubt ? <OnItsWay doubt={doubt} /> : <JustPaid paid={justPaid} />}
       {ownAccount && paysTo && <PaysYourself to={paysTo} />}
       {paying && <Careful asked={paying.asked} already={already} pays={paying} />}
       {paying && setAside > 0 && (
@@ -1516,7 +1539,7 @@ function SendPage() {
     >
       <p className="veil-text">To {payee ?? <span className="veil-mono">{shortAddress(destination)}</span>}</p>
       <p role="status" className="veil-text">
-        {paying ? `${onDeposits().name} has not said yet whether it went through. Veil goes on looking, and says it here. Until then, do not pay it again.` : UNCONFIRMED_MESSAGE}
+        {onDeposits().name} has not said yet whether it went through. Veil goes on looking, and says it here. Until then, do not pay it again.
       </p>
       {txHash && <p><TxLink hash={txHash} /></p>}
       {payPageLink}

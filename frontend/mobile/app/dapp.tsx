@@ -47,7 +47,7 @@ import {
 } from '../lib/dappNavigation';
 import { getNetwork } from '../lib/network';
 import { hydrateOriginPermissions, isOriginPermissionGranted } from '../lib/permissions';
-import { hasAuthEntrySigner, signAuthEntryPayload, signXdrPayload } from '../lib/walletConnect';
+import { hasAuthEntrySigner, readAskedCall, signAuthEntryPayload, signXdrPayload } from '../lib/walletConnect';
 import { getWalletAddress } from '../lib/walletStore';
 
 type PendingExternal = { origin: string; url: string };
@@ -157,7 +157,8 @@ export default function DappBrowserScreen() {
       prompt,
       isGranted: isOriginPermissionGranted,
       getAddress: getWalletAddress,
-      signTransactionXdr: signXdrPayload,
+      readTransactionXdr: (xdr) => readAskedCall(xdr, false),
+      signTransactionXdr: (xdr, digest) => signXdrPayload(xdr, { connected: false, digest }),
       signAuthEntryXdr: signAuthEntryPayload,
       hasSigner: hasAuthEntrySigner,
       network: () => {

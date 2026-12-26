@@ -1,6 +1,7 @@
 # ADR 0014: Deposit addresses: the person's own wallet, not a shared contract
 
-Status: accepted, on testnet. Closed to the public on mainnet, where it is being tried.
+Status: accepted. Open to everybody on testnet and, since 26 December 2026, on mainnet for addresses
+on the spending account (M…).
 Date: 2026-12-23
 
 ## Decision
@@ -16,7 +17,8 @@ Five choices shape it:
    or an indexer.
 4. **The Stellar SDK is not given a W address.** Veil writes and reads that form
    itself.
-5. **Closed to the public on mainnet for now**, by one constant.
+5. **One constant opens and closes it on mainnet.** It is open to everybody there since
+   26 December 2026.
 6. **A payment is for one network, which is handed in.** What differs by network is in
    one file.
 
@@ -81,8 +83,6 @@ Five choices shape it:
 - **On mainnet the wallet that is paid is looked up first.** Real money only goes to a
   wallet that is on Stellar. On testnet an address works before that, which is part of what
   there is to try.
-- **The trial is in the browser, not in the link.** Otherwise whoever is sent a pay link
-  would be in it too.
 
 ### A public page that can pay
 
@@ -132,14 +132,16 @@ What else was decided with it:
 - **Prove who paid, or why.** Anybody can pay any number.
 - **Hide anything.** See [ADR 0006](0006-stealth-payments-veil-wallet.md) for
   payments that do.
-- **Send to a W address with real money, for the public.** Veil's own Send takes one on
-  mainnet only where the trial is on, and at most 10 XLM, USDC or EURC at a time.
+- **Send real money to a W address.** That kind is closed on mainnet.
 - **Match a payment from an asset's own issuer**, which Stellar records as a mint.
 
-## To open it on mainnet
+## Opened on mainnet
 
-Set `DEPOSITS_ON_MAINNET` in `frontend/wallet/lib/depositsOpen.ts` to true. The owner's
-page, the pay page and Send all go by it. Before that: pay one there with real money, and
-ask the RPC that is configured for mainnet how many ledgers of events it keeps. After it,
-think again about the limit for one payment (`mostAtOnce` in `lib/depositNetworks.ts`),
-which stays until it is changed. The owner decides all of it.
+`DEPOSITS_ON_MAINNET` in `frontend/wallet/lib/depositsOpen.ts` is true, and deposit addresses
+are open to everybody there since 26 December 2026, after an address was paid there with real
+money. The owner's page, the pay page, Receive and Send all go by it. The limit for one payment
+from a pay link (`mostAtOnce` in `lib/depositNetworks.ts`) stays at 10 until the owner changes it.
+
+W addresses stay closed there (`CONTRACT_ADDRESSES_ON_MAINNET`). Before that changes: pay one
+with real money, and ask the RPC that is configured for mainnet how many ledgers of events it
+keeps.

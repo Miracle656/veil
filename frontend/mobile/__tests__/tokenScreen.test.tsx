@@ -13,7 +13,7 @@ jest.mock('expo-router', () => {
 });
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
 jest.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 jest.mock('../hooks/useNetwork', () => ({ useNetwork: () => ({ networkName: 'testnet' }) }));
 jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ isDark: true }) }));

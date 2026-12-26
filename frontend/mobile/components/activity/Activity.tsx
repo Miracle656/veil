@@ -10,6 +10,7 @@ import { getBillOrders } from '../../lib/billOrders';
 import { loadHorizonActivityPage } from '../../lib/horizonActivity';
 import { getNetworkName } from '../../lib/network';
 import { getNairaOrders } from '../../lib/nairaOrders';
+import { noteHistory, walletOn, watchPayments } from '../../lib/newPayments';
 import { movementOfEvent } from '../../lib/notifiedEvents';
 import { getWalletAddress } from '../../lib/walletStore';
 import { NO_ANSWER, say } from '../../services/say';
@@ -32,6 +33,9 @@ const NOTHING: Record<Filter, string> = {
   DeFi: 'Nothing from the DeFi tools yet.',
 };
 const PAGE = 100;
+const NONE: TxRecord[] = [];
+type Page = { older: string | null; inContract: boolean };
+const NO_PAGE: Page = { older: null, inContract: false };
 
 /**
  * Everything that happened, newest first, under its days. A notification leads here
@@ -45,10 +49,12 @@ export function Activity() {
   const { networkName } = useNetwork();
   const { hidden } = useHiddenAmounts();
   const names = useNames();
-  const rows = useActivityFeed();
+  const feed = useActivityFeed();
   const [filter, setFilter] = useState<Filter>('All');
-  const [state, setState] = useState<{ on: string; settled: boolean; trouble: string | null; older: string | null; inContract: boolean }>({ on: networkName, settled: false, trouble: null, older: null, inContract: false });
-  const now = state.on === networkName ? state : { settled: false, trouble: null, older: null, inContract: false };
+  const [state, setState] = useState<{ on: string; settled: boolean; trouble: string | null; first: TxRecord[] } & Page>({ on: networkName, settled: false, trouble: null, first: NONE, ...NO_PAGE });
+  const now = state.on === networkName ? state : { settled: false, trouble: null, first: NONE, ...NO_PAGE };
+  // The feed gets only whole pages, because notifications take what comes into it later for new.
+  const rows = feed.length > 0 ? feed : now.first;
   const [turning, setTurning] = useState<'older' | 'older-failed' | 'pull' | null>(null);
   const [shown, setShown] = useState<{ tx: TxRecord | null; open: boolean }>({ tx: null, open: false });
 
@@ -71,15 +77,28 @@ export function Activity() {
 
   const read = useCallback(async () => {
     const address = await getWalletAddress().catch(() => null);
-    if (!address) return setState({ on: networkName, settled: true, trouble: null, older: null, inContract: false });
-    const failed = (trouble: string) => setState((was) => ({ ...(was.on === networkName ? was : { older: null, inContract: false }), on: networkName, settled: true, trouble }));
-    const late = setTimeout(() => failed(NO_ANSWER), PATIENCE_MS);
+    if (!address) return setState({ on: networkName, settled: true, trouble: null, first: NONE, ...NO_PAGE });
+    const settle = (now: { trouble: string } | { trouble: null; first: TxRecord[] }) => setState((was) => ({ ...(was.on === networkName ? was : { first: NONE, ...NO_PAGE }), on: networkName, settled: true, ...now }));
+    const failed = (trouble: string) => settle({ trouble });
+    const wait = () => setTimeout(() => failed(NO_ANSWER), PATIENCE_MS);
+    let late = wait();
+    const onPayments = (records: TxRecord[]) => {
+      if (getNetworkName() !== networkName) return;
+      clearTimeout(late);
+      if (records.length > 0) settle({ trouble: null, first: records });
+      // It answered, but the wallet's own payments can still come.
+      else late = wait();
+    };
     try {
-      const { records, nextCursor, ended } = await loadHorizonActivityPage(address, PAGE, undefined, { loud: true });
+      const { records, nextCursor, ended } = await loadHorizonActivityPage(address, PAGE, undefined, { loud: true, onPayments });
       // The payments of one money never stand among those of the other.
       if (getNetworkName() !== networkName) return;
+      const of = walletOn(networkName, address);
+      await noteHistory(of, records);
+      if (getNetworkName() !== networkName) return;
+      watchPayments(of);
       hydrateActivityFeed(records, { merge: true });
-      setState({ on: networkName, settled: true, trouble: null, older: ended ? null : nextCursor, inContract: address.startsWith('C') });
+      setState({ on: networkName, settled: true, trouble: null, first: NONE, older: ended ? null : nextCursor, inContract: address.startsWith('C') });
       openEvent(records);
     } catch (error) {
       failed(say(error));
@@ -178,17 +197,20 @@ export function Activity() {
 function NairaOrders() {
   const [any, setAny] = useState(false);
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    let here = true;
-    Promise.all([getNairaOrders(), getBillOrders()])
-      .then(([orders, bills]) => {
-        if (here) setAny(orders.length + bills.length > 0);
-      })
-      .catch(() => undefined);
-    return () => {
-      here = false;
-    };
-  }, []);
+  // Each time the screen comes to the front: the first order is made while it stays behind.
+  useFocusEffect(
+    useCallback(() => {
+      let here = true;
+      Promise.all([getNairaOrders(), getBillOrders()])
+        .then(([orders, bills]) => {
+          if (here) setAny(orders.length + bills.length > 0);
+        })
+        .catch(() => undefined);
+      return () => {
+        here = false;
+      };
+    }, []),
+  );
   if (!any) return null;
   return (
     <>

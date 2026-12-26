@@ -5,6 +5,7 @@ import * as Clipboard from 'expo-clipboard';
 
 import { sayBriefly } from './kit';
 import { useTheme } from '../hooks/useTheme';
+import { BILL_TITLES, feeWords, naira, orderFacts, orderInWords, type Fact } from '../lib/nairaWords';
 import type { ThemeColors } from '../lib/theme';
 import { fontFamily } from '../theme/typography';
 import {
@@ -18,6 +19,7 @@ import {
   type PersistedNairaOrder,
 } from '../lib/nairaOrders';
 
+
 /**
  * One row in the Naira tab, from either the naira order log or the bill log.
  * Bill details stay out of this type beyond what a receipt needs.
@@ -26,50 +28,21 @@ export interface NairaHistoryItem {
   key: string;
   title: string;
   amountNGN: number;
-  status: string;
+  /** How it stands, in a word or two. */
+  standing: ReturnType<typeof orderInWords>;
   time: number;
   kind: 'cashout' | 'buy' | 'bill';
   orderId: string;
   bankName?: string;
+  /** Whom it is for: the bank and the name, or the number and its network. */
+  facts?: Fact[];
   amountCrypto?: number;
   asset?: string;
   txHash?: string;
+  veilFee?: number;
   /** What a prepaid meter is loaded with. It was bought for this, and stands nowhere else. */
   token?: string;
   units?: string;
-}
-
-const BILL_TITLES: Record<PersistedBillOrder['category'], string> = {
-  airtime: 'Airtime',
-  data: 'Data',
-  electricity: 'Electricity',
-  cabletv: 'Cable TV',
-  betting: 'Betting',
-};
-
-/** Plain status words for the list and the receipt. Provider words never show. */
-export function plainOrderStatus(status: string): {
-  label: string;
-  tone: 'done' | 'failed' | 'pending';
-} {
-  const s = String(status ?? '').trim().toLowerCase();
-  // Pending words first: "settlement_pending" and "refund_pending" are not endings.
-  if (/pending|processing|awaiting|queued|initiated|progress|wallet worker|bank queue/.test(s)) {
-    return { label: 'Pending', tone: 'pending' };
-  }
-  if (/refund/.test(s)) return { label: 'Refunded', tone: 'failed' };
-  if (/expire|timeout/.test(s)) return { label: 'Expired', tone: 'failed' };
-  if (/cancel|revers/.test(s)) return { label: 'Cancelled', tone: 'failed' };
-  if (/fail/.test(s)) return { label: 'Failed', tone: 'failed' };
-  // After the failed endings: "timeout: payout never completed" is not a completion.
-  if (/complete|success|delivered|settled|disbursed/.test(s)) {
-    return { label: 'Completed', tone: 'done' };
-  }
-  return { label: 'Pending', tone: 'pending' };
-}
-
-function naira(n: number): string {
-  return `₦${Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 })}`;
 }
 
 function formatWhen(time: number): string {
@@ -96,27 +69,32 @@ export function buildNairaHistory(
     key: `naira-${o.kind}-${o.orderId}`,
     title: o.kind === 'cashout' ? 'Cash out' : 'Buy',
     amountNGN: o.amountNGN,
-    status: o.status,
+    standing: orderInWords(o),
     time: o.time,
     kind: o.kind,
     orderId: o.orderId,
     bankName: o.bankName,
+    facts: orderFacts(o),
     amountCrypto: o.amountCrypto,
     asset: o.asset,
     txHash: o.txHash,
+    veilFee: o.veilFee,
   }));
   const fromBills: NairaHistoryItem[] = billOrders.map((o) => ({
     key: `bill-${o.orderId}`,
     title: BILL_TITLES[o.category] ?? 'Bill',
     amountNGN: o.amount,
-    status: o.status,
+    standing: orderInWords(o),
     time: o.time,
     kind: 'bill',
     orderId: o.orderId,
+    facts: orderFacts(o),
     token: o.token,
     units: o.units,
     amountCrypto: o.amountCrypto,
     asset: o.asset,
+    txHash: o.txHash,
+    veilFee: o.veilFee,
   }));
   return [...fromNaira, ...fromBills].sort((a, b) => b.time - a.time);
 }
@@ -175,7 +153,7 @@ export function NairaOrderHistory({ loadOrders, refreshKey = 0 }: NairaOrderHist
       ) : (
         <View style={styles.card}>
           {items.map((item, index) => {
-            const status = plainOrderStatus(item.status);
+            const status = item.standing;
             return (
               <Pressable
                 key={item.key}
@@ -227,12 +205,13 @@ export function NairaOrderHistory({ loadOrders, refreshKey = 0 }: NairaOrderHist
               <Text style={styles.receiptTitle}>{selected.title}</Text>
               <Text style={styles.receiptAmount}>{naira(selected.amountNGN)}</Text>
               <View style={styles.receiptRows}>
-                <ReceiptRow label="Status" value={plainOrderStatus(selected.status).label} />
-                {selected.bankName ? <ReceiptRow label="Bank" value={selected.bankName} /> : null}
+                <ReceiptRow label="Status" value={selected.standing.label} />
+                {/* How it stands and the naira are above. */}
+                {(selected.facts?.slice(2) ?? (selected.bankName ? [{ name: 'Bank', value: selected.bankName }] : [])).map((fact) => <ReceiptRow key={fact.name} label={fact.name} value={fact.value} />)}
                 {selected.amountCrypto !== undefined && selected.amountCrypto > 0 ? (
                   <ReceiptRow
                     label={
-                      plainOrderStatus(selected.status).tone !== 'done'
+                      selected.standing.tone !== 'done'
                         ? 'Order amount'
                         : selected.kind === 'buy'
                           ? 'You received'
@@ -241,6 +220,7 @@ export function NairaOrderHistory({ loadOrders, refreshKey = 0 }: NairaOrderHist
                     value={`${selected.amountCrypto} ${(selected.asset ?? 'usdc').toUpperCase()}`}
                   />
                 ) : null}
+                {selected.veilFee ? <ReceiptRow label="Veil’s fee" value={feeWords(selected.veilFee, selected.asset ?? 'usdc')} /> : null}
                 {selected.token ? (
                   <Pressable accessibilityRole="button" accessibilityLabel={`Copy the token ${selected.token}`} onPress={() => void copyToken(selected.token!)} testID="naira-receipt-token">
                     <ReceiptRow label="Token, tap to copy" value={selected.token} mono />

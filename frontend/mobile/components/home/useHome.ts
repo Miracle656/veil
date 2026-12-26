@@ -8,6 +8,7 @@ import { hydrateActivityFeed, useActivityFeed, useInitActivityFeed, type TxRecor
 import { verifiedAsset } from '../../lib/assets';
 import { loadHorizonActivityPage } from '../../lib/horizonActivity';
 import type { VeilNetworkName } from '../../lib/network';
+import { noteHistory, walletOn, watchPayments } from '../../lib/newPayments';
 import { recoverStoredWalletFeePayer } from '../../lib/passkeyLogin';
 import { ensureBreadcrumbs } from '../../lib/walletBreadcrumbs';
 import { ensureCorrectWalletAddress } from '../../lib/walletRepair';
@@ -77,7 +78,7 @@ export function useHome() {
   const { networkName } = useNetwork();
   const [found, setFound] = useState<{ on: VeilNetworkName; address: string | null } | null>(() => (last?.now.network === networkName ? { on: networkName, address: last.now.address } : null));
   const address = found?.on === networkName ? found.address : null;
-  const of = `${networkName}|${address ?? ''}`;
+  const of = walletOn(networkName, address ?? '');
   const [state, setState] = useState<{ of: string; now: HomeNow | null; at: number; prices: Prices | null; trouble: string | null }>(() =>
     last?.of === of ? { ...last, trouble: null } : { of, now: null, at: 0, prices: null, trouble: null },
   );
@@ -218,30 +219,49 @@ function aboutOf(one: Held, network: VeilNetworkName, prices: Prices | null, for
 /** Whose payments the feed holds now. */
 let feedOf = '';
 
-/** The feed that Home and Activity share. `read` asks the network; what was there stays when it does not answer. */
+const NONE: TxRecord[] = [];
+
+/**
+ * The feed that Home and Activity share. `read` asks the network; what was there stays when it does not answer.
+ * While the feed is empty, the payments that are there first are shown beside it: the feed gets only whole
+ * pages, because notifications take what comes into it later for new.
+ */
 export function useActivityRows(address: string | null, networkName: VeilNetworkName): { rows: TxRecord[]; read: () => Promise<void>; settled: boolean; trouble: string | null } {
-  const rows = useActivityFeed();
-  const of = `${networkName}|${address ?? ''}`;
-  const [state, setState] = useState<{ of: string; settled: boolean; trouble: string | null }>({ of, settled: false, trouble: null });
-  const { settled, trouble } = state.of === of ? state : { settled: false, trouble: null };
+  const feed = useActivityFeed();
+  const of = walletOn(networkName, address ?? '');
+  const [state, setState] = useState<{ of: string; settled: boolean; trouble: string | null; first: TxRecord[] }>({ of, settled: false, trouble: null, first: NONE });
+  const { settled, trouble, first } = state.of === of ? state : { settled: false, trouble: null, first: NONE };
+  const rows = feed.length > 0 ? feed : first;
   useEffect(() => {
     if (feedOf === of) return;
     // The payments of the other money are gone at once, also when this one has no wallet yet.
     if (!address && (!feedOf || feedOf.startsWith(`${networkName}|`))) return;
     // Those of another wallet are gone before this one's are there.
     feedOf = of;
+    watchPayments(of);
     hydrateActivityFeed([]);
   }, [address, networkName, of]);
   const read = useCallback(async () => {
     if (!address) return;
-    const late = setTimeout(() => setState((was) => ({ of, settled: true, trouble: was.of === of && was.trouble ? was.trouble : NO_ANSWER })), PATIENCE_MS);
+    const failed = (words: (before: string | null) => string) => setState((was) => ({ of, settled: true, trouble: words(was.of === of ? was.trouble : null), first: was.of === of ? was.first : NONE }));
+    const wait = () => setTimeout(() => failed((before) => before ?? NO_ANSWER), PATIENCE_MS);
+    let late = wait();
+    const onPayments = (records: TxRecord[]) => {
+      if (feedOf !== of) return;
+      clearTimeout(late);
+      if (records.length > 0) setState({ of, settled: true, trouble: null, first: records });
+      // It answered, but the wallet's own payments can still come.
+      else late = wait();
+    };
     try {
-      const page = await loadHorizonActivityPage(address, 25, undefined, { loud: true });
+      const page = await loadHorizonActivityPage(address, 25, undefined, { loud: true, onPayments });
+      // First what is news from now on, then the payments.
+      if (feedOf === of) await noteHistory(of, page.records);
       if (feedOf !== of) return;
       hydrateActivityFeed(page.records, { merge: true });
-      setState({ of, settled: true, trouble: null });
+      setState({ of, settled: true, trouble: null, first: NONE });
     } catch (error) {
-      setState({ of, settled: true, trouble: say(error) });
+      failed(() => say(error));
     } finally {
       clearTimeout(late);
     }

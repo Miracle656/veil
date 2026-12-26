@@ -1,5 +1,5 @@
 /**
- * Copies the website's own code for DeFi into the app: `shared/lib` mirrors
+ * Copies the website's own code for DeFi, and its reader of orders in naira, into the app: `shared/lib` mirrors
  * `frontend/wallet/lib`, and `shared/hooks` its hooks, for the files listed here.
  *
  *   node scripts/copy-shared.mjs           writes the copy
@@ -40,14 +40,20 @@ export const COPIED = [
   'lib/accountDeposits', 'lib/depositAddresses', 'lib/depositKind', 'lib/depositNetworks', 'lib/depositPayee', 'lib/depositToPay',
   'lib/depositsKept', 'lib/depositsOpen', 'lib/depositsPaid', 'lib/muxedDeposits', 'lib/muxedPayment', 'lib/spendingAddress',
   'lib/spendingPayment', 'lib/spendingReady', 'lib/walletSetup',
+  // How an order in naira stands.
+  'lib/nairaOrderState',
   // Agent limits, with x402.
   'lib/x402', 'lib/v2/agentLimits', 'lib/v2/config', 'lib/v2/relay', 'lib/v2/submit', 'lib/v2/test',
   // Dollars from another chain.
   'lib/bringInFound', 'lib/cctp', 'lib/cctpChains', 'lib/cctpDeposit', 'lib/evmWallets', 'lib/findTransfers', 'lib/unfinishedTransfers',
+  // Money links.
+  'lib/linkCode', 'lib/moneyLink',
+  // What an app that is connected may ask for.
+  'lib/connect', 'lib/connectInvoke',
   // What those stand on.
   'lib/assets', 'lib/feeBump', 'lib/fees', 'lib/fetchPrice', 'lib/horizonAsk', 'lib/horizonError', 'lib/reserves', 'lib/rpcAsk',
   'lib/rpcOptions', 'lib/sorobanRead', 'lib/sorobanTx', 'lib/submitClassic', 'lib/testMoney', 'lib/testnetStorage', 'lib/timeLimit',
-  'lib/trustlines', 'lib/txFailed', 'lib/txUnconfirmed', 'lib/txValidity',
+  'lib/trustlines', 'lib/txFailed', 'lib/txUnconfirmed', 'lib/txValidity', 'lib/unconfirmed',
   // The hooks that are plain React.
   'hooks/useDepositsPaid', 'hooks/usePerps', 'hooks/usePools', 'hooks/useReads', 'hooks/useYield',
 ]

@@ -34,6 +34,7 @@ jest.mock('../walletStore', () => ({ getWalletAddress: () => mockGetWalletAddres
 import { checkForNewActivity } from '../backgroundActivity';
 import { movementOfEvent } from '../notifiedEvents';
 import { __resetNotifiedMovementsForTest } from '../notifiedMovements';
+import { VEIL_FEE_ACCOUNT } from '../platformFee';
 
 const received = (hash: string) => ({
   id: `op-${hash}`,
@@ -45,6 +46,9 @@ const received = (hash: string) => ({
   hash,
 });
 
+/** The payments of this wallet were shown before, and those after the ledger time 0 are news. */
+const shownBefore = () => mockStorage.set('veil_notified_since', JSON.stringify({ 'mainnet|CWALLET': 0 }));
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockStorage.clear();
@@ -55,6 +59,7 @@ beforeEach(() => {
 });
 
 it('notifies about a payment that arrived while the app was closed, without the amount', async () => {
+  shownBefore();
   mockStorage.set('veil_notified_movements', JSON.stringify(['old']));
   mockLoadActivity.mockResolvedValue([received('new'), received('old')]);
 
@@ -67,6 +72,7 @@ it('notifies about a payment that arrived while the app was closed, without the 
 });
 
 it('goes on to the next payment when one cannot be announced', async () => {
+  shownBefore();
   mockStorage.set('veil_notified_movements', JSON.stringify(['old']));
   mockLoadActivity.mockResolvedValue([received('second'), received('first'), received('old')]);
   mockFire.mockRejectedValueOnce(new Error('odd id'));
@@ -79,6 +85,7 @@ it('goes on to the next payment when one cannot be announced', async () => {
 });
 
 it('does not announce the same payment on the next pass', async () => {
+  shownBefore();
   mockStorage.set('veil_notified_movements', JSON.stringify(['old']));
   mockLoadActivity.mockResolvedValue([received('new')]);
 
@@ -111,6 +118,7 @@ it('does nothing without a wallet', async () => {
 });
 
 it('does not notify for dust payments (any asset) but still records them as seen', async () => {
+  shownBefore();
   mockStorage.set('veil_notified_movements', JSON.stringify(['old']));
   mockLoadActivity.mockResolvedValue([
     { ...received('dust-xlm'), amount: '0', asset: 'XLM', isDust: true },
@@ -130,6 +138,7 @@ it('does not notify for dust payments (any asset) but still records them as seen
 });
 
 it('notifies for a real payment of 0.0001', async () => {
+  shownBefore();
   mockStorage.set('veil_notified_movements', JSON.stringify(['old']));
   mockLoadActivity.mockResolvedValue([
     { ...received('tiny-real'), amount: '0.0001', asset: 'XLM', isDust: false },
@@ -139,4 +148,32 @@ it('notifies for a real payment of 0.0001', async () => {
   await expect(checkForNewActivity()).resolves.toBe(1);
   expect(mockFire).toHaveBeenCalledTimes(1);
   expect(mockFire).toHaveBeenCalledWith({ type: 'received', eventId: 'op-tiny-real' });
+});
+
+it('announces a payment once, and not the fee that went to Veil beside it', async () => {
+  shownBefore();
+  mockStorage.set('veil_notified_movements', JSON.stringify(['an-older-one']));
+  const sent = { ...received('paid'), type: 'sent' as const };
+  mockLoadActivity.mockResolvedValue([sent, { ...sent, id: 'op-fee', hash: 'paid-fee', amount: '0.02', counterparty: VEIL_FEE_ACCOUNT }]);
+
+  await expect(checkForNewActivity()).resolves.toBe(1);
+  expect(mockFire).toHaveBeenCalledWith({ type: 'sent', eventId: sent.id });
+});
+
+it('stays quiet about the past of a wallet that this phone has not shown yet', async () => {
+  mockStorage.set('veil_notified_movements', JSON.stringify(['of-the-other-money']));
+  mockLoadActivity.mockResolvedValue([{ ...received('b'), timestamp: 200 }, { ...received('a'), timestamp: 100 }]);
+  await expect(checkForNewActivity()).resolves.toBe(0);
+
+  mockLoadActivity.mockResolvedValue([{ ...received('c'), timestamp: 300 }, { ...received('b'), timestamp: 200 }]);
+  await expect(checkForNewActivity()).resolves.toBe(1);
+  expect(mockFire).toHaveBeenCalledWith({ type: 'received', eventId: 'op-c' });
+});
+
+it('goes on from the newest payment that was told about', async () => {
+  mockStorage.set('veil_notified_movements', JSON.stringify(['told']));
+  mockLoadActivity.mockResolvedValue([{ ...received('new'), timestamp: 300 }, { ...received('told'), timestamp: 200 }, { ...received('past'), timestamp: 100 }]);
+
+  await expect(checkForNewActivity()).resolves.toBe(1);
+  expect(mockFire).toHaveBeenCalledWith({ type: 'received', eventId: 'op-new' });
 });

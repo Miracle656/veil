@@ -8,6 +8,7 @@ import { useAppLock } from '../../hooks/useAppLock';
 import { useContacts } from '../../hooks/useContacts';
 import { useCurrency } from '../../hooks/useCurrency';
 import { useNetwork } from '../../hooks/useNetwork';
+import { usePhoneNotices } from '../../hooks/usePhoneNotices';
 import { useOriginPermissions } from '../../hooks/useOriginPermissions';
 import { useTheme } from '../../hooks/useTheme';
 import { CURRENCY_CODES, type CurrencyCode } from '../../lib/currency';
@@ -54,6 +55,7 @@ export default function SettingsScreen() {
   const { grants, isHydrated } = useOriginPermissions();
   // As words, because the store makes a new object at every look.
   const notifications = useSyncExternalStore(subscribeToNotifPrefs, notifiedNow, notifiedNow);
+  const { refused } = usePhoneNotices();
   const sand = useRolesOf('sand');
   const real = networkName === 'mainnet';
 
@@ -144,7 +146,7 @@ export default function SettingsScreen() {
         <Go name="What’s new" value={`${readyCards().length} cards`} onPress={() => void askForWhatsNew()} first testID="settings-news" />
         <Go name="Look" value={LOOKS.find((look) => look.value === preference)?.name} onPress={() => setSheet('look')} testID="settings-look" />
         <Go name="Money shown in" value={MONEY[currency]} onPress={() => setSheet('currency')} testID="settings-currency" />
-        <Go name="Notifications" value={notifications} onPress={() => router.push('/settings/notifications')} testID="settings-notifications" />
+        <Go name="Notifications" value={refused ? 'Off in your phone' : notifications} onPress={() => router.push('/settings/notifications')} testID="settings-notifications" />
         <Go name="Help and about" onPress={() => router.push('/settings/about')} testID="settings-about" />
         <Go name="Remove this wallet" onPress={() => router.push('/settings/danger')} testID="settings-remove" />
       </View>

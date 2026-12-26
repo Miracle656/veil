@@ -11,7 +11,7 @@
 
 import { forgetOnrampOrder, loadOnrampOrder, rememberOnrampOrder } from '../onramp';
 import type { OnrampOrder } from '../onramp';
-import { LATE_CHECK_GRACE_MS } from '../onrampOrderState';
+import { LATE_CHECK_GRACE_MS, UNPAID_KEPT_MS } from '../onrampOrderState';
 
 jest.mock('../walletStore', () => ({ getWalletAddress: jest.fn(async () => null) }));
 
@@ -46,10 +46,12 @@ describe('loadOnrampOrder', () => {
     });
   });
 
-  // Restoring a dead unpaid order is worse than losing it: it tells someone to
-  // pay an account that has stopped accepting payment.
-  it('refuses an unpaid expired order and clears it', async () => {
+  // For a day it is kept, and shown as over (never as one to pay): somebody who sent the
+  // transfer from their bank app and did not say so comes back to it.
+  it('keeps an unpaid order for a day after its time, then clears it', async () => {
     await rememberOnrampOrder({ ...ORDER, expiresAt: new Date(Date.now() - 1000).toISOString() });
+    await expect(loadOnrampOrder()).resolves.toMatchObject({ orderId: 'ofr_123' });
+    await rememberOnrampOrder({ ...ORDER, expiresAt: new Date(Date.now() - UNPAID_KEPT_MS).toISOString() });
 
     await expect(loadOnrampOrder()).resolves.toBeNull();
     // Cleared on the way out, so the next launch does not re-read it.

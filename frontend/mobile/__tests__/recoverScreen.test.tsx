@@ -8,7 +8,7 @@ jest.mock('expo-router', () => {
   return { useRouter: () => router, useFocusEffect: (effect: () => void) => useEffect(effect, [effect]) };
 });
 jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
 jest.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 const mockSafe = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({

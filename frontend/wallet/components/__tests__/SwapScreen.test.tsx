@@ -4,7 +4,7 @@ import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { Keypair } from '@stellar/stellar-sdk'
+import { Account, Contract, Keypair, TransactionBuilder } from '@stellar/stellar-sdk'
 
 jest.mock('next/navigation', () => {
   const router = { push: jest.fn(), replace: jest.fn() }
@@ -16,8 +16,12 @@ jest.mock('../../lib/passkeyAuth', () => ({ ...jest.requireActual('../../lib/pas
 const mockQuote = jest.fn()
 jest.mock('../../lib/soroswap', () => ({
   getSoroswapQuote: () => mockQuote(),
-  buildSoroswapSwapXdr: async () => 'AAAA',
+  buildSoroswapSwapXdr: async () => mockCall(),
 }))
+/** A call of a contract, as the router gives one. What is in it is lib/swapCheck.ts's to say (SwapSigned.test.tsx). */
+const mockCall = () =>
+  new TransactionBuilder(new Account(spending.publicKey(), '1'), { fee: '100', networkPassphrase: getNetwork().networkPassphrase })
+    .addOperation(new Contract('C' + 'A'.repeat(51) + 'BSC4').call('swap')).setTimeout(60).build().toXDR()
 const mockSend = jest.fn()
 jest.mock('../../lib/sorobanTx', () => ({ signAndSubmitSorobanXdr: (sent: unknown) => mockSend(sent) }))
 const horizon = { loadAccount: jest.fn(), checkMemoRequired: async () => {}, submitTransaction: jest.fn(), strictSendPaths: jest.fn() }
@@ -27,7 +31,7 @@ jest.mock('@stellar/stellar-sdk', () => {
 })
 
 import SwapPage from '../../app/swap/page'
-import { getUsdcIssuer } from '../../lib/network'
+import { getNetwork, getUsdcIssuer } from '../../lib/network'
 import { UnconfirmedTransactionError } from '../../lib/txUnconfirmed'
 import { PasskeyCeremonyError } from '../../lib/passkeyOutcome'
 import { walletSession } from '../../lib/walletStorage'
@@ -116,4 +120,18 @@ it('can be reviewed again, at a new price, after it was refused', async () => {
   await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 3_000 })
   expect(amount()).toBe('10')
   expect(horizon.strictSendPaths.mock.calls.length).toBe(asked + 1)
+})
+
+it.each([
+  ['', 'Stellar’s own exchange'],
+  ['Soroswap could not be reached.', 'Stellar’s own exchange. Soroswap could not be reached.'],
+])('names Stellar’s own exchange as the route, and what is worth knowing of it: "%s"', async (reason, said) => {
+  mockQuote.mockResolvedValue({ ok: false, kind: 'unavailable', reason })
+  render(<SwapPage />)
+  await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 3_000 })
+  expect(screen.getByText(said)).toBeTruthy()
+  fireEvent.click(button(/^Review/))
+  expect(await screen.findByText('Receive (est.)')).toBeTruthy()
+  expect(screen.getByText(said)).toBeTruthy()
+  expect(document.body.textContent).not.toMatch(/SDEX|configured|build/)
 })

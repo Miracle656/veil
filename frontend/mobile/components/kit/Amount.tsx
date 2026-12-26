@@ -42,7 +42,7 @@ export function Amount({ children, unit, size, testID }: { children: string; uni
 }
 
 /** Half a second there, half a second not. With reduced motion it stands. */
-function Caret({ still, height, foot, color }: { still: boolean; height: number; foot: number; color: string }) {
+export function Caret({ still, height, foot, color }: { still: boolean; height: number; foot: number; color: string }) {
   const [on, setOn] = useState(true);
   useEffect(() => {
     if (still) return setOn(true);

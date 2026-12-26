@@ -3,6 +3,7 @@ import { AppState, type NativeEventSubscription } from 'react-native';
 
 import { assetCodeForContractId } from './assets';
 import { getNetwork } from './network';
+import { isVeilFee } from './platformFee';
 import { routedWraithUrl } from './wraithBase';
 import { isDustAmount } from './dust';
 
@@ -26,8 +27,65 @@ export interface TxRecord {
   destAsset?: string;
   /** Both sums went into one of Stellar's pools, or came back out of it. */
   pool?: 'in' | 'out';
+  /** The payment opened the account it went to, or it is all that was left of an account that was closed. */
+  step?: 'opened' | 'closed';
+  /** Everything that moved with it is counted in it already. */
+  whole?: boolean;
   /** The number in the address that was paid (M…, W…), as decimal text: which deposit address it was. */
   numbered?: string;
+  /** Veil's fee: what the same transaction did besides, a swap or a payment to this address. */
+  feeFor?: 'swap' | { to: string };
+  /** The fee that went to Veil in the same transaction, in the feed's own rounding. */
+  veilFee?: { amount: string; asset: string };
+}
+
+/**
+ * A fee and what it was for are signed in one transaction, and come as two rows. Each of
+ * the two is told of the other. A swap comes before a payment: an indexer can give both
+ * for the same transaction.
+ */
+export function withVeilFees(all: TxRecord[]): TxRecord[] {
+  const records = inOneMove(all);
+  const fees = new Map<string, TxRecord>();
+  for (const one of records) if (one.hash && isVeilFee(one)) fees.set(one.hash, one);
+  if (!fees.size) return records;
+  const beside = new Map<string, TxRecord>();
+  for (const one of records) {
+    if (!one.hash || !fees.has(one.hash) || isVeilFee(one) || one.type === 'received') continue;
+    if (!beside.has(one.hash) || one.type === 'swapped') beside.set(one.hash, one);
+  }
+  return records.map((one) => {
+    const fee = one.hash ? fees.get(one.hash) : undefined;
+    if (!fee) return one;
+    const other = beside.get(one.hash!);
+    if (one === fee) return other ? { ...one, feeFor: other.type === 'swapped' ? 'swap' : { to: other.counterparty } } : one;
+    return one === other ? { ...one, veilFee: { amount: fee.amount, asset: fee.asset } } : one;
+  });
+}
+
+const amountOf = (text: string | undefined): number => Number((text ?? '0').replace(/,/g, '')) || 0;
+
+/**
+ * Money that went to an account which the same transaction opened, or that came from one
+ * which it closed, is one movement: the coin with the XLM beside it, or all the XLM. That
+ * is how a money link is made, taken and taken back (shared/lib/moneyLink.ts).
+ */
+export function inOneMove(records: TxRecord[]): TxRecord[] {
+  const moves = new Map<string, TxRecord[]>();
+  const keyOf = (one: TxRecord) => `${one.hash}|${one.type}|${one.counterparty}`;
+  for (const one of records) if (one.hash && one.type !== 'swapped' && !one.pool) moves.set(keyOf(one), [...(moves.get(keyOf(one)) ?? []), one]);
+  const into = new Map<TxRecord, TxRecord | null>();
+  for (const all of moves.values()) {
+    if (all.length < 2 || !all.some(({ step }) => step)) continue;
+    const coins = all.filter(({ asset }) => asset !== 'XLM');
+    if (coins.length > 1) continue;
+    const done = all.find(({ whole }) => whole);
+    const xlm = all.filter(({ asset }) => asset === 'XLM').reduce((sum, { amount }) => sum + amountOf(amount), 0).toLocaleString('en-US', { maximumFractionDigits: 4 });
+    const kept = done ?? coins[0] ?? all[0];
+    for (const one of all) into.set(one, null);
+    into.set(kept, done ?? { ...kept, whole: true, ...(coins[0] ? { destAmount: xlm, destAsset: 'XLM' } : { amount: xlm, isDust: false }) });
+  }
+  return into.size ? records.flatMap((one) => (into.has(one) ? (into.get(one) ?? []) : one)) : records;
 }
 
 type ActivityListener = (records: TxRecord[]) => void;
@@ -224,7 +282,7 @@ async function fetchTransfers(
  */
 export function hydrateActivityFeed(records: TxRecord[], options?: { merge?: boolean }): void {
   if (!options?.merge) {
-    _records = records;
+    _records = withVeilFees(records);
     notify();
     return;
   }
@@ -234,7 +292,7 @@ export function hydrateActivityFeed(records: TxRecord[], options?: { merge?: boo
   // Incoming wins on collision: it is the fresher read of the same movement,
   // and may carry a richer version of it (a swap rather than a bare transfer).
   for (const r of records) byMovement.set(movementKey(r), r);
-  _records = [...byMovement.values()].sort((a, b) => b.timestamp - a.timestamp);
+  _records = withVeilFees([...byMovement.values()].sort((a, b) => b.timestamp - a.timestamp));
   notify();
 }
 
@@ -267,7 +325,7 @@ export function appendActivityFeed(newRecords: TxRecord[]): void {
   const present = new Set(_records.map(movementKey));
   const deduped = newRecords.filter((r) => !present.has(movementKey(r)));
   if (deduped.length === 0) return;
-  _records = [..._records, ...deduped].sort((a, b) => b.timestamp - a.timestamp);
+  _records = withVeilFees([..._records, ...deduped].sort((a, b) => b.timestamp - a.timestamp));
   notify();
 }
 
@@ -307,7 +365,8 @@ export function startPolling(address: string, wraithUrl: string | null): void {
   const tick = async () => {
     try {
       const fresh = await fetchTransfers(wraithUrl, address);
-      if (fresh.length > 0) {
+      // Another wallet, or the other money, may be shown by the time the answer comes.
+      if (fresh.length > 0 && _currentAddress === address && _wraithUrl === wraithUrl) {
         appendActivityFeed(fresh);
       }
     } catch (err) {
@@ -413,17 +472,11 @@ export function useInitActivityFeed(
 
     try {
       const records = await fetchTransfers(wraithUrl, address);
-      if (records.length > 0) {
-        // Merge with any existing records, dedup by hash
-        const merged = [...records, ..._records]
-          .filter(
-            (tx, i, arr) =>
-              arr.findIndex(
-                (t) => t.hash === tx.hash && t.hash !== undefined,
-              ) === i,
-          )
-          .sort((a, b) => b.timestamp - a.timestamp);
-        hydrateActivityFeed(merged);
+      if (records.length > 0 && initiatedRef.current === address) {
+        // A transaction that is there already stays as it is: Horizon tells more of it. One
+        // that is new comes with all of its payments, also the fee beside what it was for.
+        const there = new Set(_records.flatMap(({ hash }) => (hash ? [hash] : [])));
+        hydrateActivityFeed(records.filter(({ hash }) => !hash || !there.has(hash)), { merge: true });
       }
       setError(null);
     } catch (err) {

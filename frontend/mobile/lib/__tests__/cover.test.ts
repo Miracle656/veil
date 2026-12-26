@@ -1,5 +1,5 @@
 /** The cover over a left app: when it comes, and that a passkey is not leaving. */
-import { askingOverTheApp, coverAway, coverLocked, coverOff, getCover, subscribeToCover, whilePhoneAsks } from '../cover';
+import { askingOverTheApp, coverAway, coverBack, coverLocked, coverOff, getCover, subscribeToCover, whilePhoneAsks } from '../cover';
 
 const mockAsks = jest.fn();
 jest.mock('../nativeCover', () => ({ notePhoneAsks: (asks: boolean) => mockAsks(asks), releaseHeldCover: jest.fn(), HeldCover: null }));
@@ -56,4 +56,13 @@ it('gives the lock the last word', () => {
   coverLocked(unlocked);
   coverAway();
   expect(getCover()).toEqual({ is: 'locked', unlocked });
+});
+
+it('lifts when what lay over the app is gone, and never opens a lock that way', () => {
+  coverAway();
+  coverBack();
+  expect(getCover().is).toBe('off');
+  coverLocked(jest.fn());
+  coverBack();
+  expect(getCover().is).toBe('locked');
 });

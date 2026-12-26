@@ -1,268 +1,187 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 
-import { Block, Button, Figure, Hairline, Head, Note, Reading, Screen, SmallButton, Trouble, Words } from '../components/kit';
-import { whenInWords } from '../components/money/words';
-import { getFeePayerAddress } from '../lib/activity';
-import { errorMessage } from '../lib/errorMessage';
-import {
-  fetchWalletTiedUpSummary,
-  reclaimEscrowSafely,
-  type KnownSenderClaimLink,
-  type SenderClaimLinkItem,
-  type TiedUpLinksSummary,
-} from '../lib/escrow';
-import { getNetwork } from '../lib/network';
-import { requirePasskey } from '../lib/passkey';
-import { isPasskeyCancellation } from '../lib/passkeyOutcome';
-import { requireSigner } from '../lib/signer';
-import { getWalletAddress } from '../lib/walletStore';
+import { Block, Button, Figure, Hairline, Head, LedgerLink, Note, Reading, Screen, SmallButton, Trouble, Words, isUnderWay } from '../components/kit';
+import { ShowLink } from '../components/money/ShowLink';
+import { sum, when } from '../components/money/words';
+import type { Doing, Ended } from '../services/act';
+import { getReady, readLinks, showLink, showOld, takeBack, takeOldBack, TAKEN_FIRST, type CameBack, type LinkRow, type LinksNow, type MadeLink, type OldLinkRow } from '../services/moneyLink';
+import { OnNetwork } from '../services/OnNetwork';
+import { useDoing } from '../services/useDoing';
+import { useRead } from '../services/useRead';
 
-const CREATED_CLAIM_LINKS_STORAGE_PREFIX = 'veil_created_claim_links_v1:';
-const LEGACY_CLAIM_LINKS_STORAGE_PREFIX = 'veil_sender_claim_links_v1:';
-
-async function readKnownLinks(walletAddress: string): Promise<KnownSenderClaimLink[]> {
-  try {
-    const [primaryRaw, legacyRaw] = await Promise.all([
-      AsyncStorage.getItem(`${CREATED_CLAIM_LINKS_STORAGE_PREFIX}${walletAddress}`).catch(() => null),
-      AsyncStorage.getItem(`${LEGACY_CLAIM_LINKS_STORAGE_PREFIX}${walletAddress}`).catch(() => null),
-    ]);
-    const combined: KnownSenderClaimLink[] = [];
-    const seen = new Set<string>();
-    for (const raw of [primaryRaw, legacyRaw]) {
-      if (!raw) continue;
-      try {
-        const parsed = JSON.parse(raw) as unknown;
-        if (!Array.isArray(parsed)) continue;
-        for (const item of parsed as KnownSenderClaimLink[]) {
-          if (item && typeof item.balanceId === 'string' && item.balanceId && !seen.has(item.balanceId)) {
-            seen.add(item.balanceId);
-            combined.push(item);
-          }
-        }
-      } catch {
-        // Ignore malformed local metadata entry.
-      }
-    }
-    return combined;
-  } catch {
-    return [];
-  }
-}
-
-async function markKnownLinkReclaimedBySender(
-  walletAddress: string,
-  balanceId: string,
-): Promise<void> {
-  for (const prefix of [CREATED_CLAIM_LINKS_STORAGE_PREFIX, LEGACY_CLAIM_LINKS_STORAGE_PREFIX]) {
-    try {
-      const key = `${prefix}${walletAddress}`;
-      const raw = await AsyncStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed)) continue;
-      const updated = (parsed as Record<string, unknown>[]).map((entry) =>
-        entry && entry.balanceId === balanceId ? { ...entry, reclaimedBySender: true } : entry,
-      );
-      await AsyncStorage.setItem(key, JSON.stringify(updated));
-    } catch {
-      // Non-fatal local hint update.
-    }
-  }
-}
-
-async function resolveClassicSponsorAddress(): Promise<string | null> {
-  const feePayer = await getFeePayerAddress().catch(() => null);
-  if (feePayer) return feePayer;
-  const wallet = await getWalletAddress().catch(() => null);
-  return wallet && wallet.startsWith('G') ? wallet : null;
-}
-
+/** The money links this wallet made: what is open, what became of the others, and the money back at any time. */
 export default function ClaimLinksScreen() {
+  return <OnNetwork waiting={<Frame><Reading /></Frame>}>{() => <Links />}</OnNetwork>;
+}
+
+function Frame({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const [loading, setLoading] = useState(true);
-  const [summary, setSummary] = useState<TiedUpLinksSummary | null>(null);
-  const [reclaimingId, setReclaimingId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const loadLinks = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const sponsor = await resolveClassicSponsorAddress();
-      if (!sponsor) {
-        setSummary(null);
-        return;
-      }
-      const network = getNetwork();
-      const knownLinks = await readKnownLinks(sponsor);
-      const next = await fetchWalletTiedUpSummary(
-        sponsor,
-        {
-          horizonUrl: network.horizonUrl,
-          networkPassphrase: network.networkPassphrase,
-        },
-        { knownLinks },
-      );
-      setSummary(next);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadLinks();
-  }, [loadLinks]);
-
-  const handleReclaim = useCallback(
-    async (item: SenderClaimLinkItem) => {
-      setError(null);
-      setFeedback(null);
-      if (!item.canReclaim) {
-        setError(
-          'This link still works, so somebody can take it. You can take the money back when its time is over.',
-        );
-        return;
-      }
-
-      setReclaimingId(item.balanceId);
-      try {
-        await requirePasskey();
-        const signer = await requireSigner();
-        const outcome = await reclaimEscrowSafely({
-          signer,
-          balanceId: item.balanceId,
-          expiresAt: item.expiresAt,
-          assetCode: item.assetCode,
-          assetIssuer: item.assetIssuer,
-        });
-
-        if (outcome.status === 'reclaimed') {
-          await markKnownLinkReclaimedBySender(signer.publicKey, item.balanceId);
-          setFeedback(
-            `${item.amount} ${item.assetCode} is back, and the ${outcome.sweptReserveXlm} XLM that was kept for the link.`,
-          );
-          await loadLinks();
-          return;
-        }
-        setError(outcome.message);
-        if (outcome.status === 'already_claimed' || outcome.status === 'already_reclaimed') {
-          await loadLinks();
-        }
-      } catch (err) {
-        if (isPasskeyCancellation(err)) {
-          return;
-        }
-        setError(errorMessage(err));
-      } finally {
-        setReclaimingId(null);
-      }
-    },
-    [loadLinks],
-  );
-
-  const links = summary?.links ?? [];
-  const open = summary?.openLinkCount ?? 0;
   return (
-    <Screen
-      testID="claim-links-screen"
-      head={<Head title="Money links" />}
-      footOn="sand"
-      foot={<Button label="Make a link" onPress={() => router.push('/send?mode=link')} testID="claim-links-make" />}
-    >
-      <Block on="sand">
-        {loading && !summary ? (
-          <Reading testID="claim-links-reading" />
-        ) : error && !summary ? (
-          <Trouble again={() => void loadLinks()} testID="claim-links-error">{error}</Trouble>
-        ) : (
-          <>
-            {feedback ? <Note tone="good" style={styles.note} testID="claim-links-feedback">{feedback}</Note> : null}
-            {error ? <Note tone="bad" style={styles.note} testID="claim-links-error">{error}</Note> : null}
-            {summary && open > 0 ? (
-              <View testID="claim-links-tied-up-card">
-                <Words as="heading">Nobody took these yet</Words>
-                {summary.assets.map((asset) => (
-                  <View key={asset.assetKey} testID={`claim-links-asset-${asset.assetCode}`}>
-                    <Figure size={84} unit={asset.assetCode}>{asset.totalAmount}</Figure>
-                    {asset.reclaimableAmount !== '0' ? <Words>{`${asset.reclaimableAmount} ${asset.assetCode} of it can come back to you now.`}</Words> : null}
-                  </View>
-                ))}
-                <Words as="detail" muted testID="claim-links-locked-reserve" style={styles.under}>
-                  {`The network keeps ${summary.lockedReserveXlm} XLM for ${open === 1 ? 'this link' : `these ${open} links`}. You get it back when ${open === 1 ? 'it is taken, or when you take it back' : 'they are taken, or when you take them back'}.`}
-                </Words>
-              </View>
-            ) : (
-              <View testID="claim-links-tied-up-empty">
-                <Words as="heading">{links.length ? 'No link is open' : 'Money by link'}</Words>
-                <Words testID={links.length ? undefined : 'claim-links-empty-list'} style={styles.under}>
-                  {links.length
-                    ? 'All of your links were taken, or you took them back.'
-                    : 'You send a link, and whoever opens it first takes the money. Your links stand here with what became of them.'}
-                </Words>
-              </View>
-            )}
-            {links.length ? <Hairline style={styles.line} /> : null}
-            {links.map((item, i) => {
-              const back = item.state === 'expired_unreclaimed';
-              return (
-                <View key={item.balanceId} testID={`claim-link-row-${item.balanceId}`}>
-                  {i > 0 ? <Hairline /> : null}
-                  <View style={styles.row}>
-                    <View style={styles.grow}>
-                      <Words as="name">{`${plain(item.amount)} ${item.assetCode}`}</Words>
-                      <Words as="detail" testID={`claim-link-state-${item.balanceId}`}>{STATE[item.state] ?? item.statusLabel}</Words>
-                      <Words as="detail" muted testID={`claim-link-expiry-${item.balanceId}`}>{howLong(item)}</Words>
-                    </View>
-                    {/* Only where there is something to take back: a link that still works belongs to whoever opens it. */}
-                    {back ? (
-                      <SmallButton
-                        label={reclaimingId === item.balanceId ? 'Taking it back' : 'Take it back'}
-                        spoken={`Take back ${plain(item.amount)} ${item.assetCode}`}
-                        busy={reclaimingId === item.balanceId}
-                        disabled={!!reclaimingId && reclaimingId !== item.balanceId}
-                        onPress={() => void handleReclaim(item)}
-                        testID={`claim-link-reclaim-${item.balanceId}`}
-                      />
-                    ) : null}
-                  </View>
-                </View>
-              );
-            })}
-          </>
-        )}
-      </Block>
+    <Screen testID="claim-links-screen" head={<Head title="Money links" />} footOn="sand" foot={<Button label="Make a link" onPress={() => router.push('/send?mode=link')} testID="claim-links-make" />}>
+      <Block on="sand">{children}</Block>
     </Screen>
   );
 }
 
-/** "1" for the ledger's "1.0000000". */
-const plain = (amount: string): string => (amount.includes('.') ? amount.replace(/\.?0+$/, '') : amount);
+const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+const WORDS: Record<LinkRow['is'], string> = {
+  sent: 'Not confirmed yet',
+  'did-not': 'It did not go through, and nothing left your account.',
+  open: 'Not taken yet',
+  'going-back': 'Taking it back',
+  back: 'You took it back',
+  taken: 'Somebody took it',
+};
+const oldWords = (row: OldLinkRow) =>
+  row.is === 'over' ? 'Nobody took it' : row.is === 'ready' ? `An older link, ready for anybody. It can come back to you from ${day(row.until)}.` : `An older link. It can come back to you from ${day(row.until)}. For somebody with no wallet yet it needs 3.5 XLM first, and whoever takes the link keeps that.`;
 
-/** Until when it can be taken, or since when not any more. Where neither is known, the reading's own words. */
-function howLong(item: SenderClaimLinkItem): string {
-  if (item.expiresAt && item.state === 'active') return `Until ${whenInWords(item.expiresAt * 1000).replace(/^(at|on) /, '')}`;
-  if (item.expiresAt && item.state === 'expired_unreclaimed') return `It could be taken until ${whenInWords(item.expiresAt * 1000).replace(/^(at|on) /, '')}`;
-  return item.senderExpiryLabel;
+/** "5 USDC and 3.5 XLM are back." */
+const backWords = ({ coin, amount, xlm }: CameBack) => (xlm > 0n ? `${sum(amount, coin)} and ${sum(xlm, 'XLM')} are back.` : `${sum(amount, coin)} ${amount === 10_000_000n ? 'is' : 'are'} back.`);
+
+function Links() {
+  const router = useRouter();
+  const { doing, busy, told, clear } = useDoing<Doing<any>>();
+  const [of, setOf] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [shown, setShown] = useState<MadeLink | null>(null);
+  const read = useRead(readLinks, { every: 20_000, pause: busy });
+  const { again } = read;
+  // Come back to after a link was made: it stands here at once.
+  const first = useRef(true);
+  useFocusEffect(useCallback(() => {
+    if (first.current) first.current = false;
+    else again();
+  }, [again]));
+  const now = read.is === 'ready' ? read.value : null;
+
+  const unknown = doing?.is === 'unknown';
+  useEffect(() => {
+    if (!unknown) return;
+    const timer = setInterval(again, 4_000);
+    // By then the ledger has it or never will, and the list says which.
+    const over = setTimeout(clear, 105_000);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(over);
+    };
+  }, [unknown, again, clear]);
+
+  const run = async <T,>(name: string, work: () => Promise<Ended<T>>, sent: (value: T) => void) => {
+    if (busy) return;
+    setOf(name);
+    setDone(null);
+    const ended = await work();
+    if (ended.is === 'sent') {
+      sent(ended.value);
+      clear();
+    }
+    again();
+  };
+
+  if (shown) return <ShowLink link={shown} onBack={() => setShown(null)} />;
+  if (read.is === 'reading') return <Frame><Reading testID="claim-links-reading" /></Frame>;
+  if (read.is === 'failed') return <Frame><Trouble again={again} testID="claim-links-error">Veil could not read your links.</Trouble></Frame>;
+
+  const ticket = now && { network: now.network, account: now.account };
+  const open = [...(now?.links ?? []).filter(({ is }) => is === 'open' || is === 'going-back'), ...(now?.old ?? [])];
+  const any = !!now && now.links.length + now.old.length > 0;
+  const said = (name: string) =>
+    of !== name ? null : doing?.is === 'refused' ? (
+      <Note tone={doing.message === TAKEN_FIRST ? 'quiet' : 'bad'} style={styles.note} testID="claim-links-refused">{doing.message}</Note>
+    ) : unknown ? (
+      <Note style={styles.note} below={<LedgerLink link={doing.link} />} testID="claim-links-unknown">Stellar has not said yet whether it went through. Veil keeps asking.</Note>
+    ) : null;
+  const button = (name: string, label: string, waiting: string, onPress: () => void, more: { outline?: boolean; spoken: string }) => {
+    const mine = of === name && isUnderWay(doing);
+    return <SmallButton label={mine ? (doing?.is === 'sending' ? waiting : doing?.is === 'passkey' ? 'Waiting for you' : 'Checking') : label} spoken={more.spoken} outline={more.outline} busy={mine} disabled={(busy && !mine) || unknown} onPress={onPress} testID={name} />;
+  };
+
+  return (
+    <Frame>
+      {done ? <Note tone="good" style={styles.note} testID="claim-links-feedback">{done}</Note> : null}
+      {read.trouble ? <Note style={styles.note}>Veil could not read your links just now. This is from before.</Note> : null}
+      <Words as="heading">{open.length ? 'Nobody took these yet' : any ? 'No link is open' : 'Money by link'}</Words>
+      {open.length ? (
+        <Totals open={open} />
+      ) : (
+        <Words style={styles.under} testID={any ? undefined : 'claim-links-empty-list'}>
+          {any ? 'All of your links were taken, or you took them back.' : !now ? 'Open or make a wallet first.' : 'You send a link, and whoever opens it first takes the money. Your links stand here, and you can take the money back until somebody has it.'}
+        </Words>
+      )}
+      {ticket && now
+        ? now.links.map((row) => {
+            const what = sum(row.amount, row.coin);
+            const [show, back] = [`show-${row.address}`, `back-${row.address}`];
+            return (
+              <One key={row.address} name={what} detail={[row.at ? when(row.at) : null, row.note && `“${row.note}”`].filter(Boolean).join('. ')} says={WORDS[row.is]} testID={`claim-link-${row.address}`}>
+                {said(show) ?? said(back)}
+                {row.is === 'open' ? (
+                  <View style={styles.across}>
+                    {button(show, 'Show the link', 'One moment', () => void run(show, () => showLink(ticket, row, told), setShown), { spoken: `Show the link of ${what}` })}
+                    {button(back, 'Take it back', 'Taking it back', () => void run(back, () => takeBack(ticket, row, told), (value: CameBack) => setDone(backWords(value))), { outline: true, spoken: `Take back ${what}` })}
+                  </View>
+                ) : row.is === 'did-not' ? (
+                  <View style={styles.across}>
+                    <SmallButton label="Make it again" outline onPress={() => router.push(`/send?mode=link&amount=${sum(row.amount, '').trim().replace(/,/g, '')}&asset=${row.coin}` as never)} testID={`again-${row.address}`} />
+                  </View>
+                ) : null}
+              </One>
+            );
+          })
+        : null}
+      {ticket && now
+        ? now.old.map((row) => {
+            const what = sum(row.amount, row.coin);
+            const [show, back, ready] = [`show-${row.id}`, `back-${row.id}`, `ready-${row.id}`];
+            return (
+              <One key={row.id} name={what} detail="" says={oldWords(row)} testID={`claim-link-${row.id}`}>
+                {said(show) ?? said(back) ?? said(ready)}
+                <View style={styles.across}>
+                  {row.unshared && row.is !== 'over' ? button(show, 'Show the link', 'One moment', () => void run(show, () => showOld(ticket, row, told), setShown), { spoken: `Show the link of ${what}` }) : null}
+                  {row.is === 'waiting' ? button(ready, 'Get it ready', 'Getting it ready', () => void run(ready, () => getReady(ticket, row, told), () => setDone('Anybody with the link can take it now, with or without a wallet.')), { spoken: `Get the link of ${what} ready` }) : null}
+                  {row.is === 'over' ? button(back, 'Take it back', 'Taking it back', () => void run(back, () => takeOldBack(ticket, row, told), (value: CameBack) => setDone(backWords(value))), { spoken: `Take back ${what}` }) : null}
+                </View>
+              </One>
+            );
+          })
+        : null}
+    </Frame>
+  );
 }
 
-/** What became of a link, in the words of the one who sent it. */
-const STATE: Partial<Record<SenderClaimLinkItem['state'], string>> = {
-  active: 'Not taken yet',
-  expired_unreclaimed: 'Its time is over, and nobody took it',
-  claimed_by_other: 'Somebody took it',
-  expired_and_reclaimed: 'You took it back',
-};
+/** All that is in open links, by coin. */
+function Totals({ open }: { open: Pick<LinksNow['links'][number], 'coin' | 'amount'>[] }) {
+  return (
+    <>
+      {(['USDC', 'XLM'] as const).map((coin) => {
+        const all = open.filter((one) => one.coin === coin).reduce((total, { amount }) => total + amount, 0n);
+        return all > 0n ? <Figure key={coin} size={84} unit={coin} testID={`claim-links-total-${coin}`}>{sum(all, '').trim()}</Figure> : null;
+      })}
+    </>
+  );
+}
+
+function One({ name, detail, says, children, testID }: { name: string; detail: string; says: string; children: ReactNode; testID: string }) {
+  return (
+    <View testID={testID}>
+      <Hairline />
+      <View style={styles.one}>
+        <View accessible accessibilityLiveRegion="polite" accessibilityLabel={[name, says, detail].filter(Boolean).join('. ')}>
+          <Words as="name">{name}</Words>
+          <Words as="detail">{says}</Words>
+          {detail ? <Words as="detail" muted>{detail}</Words> : null}
+        </View>
+        {children}
+      </View>
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
   note: { marginBottom: 12 },
-  under: { marginTop: 6 },
-  line: { marginTop: 16 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 84, paddingVertical: 12 },
-  grow: { flex: 1 },
+  under: { marginTop: 6, marginBottom: 16 },
+  one: { gap: 12, paddingVertical: 16 },
+  across: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
 });

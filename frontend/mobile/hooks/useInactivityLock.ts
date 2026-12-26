@@ -6,7 +6,7 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as LocalAuthentication from 'expo-local-authentication';
 
 import { createIdleWatcher } from '../lib/appLock';
-import { armCover, coverAway, coverOff } from '../lib/cover';
+import { armCover, coverAway, coverBack, coverOff } from '../lib/cover';
 import {
   hrefOf,
   noteAppBack,
@@ -15,6 +15,7 @@ import {
   noteLockShown,
   rememberLockReturn,
 } from '../lib/lockReturn';
+import { onUnder } from '../lib/nativeCover';
 import { hasStoredWallet } from '../lib/walletStore';
 
 /** True in Expo Go, where native passkeys don't exist. */
@@ -95,6 +96,13 @@ export function useInactivityLock(): void {
       }
     });
 
+    // The cover is up as well while something of the phone lies over the app, such as
+    // the list of recent apps. The module says when that begins and ends.
+    const under = onUnder((is) => {
+      if (is) coverAway();
+      else if (!lockIsComing && AppState.currentState === 'active') coverBack();
+    });
+
     let cancelled = false;
     let cleanup: (() => void) | undefined;
 
@@ -156,6 +164,7 @@ export function useInactivityLock(): void {
     return () => {
       cancelled = true;
       covering.remove();
+      under();
       cleanup?.();
     };
   }, [router, onLockRoute, hasWallet]);

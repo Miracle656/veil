@@ -10,7 +10,7 @@ import { clearSppDatabase } from './privacy/storage';
 import { OUTBOX_STORAGE_KEY } from './outbox';
 import { WALLETCONNECT_SESSIONS_KEY } from './walletConnect';
 import { MULTISIG_CONTRACT_STORAGE_KEY } from './multisig';
-import { NOTIFIED_MOVEMENTS_KEY } from './notifiedMovements';
+import { NOTIFIED_MOVEMENTS_KEY, NOTIFIED_SINCE_KEY } from './notifiedMovements';
 import { WALLET_SETTINGS_STORAGE_KEY, BACKUP_LAST_EXPORTED_KEY } from './backupFile';
 import { PENDING_RECOVERY_KEY, RECOVERY_SERVERS_KEY } from './recovery';
 import { ORIGIN_PERMISSIONS_STORAGE_KEY } from './permissions';
@@ -262,6 +262,7 @@ export function walletCacheKeys(): readonly string[] {
     WALLETCONNECT_SESSIONS_KEY,
     MULTISIG_CONTRACT_STORAGE_KEY,
     NOTIFIED_MOVEMENTS_KEY,
+    NOTIFIED_SINCE_KEY,
     WALLET_SETTINGS_STORAGE_KEY,
     PENDING_RECOVERY_KEY,
     ORIGIN_PERMISSIONS_STORAGE_KEY,

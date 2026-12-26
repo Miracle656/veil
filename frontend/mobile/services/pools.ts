@@ -1,7 +1,8 @@
 /**
- * Stellar's own liquidity pools, for the screens. The app shows them on both
- * networks; putting money in works on testnet (services/open.ts), taking it out on
- * both.
+ * Stellar's own liquidity pools, for the screens: seeing them, putting money in and
+ * taking it out, on both networks and with the website's own checks. With real money
+ * only pools of verified tokens are listed that hold enough, and nothing goes into one
+ * whose price is away from the market's.
  */
 import { inclusionFee } from '../shared/lib/fees';
 import { readPoolAccount, type PoolAccount } from '../shared/lib/pools/account';
@@ -20,7 +21,7 @@ import {
   type PutInOutcome,
 } from '../shared/lib/pools/amounts';
 import { closedToDeposits, putInProblem, takeOutProblem, toPutIn, xlmForPutIn, type XlmNeeded } from '../shared/lib/pools/checks';
-import { listPools, pairName, poolPrice, poolsIn, readPools as readPoolsById, unsizedPools, verifiedPoolIds, type Pool, type Prices } from '../shared/lib/pools/list';
+import { LEAST_IN_POOL_USD, listPools, pairName, poolPrice, poolsIn, readPools as readPoolsById, unsizedPools, verifiedPoolIds, type Pool, type Prices } from '../shared/lib/pools/list';
 import { putIntoPool, takeOutOfPool } from '../shared/lib/pools/send';
 import { forgetSentPoolTx, poolTxOutcome, sentPoolTx, type SentPoolTx } from '../shared/lib/pools/unconfirmed';
 import { parseUnits } from '../shared/lib/yield/units';
@@ -28,7 +29,7 @@ import { act, type Ended, type Ticket, type Told } from './act';
 import { closed, mustBeOpen } from './open';
 import { reading, ready, spendingAccount } from './read';
 
-export { showAmount, showLargeFiat, showPrice, showShare };
+export { LEAST_IN_POOL_USD, showAmount, showLargeFiat, showPrice, showShare };
 export type { Pair, Pool, PoolAccount, SentPoolTx };
 
 /** One pool, and what the person has in it. */

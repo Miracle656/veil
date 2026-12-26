@@ -8,7 +8,7 @@ let mockCalm = true;
 jest.mock('expo-router', () => ({ useRouter: () => ({}), useFocusEffect: () => undefined, useLocalSearchParams: () => ({}) }));
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined), impactAsync: jest.fn(async () => undefined), ImpactFeedbackStyle: { Light: 'light' } }));
 jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 } }) }));
 jest.mock('../../../hooks/useReduceMotion', () => ({ useReduceMotion: () => mockCalm }));
 jest.mock('../../../hooks/useNetwork', () => ({ useNetwork: () => ({ networkName: 'testnet' }) }));
 jest.mock('../../../hooks/useTheme', () => ({ useTheme: () => ({ isDark: true }) }));

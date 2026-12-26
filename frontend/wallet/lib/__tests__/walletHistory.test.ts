@@ -30,6 +30,29 @@ function op(fields: Partial<HorizonOperation>): HorizonOperation {
 
 const usdc = { asset_type: 'credit_alphanum4', asset_code: 'USDC' }
 
+describe('an account that was closed into this one', () => {
+  const LINK = 'G-LINK'
+  it('is what was left in it', () => {
+    expect(mapOperations([op({ type: 'account_merge', account: LINK, into: SPENDING, amount: '21.4999700' })], MINE))
+      .toMatchObject([{ type: 'received', amount: '21.4999700', asset: 'XLM', counterparty: LINK }])
+  })
+
+  it('is one row with the XLM that opened the account in the same transaction', () => {
+    const transaction_hash = 'taken'
+    const rows = mapOperations([
+      op({ type: 'account_merge', account: LINK, into: SPENDING, amount: '1.9999400', transaction_hash }),
+      op({ type: 'payment', from: LINK, to: SPENDING, amount: '5.0000000', ...usdc, transaction_hash }),
+      op({ type: 'create_account', funder: LINK, account: SPENDING, starting_balance: '1.5000000', transaction_hash }),
+      op({ type: 'payment', from: LINK, to: SPENDING, amount: '7.0000000', asset_type: 'native' }),
+    ], MINE)
+    expect(rows.map(({ amount, asset }) => `${amount} ${asset}`)).toEqual(['3.4999400 XLM', '5.0000000 USDC', '7.0000000 XLM'])
+  })
+
+  it('has no row until it is known how much it was, and none for an account that went elsewhere', () => {
+    expect(mapOperations([op({ type: 'account_merge', account: LINK, into: SPENDING }), op({ type: 'account_merge', account: LINK, into: BANK, amount: '1' })], MINE)).toEqual([])
+  })
+})
+
 describe('the web history shows what the wallet contract did', () => {
   it('shows a cash-out paid from the wallet contract as sent', () => {
     const rows = mapOperations(

@@ -1,18 +1,26 @@
 /** What Airtime, Buy with naira, Cash out and the identity check are made of. */
-import { useState, type ReactNode, type Ref } from 'react';
-import { StyleSheet, TextInput, View, type TextInputProps } from 'react-native';
+import type { ReactNode } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 
-import { FACE } from '../../theme/type';
-import { BLOCK_SIDE, Block, Button, Head, Line, Note, sayBriefly, Screen, SmallButton, useGround, useMeasures, Words, fitAnton, type GroundName } from '../kit';
+import { useReduceMotion } from '../../hooks/useReduceMotion';
+import { BLOCK_SIDE, Block, Button, Caret, Figure, Head, Line, Note, sayBriefly, Screen, SmallButton, useGround, useMeasures, Words, fitAnton, type GroundName } from '../kit';
+import { feeWords, localPhone, naira } from './words';
 
-/** ₦5,000, and ₦5,000.50 only when there are kobo. */
-export const naira = (n: number): string => `₦${n.toLocaleString('en-NG', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
+export { feeWords, localPhone, naira };
 /** 4:09. */
 export const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 /** As the orders are counted: XLM to four places, USDC to two. */
 export const coins = (amount: number, coin: string): string => amount.toFixed(coin.toLowerCase() === 'xlm' ? 4 : 2);
+
+/** The number of an order, short. A press copies the whole of it. */
+export function Reference({ of, testID }: { of: string; testID?: string }) {
+  return <Line name="Reference" value={of.length > 16 ? `${of.slice(0, 8)}…${of.slice(-4)}` : of} mono icon="copy" onPress={() => copy(of, 'The reference is copied.')} testID={testID} />;
+}
+
+/** What somebody gets, with two places and rounded down: never more is said than comes. */
+export const coinsIn = (amount: number): string => (Math.floor(amount * 100 + 1e-6) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const copy = (value: string, said: string): void => void Clipboard.setStringAsync(value).then(() => sayBriefly(said)).catch(() => undefined);
 
@@ -38,54 +46,52 @@ const grouped = (typed: string): string => {
   return `₦${(whole.replace(/^0+(?=\d)/, '') || '0').replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${rest.length ? `.${rest.join('')}` : ''}`;
 };
 
-/**
- * An amount of naira as it is typed: the figure of the screen, in groups of three, and
- * smaller only to fit. The phone's own number keys write it into a field that lies
- * over the figure and shows nothing itself, because a field does not set Anton on the
- * line of the words beside it.
- */
-export function TypedNaira({ value, onChange, label, input, ref, testID }: { value: string; onChange: (typed: string) => void; label: string; input?: Omit<TextInputProps, 'value' | 'onChangeText' | 'style'>; ref?: Ref<TextInput>; testID?: string }) {
-  const ground = useGround();
+/** How large the figure of a naira page is, on every step, and the room it stands on. */
+const useCashFigure = () => {
   const { width, small } = useMeasures();
-  const [on, setOn] = useState(false);
-  const most = small ? 72 : 104;
-  const words = grouped(value);
-  const size = fitAnton(words, most, width - 2 * BLOCK_SIDE - 16);
+  const most = small ? 84 : 120;
+  return { most, room: width - 2 * BLOCK_SIDE, height: Math.ceil(most * 1.14) };
+};
+
+/**
+ * The figure of a step, on every naira page. Its feet and what stands under it are at the
+ * same height on every step, however long it is.
+ */
+export function StepFigure({ children, unit, testID }: { children: string; unit?: string; testID?: string }) {
+  const { most, room, height } = useCashFigure();
   return (
-    <View style={[styles.typed, { height: Math.ceil(most * 1.14) }]}>
-      <Words
-        importantForAccessibility="no"
-        maxFontSizeMultiplier={1}
-        lines={1}
-        color={value ? ground.text : ground.muted}
-        style={{ fontFamily: FACE.anton, fontSize: size, lineHeight: Math.ceil(size * 1.14) }}
-      >
-        {words}
-      </Words>
-      {on ? <View style={[styles.caret, { height: size * 0.7, backgroundColor: ground.text }]} /> : null}
-      <TextInput
-        keyboardType="number-pad"
-        maxLength={12}
-        {...input}
-        ref={ref}
-        value={value}
-        onChangeText={onChange}
-        onFocus={() => setOn(true)}
-        onBlur={() => setOn(false)}
-        // Its letters are not seen, so what is typed always goes to the end.
-        selection={{ start: value.length, end: value.length }}
-        caretHidden
-        accessibilityLabel={label}
-        selectionColor={ground.clear}
-        testID={testID}
-        style={[StyleSheet.absoluteFill, { color: ground.clear }]}
-      />
+    <View style={[styles.step, { height }]}>
+      <Figure size={most} room={room} unit={unit} testID={testID}>
+        {children}
+      </Figure>
     </View>
   );
 }
 
-/** Four amounts to tap instead of typing. */
+/** The same figure while naira are typed on Veil's own keys (the kit's Keypad), with a caret behind it. */
+export function KeyedNaira({ value, testID }: { value: string; testID?: string }) {
+  const ground = useGround();
+  const calm = useReduceMotion();
+  const { most, room, height } = useCashFigure();
+  const words = grouped(value);
+  const size = fitAnton(words, most, room);
+  return (
+    <View accessible accessibilityLabel={`Amount: ${words}`} accessibilityLiveRegion="polite" style={[styles.keyed, { height }]} testID={testID}>
+      <Figure silent size={most} room={room} color={value ? ground.text : ground.muted} style={styles.bare}>
+        {words}
+      </Figure>
+      {/* In the margin at most: the figure does not make room for it. */}
+      <View style={styles.after}>
+        <Caret still={calm} height={size * 0.7} foot={size * 0.146} color={ground.text} />
+      </View>
+    </View>
+  );
+}
+
+/** A few amounts to tap instead of typing, in one row. Where they would need two, the typed figure and its price need the room more. */
 export function Quick({ amounts, onPick }: { amounts: readonly number[]; onPick: (amount: number) => void }) {
+  const { narrow, large } = useMeasures();
+  if (narrow && large) return null;
   return (
     <View style={styles.wrap}>
       {amounts.map((amount) => (
@@ -129,10 +135,12 @@ const styles = StyleSheet.create({
   shoutSmall: { fontSize: 42, lineHeight: 46 },
   state: { fontSize: 50, lineHeight: 55 },
   stateSmall: { fontSize: 38, lineHeight: 42 },
-  typed: { flexDirection: 'row', alignItems: 'center' },
-  caret: { width: 3, marginLeft: 6 },
-  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  quick: { paddingHorizontal: 16, flexGrow: 1 },
+  step: { justifyContent: 'flex-end' },
+  keyed: { flexDirection: 'row', alignItems: 'flex-end', marginRight: -BLOCK_SIDE },
+  bare: { alignSelf: 'flex-end' },
+  after: { marginLeft: -2, width: 0 },
+  wrap: { flexDirection: 'row', gap: 8, marginTop: 6 },
+  quick: { paddingHorizontal: 8, flexGrow: 1 },
   start: { alignSelf: 'flex-start', marginTop: 4 },
   foot: { gap: 10 },
 });

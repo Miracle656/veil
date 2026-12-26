@@ -34,6 +34,7 @@ const FEE_DESTINATION = 'GCDPRN5URKLVHTRRJZGFYHLMXXCZZWWVPT5QRHMCPKHNHB6SPFUZWFJ
 
 const CUSTOMER_REF = 'veil_airtime_customer_123';
 const PHONE = '08030000000';
+const SHOWN = '0803 000 0000';
 const RATE = 1450;
 /** ₦500 at ₦1,450 per USDC, at the 7 decimals both `payBill` and `spendAsset` use. */
 const LOCKED_COST = 0.3448276;
@@ -51,7 +52,7 @@ jest.mock('expo-router', () => {
 });
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
 jest.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 
 jest.mock('expo-clipboard', () => ({
@@ -109,6 +110,8 @@ const mockGetBillStatus = jest.fn();
 const mockGetOnrampRate = jest.fn();
 const mockIsNairaVerified = jest.fn();
 const mockGetCustomerRef = jest.fn();
+const mockMismatch = { current: false };
+const mockSetMismatch = jest.fn();
 jest.mock('../lib/onramp', () => {
   const actual = jest.requireActual('../lib/onramp');
   return {
@@ -118,6 +121,8 @@ jest.mock('../lib/onramp', () => {
     getOnrampRate: (...args: unknown[]) => mockGetOnrampRate(...args),
     isNairaVerified: (...args: unknown[]) => mockIsNairaVerified(...args),
     getCustomerRef: (...args: unknown[]) => mockGetCustomerRef(...args),
+    isNairaKycMismatch: async () => mockMismatch.current,
+    setNairaKycMismatch: (...args: unknown[]) => mockSetMismatch(...args),
   };
 });
 
@@ -126,14 +131,25 @@ jest.mock('../lib/activity', () => ({
   getFeePayerAddress: () => mockGetFeePayerAddress(),
 }));
 
+const mockHeld = { usdc: '100', xlm: '100' };
+jest.mock('../lib/walletStore', () => ({ ...jest.requireActual('../lib/walletStore'), getWalletAddress: async () => 'C_SMART_WALLET' }));
+jest.mock('../lib/holdings', () => ({ loadHoldings: async () => [{ code: 'USDC', balance: mockHeld.usdc }, { code: 'XLM', balance: mockHeld.xlm }] }));
+
 const mockSaveBillOrder = jest.fn();
 const mockGetBillOrders = jest.fn();
+const mockForget = jest.fn();
+const mockBillPaid = jest.fn();
 jest.mock('../lib/billOrders', () => {
   const actual = jest.requireActual('../lib/billOrders');
   return {
     ...actual,
     saveBillOrder: (...args: unknown[]) => mockSaveBillOrder(...args),
     getBillOrders: (...args: unknown[]) => mockGetBillOrders(...args),
+    recheckPendingBillOrders: (...args: unknown[]) => mockGetBillOrders(...args),
+    getBillOrder: async (id: string) => (await mockGetBillOrders()).find((one: { orderId: string }) => one.orderId === id) ?? null,
+    updateBillOrderStatus: async () => null,
+    forgetBillOrder: async (...args: unknown[]) => mockForget(...args),
+    noteBillPaid: async (...args: unknown[]) => mockBillPaid(...args),
   };
 });
 
@@ -156,16 +172,18 @@ async function renderScreen(): Promise<Tree> {
 const type = (tree: Tree, id: string, words: string) =>
   act(() => tree.root.findAll((n) => n.props.testID === id && typeof n.props.onChangeText === 'function').pop()!.props.onChangeText(words));
 
-/** Fill the form and move to the check, where the fee is shown. */
+/** The amount, the number, and on to the check, where the fee is shown. */
 async function enterForm(tree: Tree, coin: 'usdc' | 'xlm' = 'usdc') {
   if (coin !== 'usdc') {
     press(tree, 'airtime-coin-XLM');
     await flush();
   }
-  type(tree, 'airtime-phone-input', PHONE);
-  type(tree, 'airtime-amount-input', '500');
-  await flush();
+  for (const key of ['5', '0', '0']) press(tree, `key-${key}`);
   press(tree, 'airtime-continue-btn');
+  await flush();
+  type(tree, 'airtime-phone-input', PHONE);
+  await flush();
+  press(tree, 'airtime-to-check');
   await flush();
   await flush();
 }
@@ -204,6 +222,9 @@ describe('Airtime flow (#1141)', () => {
     jest.clearAllMocks();
     jest.useFakeTimers();
     mockNetworkName.current = 'mainnet';
+    mockMismatch.current = false;
+    Object.assign(mockHeld, { usdc: '100', xlm: '100' });
+    mockBillPaid.mockResolvedValue(null);
     mockFeeFree.current = false;
     mockGetCustomerRef.mockResolvedValue(CUSTOMER_REF);
     mockGetFeePayerAddress.mockResolvedValue(REFUND_ADDRESS);
@@ -231,20 +252,19 @@ describe('Airtime flow (#1141)', () => {
 
     // The confirm step shows what will be spent before the passkey prompt.
     const confirmText = getAllText(root);
-    expect(confirmText).toContain(`₦500 airtime to ${PHONE} costs`);
-    expect(confirmText).toContain('0.34 USDC');
+    expect(confirmText).toContain(`To ${SHOWN}`);
+    // 0.3448276 is what leaves: never less is shown than is taken.
+    expect(confirmText).toContain('You pay, about 0.35 USDC');
     expect(confirmText).toContain('Network fee');
-    // It leaves the person's own accounts, so Veil does not say that it pays.
-    expect(confirmText).toContain('A little XLM');
 
     await pay(root);
 
     // A vend that settles must be reported as sent, with the number it went to.
     const doneText = getAllText(root);
-    expect(doneText).toContain('Airtime sent');
-    expect(doneText).toContain(`₦500 is on ${PHONE}`);
-    expect(doneText).toContain('You spent');
-    expect(doneText).toContain('0.34 USDC');
+    expect(doneText).toContain('The airtime is sent');
+    expect(doneText).toContain(`It is on ${SHOWN} now, or in a moment.`);
+    expect(doneText).toContain('You paid, about 0.35 USDC');
+    expect(mockBillPaid).toHaveBeenCalledWith('ord_airtime_500_abc123', 'airtime_spend_hash_abc123', undefined);
 
     // The spend went to the reserved order's wallet, for the locked amount.
     expect(mockPayBill).toHaveBeenCalledWith({
@@ -266,7 +286,7 @@ describe('Airtime flow (#1141)', () => {
       amount: String(LOCKED_COST),
       asset: { code: 'USDC', issuer: USDC_MAINNET_ISSUER },
       deploy: mockDeploy,
-      noVeilFee: false,
+      veilFee: null,
     });
   });
 
@@ -286,7 +306,7 @@ describe('Airtime flow (#1141)', () => {
       to: LINQ_DEPOSIT_WALLET,
       amount: String(LOCKED_COST),
       deploy: mockDeploy,
-      noVeilFee: false,
+      veilFee: null,
     });
   });
 
@@ -309,13 +329,17 @@ describe('Airtime flow (#1141)', () => {
     expect(canPay(root)).toBe(true);
 
     await pay(root);
+    // The fee that was shown is the one that is signed.
+    expect(mockSpendAsset.mock.calls[0][0].veilFee).toEqual(expect.objectContaining({ amount: '0.05' }));
+    // Nothing was paid for it, so it is not among the things that were bought.
+    expect(mockForget).toHaveBeenCalledWith('ord_airtime_500_abc123');
 
     // The person is told what the wallet holds and that it is short — not sent
     // to a terminal failure, and not told they were charged.
     const text = getAllText(root);
     expect(text).toContain('This wallet holds 0.2 USDC, less than this top-up needs.');
-    expect(text).not.toContain('Airtime sent');
-    expect(text).not.toContain('No airtime came');
+    expect(text).not.toContain('The airtime is sent');
+    expect(text).not.toContain('The top-up failed');
     // Still on the confirm step, with the order intact and nothing polled.
     expect(canPay(root)).toBe(true);
     expect(mockGetBillStatus).not.toHaveBeenCalled();
@@ -326,6 +350,7 @@ describe('Airtime flow (#1141)', () => {
     await enterForm(root);
     mockSpendAsset.mockResolvedValue({ is: 'not-yet', hash: 'lost' });
     // Nothing before it; from then on nobody knows.
+    mockGetBillOrders.mockResolvedValue([{ orderId: 'x', customerRef: CUSTOMER_REF, category: 'airtime', provider: 'MTN', identifier: PHONE, amount: 500, amountCrypto: LOCKED_COST, asset: 'usdc', status: 'pending', time: Date.now() }]);
     mockSettleOrder.mockResolvedValueOnce({ is: 'nothing' }).mockResolvedValue({ is: 'not-yet', orderId: 'x', hash: 'lost' });
     await pay(root);
     expect(getAllText(root)).toContain('Do not pay again');
@@ -337,8 +362,10 @@ describe('Airtime flow (#1141)', () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(5_000);
     });
-    expect(getAllText(root)).toContain('Airtime sent');
+    expect(getAllText(root)).toContain('The airtime is sent');
     expect(mockNoted).toHaveBeenCalledWith('airtime', 'lost');
+    expect(mockBillPaid).toHaveBeenCalledWith('x', 'lost', undefined);
+    expect(mockForget).not.toHaveBeenCalled();
     expect(mockPayBill).toHaveBeenCalledTimes(1);
   });
 
@@ -356,7 +383,7 @@ describe('Airtime flow (#1141)', () => {
     expect(mockPreviewSpendFee).toHaveBeenCalled();
     for (const [params] of mockPreviewSpendFee.mock.calls) expect(params.noVeilFee).toBe(true);
     expect(mockSpendAsset).toHaveBeenCalledTimes(1);
-    expect(mockSpendAsset.mock.calls[0][0].noVeilFee).toBe(true);
+    expect(mockSpendAsset.mock.calls[0][0].veilFee).toBeNull();
   });
 
   it('says nothing about a free fee on an ordinary day', async () => {
@@ -365,7 +392,7 @@ describe('Airtime flow (#1141)', () => {
     await enterForm(root);
     await pay(root);
     expect(mockPreviewSpendFee.mock.calls[0][0].noVeilFee).toBe(false);
-    expect(mockSpendAsset.mock.calls[0][0].noVeilFee).toBe(false);
+    expect(mockSpendAsset.mock.calls[0][0].veilFee).toBeNull();
   });
 
   it('stays on the confirm step and names the reason when the spend fails', async () => {
@@ -381,62 +408,156 @@ describe('Airtime flow (#1141)', () => {
     expect(text).toContain('The spending account could not cover the network fee.');
     // No crypto left the wallet, so this is not a failed payment and must not
     // claim to be one.
-    expect(text).not.toContain('No airtime came');
-    expect(text).not.toContain('Airtime sent');
+    expect(text).not.toContain('The top-up failed');
+    expect(text).not.toContain('The airtime is sent');
     expect(canPay(root)).toBe(true);
     expect(mockGetBillStatus).not.toHaveBeenCalled();
   });
 
-  it('reports a poll timeout as unconfirmed, never as a failure', async () => {
-    mockGetBillStatus.mockResolvedValue(statusResponse('pending'));
+  const wait = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
 
+  it('goes on asking for as long as it takes, promises no time, and says not to pay again', async () => {
     const root = await renderScreen();
     await enterForm(root);
     await pay(root);
-
-    // The bounded wait is 12 polls at 10 seconds apart.
-    for (let i = 0; i < 12; i++) {
-      await act(async () => {
-        jest.advanceTimersByTime(10_000);
-      });
-    }
-
+    expect(getAllText(root)).toContain('On its way');
+    await wait(5 * 60_000);
     const text = getAllText(root);
-    expect(text).toContain('Not known yet');
-    expect(text).toContain('MTN is taking longer than usual to confirm it.');
-    expect(text).toContain('Your top-up may already have arrived.');
-    // The person has already been charged; saying it failed invites a second payment.
-    expect(text).not.toContain('No airtime came');
-    expect(text).toContain('Left this wallet');
-    expect(text).toContain('Do not pay again yet.');
+    expect(text).toContain('Do not pay again.');
+    expect(text).not.toContain('The top-up failed');
+    expect(text).not.toMatch(/minute/);
+    mockGetBillStatus.mockResolvedValue(statusResponse('Settled in treasury (completed)'));
+    await wait(11_000);
+    expect(getAllText(root)).toContain('The airtime is sent');
   });
 
-  it('reports repeated poll errors as unconfirmed after three attempts', async () => {
+  it('says when it gets no answer, and goes on asking', async () => {
     mockGetBillStatus.mockRejectedValue(new Error('network unreachable'));
-
     const root = await renderScreen();
     await enterForm(root);
     await pay(root);
+    await wait(21_000);
+    expect(getAllText(root)).toContain('Veil cannot ask how it stands just now. It keeps trying.');
+    expect(getAllText(root)).toContain('On its way');
+    mockGetBillStatus.mockResolvedValue(statusResponse('completed'));
+    await wait(11_000);
+    expect(getAllText(root)).toContain('The airtime is sent');
+  });
 
-    // First check fails immediately, then two interval retries reach the budget.
-    for (let i = 0; i < 2; i++) {
-      await act(async () => {
-        jest.advanceTimersByTime(10_000);
-      });
-    }
-
+  it.each([
+    ['refund_pending', 'On its way back', 'Your USDC is being sent back.'],
+    ['cancel_requested', 'Being cancelled', 'Your USDC is not back yet.'],
+    ['failed', 'The top-up failed', 'Veil does not know yet what became of it, and keeps asking.'],
+  ])('%s is told as begun, and is asked about until the money is back', async (status, heading, words) => {
+    mockGetBillStatus.mockResolvedValue(statusResponse(status));
+    const root = await renderScreen();
+    await enterForm(root);
+    await pay(root);
     const text = getAllText(root);
-    expect(text).toContain('Not known yet');
-    expect(text).toContain('Veil asked 3 times and got no answer.');
-    expect(text).toContain('Your top-up may already have arrived.');
-    expect(text).not.toContain('No airtime came');
+    expect(text).toContain(heading);
+    expect(text).toContain(words);
+    expect(text).not.toContain('It came back');
+    mockGetBillStatus.mockResolvedValue(statusResponse('refunded (failed)'));
+    await wait(11_000);
+    expect(getAllText(root)).toContain('Your USDC was sent back to your spending account.');
+    const asked = mockGetBillStatus.mock.calls.length;
+    await wait(60_000);
+    expect(mockGetBillStatus).toHaveBeenCalledTimes(asked);
+  });
+
+  it('shows a paid order that is still open when the page is opened again', async () => {
+    mockGetBillOrders.mockResolvedValue([{ orderId: 'open', customerRef: CUSTOMER_REF, category: 'airtime', provider: 'AIRTEL', identifier: PHONE, amount: 700, amountCrypto: 0.5, asset: 'usdc', status: 'processing', time: Date.now(), txHash: 'h' }]);
+    const root = await renderScreen();
+    expect(getAllText(root)).toContain(`₦700 for ${SHOWN}: on its way.`);
+    press(root, 'airtime-see');
+    await flush();
+    expect(mockGetBillStatus).toHaveBeenCalledWith(CUSTOMER_REF, 'open');
+    expect(getAllText(root)).toContain('Network Airtel');
+  });
+
+  it('tells the end of an order that was open when the page was opened, and not as if it were of now', async () => {
+    const kept = { orderId: 'o1', customerRef: CUSTOMER_REF, category: 'airtime', provider: 'MTN', identifier: PHONE, amount: 500, amountCrypto: 1, asset: 'usdc', status: 'processing', time: Date.now(), txHash: 'h' };
+    mockGetBillOrders.mockResolvedValueOnce([kept]);
+    mockGetBillOrders.mockResolvedValue([{ ...kept, status: 'settled (completed)', endedAt: Date.now() }]);
+    const root = await renderScreen();
+    await flush();
+    expect(getAllText(root)).toContain(`₦500 for ${SHOWN}: the airtime is sent.`);
+    press(root, 'airtime-see');
+    await flush();
+    expect(getAllText(root)).toContain('The airtime is sent');
+    expect(getAllText(root)).toContain('Known since');
+  });
+
+  it('says "Known since" about an end that came while nobody asked', async () => {
+    const kept = { orderId: 'o1', customerRef: CUSTOMER_REF, category: 'airtime', provider: 'MTN', identifier: PHONE, amount: 500, amountCrypto: 1, asset: 'usdc', status: 'processing', time: Date.now() - 3_600_000, txHash: 'h' };
+    mockGetBillOrders.mockResolvedValue([kept]);
+    mockGetBillStatus.mockResolvedValue(statusResponse('settled'));
+    const root = await renderScreen();
+    press(root, 'airtime-see');
+    await flush();
+    expect(getAllText(root)).toContain('Known since');
+  });
+
+  it('does not wait for good for a payment that went through when its order is not kept here', async () => {
+    mockSettleOrder.mockResolvedValue({ is: 'went-through', orderId: 'gone', hash: 'h' });
+    const root = await renderScreen();
+    await flush();
+    expect(getAllText(root)).toContain('Your last payment went through. This phone has no more about its order.');
+    expect(byId(root, 'airtime-form')).toBeTruthy();
+  });
+
+  it('chooses no network for a number whose first digits it does not know', async () => {
+    const root = await renderScreen();
+    for (const key of ['5', '0', '0']) press(root, `key-${key}`);
+    press(root, 'airtime-continue-btn');
+    await flush();
+    type(root, 'airtime-phone-input', '07020000000');
+    await flush();
+    expect(getAllText(root)).toContain('Choose the network');
+    press(root, 'airtime-to-check');
+    await flush();
+    expect(byId(root, 'airtime-confirm')).toBeUndefined();
+    press(root, 'airtime-network-Glo');
+    await flush();
+    press(root, 'airtime-to-check');
+    await flush();
+    expect(getAllText(root)).toContain('Network Glo');
+  });
+
+  it('offers nothing that the wallet cannot pay', async () => {
+    mockHeld.usdc = '0.2';
+    const root = await renderScreen();
+    for (const key of ['5', '0', '0']) press(root, `key-${key}`);
+    expect(byId(root, 'airtime-too-much')).toBeTruthy();
+    press(root, 'airtime-continue-btn');
+    expect(byId(root, 'airtime-number')).toBeUndefined();
+  });
+
+  it('cannot be paid before the fee is known', async () => {
+    let answer: (fee: null) => void = () => undefined;
+    mockPreviewSpendFee.mockReturnValue(new Promise((ok) => (answer = ok)));
+    const root = await renderScreen();
+    await enterForm(root);
+    expect(canPay(root)).toBe(false);
+    await act(async () => answer(null));
+    expect(canPay(root)).toBe(true);
+  });
+
+  it('leads to support, not in a circle, when the wallet has no NIN that was checked', async () => {
+    mockPayBill.mockRejectedValue(new Error('customer has not completed KYC'));
+    const root = await renderScreen();
+    await enterForm(root);
+    await pay(root);
+    expect(byId(root, 'airtime-stranded')).toBeTruthy();
+    expect(mockSetMismatch).toHaveBeenCalledWith(true);
+    expect(mockSpendAsset).not.toHaveBeenCalled();
   });
 
   it('has no form for test money, and leads to the network', async () => {
     mockNetworkName.current = 'testnet';
     const root = await renderScreen();
     expect(byId(root, 'airtime-real-money')).toBeTruthy();
-    expect(byId(root, 'airtime-amount-input')).toBeUndefined();
+    expect(byId(root, 'airtime-typed')).toBeUndefined();
     expect(mockGetOnrampRate).not.toHaveBeenCalled();
     press(root, 'to-network');
     expect(mockPush).toHaveBeenCalledWith('/settings');
@@ -445,16 +566,15 @@ describe('Airtime flow (#1141)', () => {
   it('shows no price when the rate could not be read, and asks again', async () => {
     mockGetOnrampRate.mockRejectedValue(new Error('no answer'));
     const root = await renderScreen();
-    type(root, 'airtime-amount-input', '500');
-    type(root, 'airtime-phone-input', PHONE);
+    for (const key of ['5', '0', '0']) press(root, `key-${key}`);
     expect(byId(root, 'rate-failed')).toBeTruthy();
     expect(byId(root, 'airtime-costs')).toBeUndefined();
     press(root, 'airtime-continue-btn');
     await flush();
-    expect(byId(root, 'airtime-confirm')).toBeUndefined();
+    expect(byId(root, 'airtime-number')).toBeUndefined();
     mockGetOnrampRate.mockResolvedValue(RATE);
     press(root, 'rate-again');
     await flush();
-    expect(getAllText(root)).toContain('0.34 USDC');
+    expect(getAllText(root)).toContain('0.35 USDC');
   });
 });

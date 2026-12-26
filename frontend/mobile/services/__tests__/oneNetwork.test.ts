@@ -136,18 +136,42 @@ it('sends nothing when the app is on the other network by the time the button is
   expect(mockPrompt).not.toHaveBeenCalled();
 });
 
-it('does nothing on mainnet that the app has closed there, though a ticket says mainnet', async () => {
+it('pays an address with a number in it with real money, for that network alone', async () => {
+  await setNetwork('mainnet');
   const quote = await quoted();
+  expect(quote).toMatchObject({ network: 'mainnet', amount: 30_000_000n });
+  await deposits.pay(quote, () => {});
+  expect(mockPrompt).toHaveBeenCalledTimes(1);
+  const envelope = new URLSearchParams(asked.find(({ method }) => method === 'POST')!.body!).get('tx')!;
+  const tx = new Transaction(envelope, Networks.PUBLIC);
+  expect(tx.operations).toMatchObject([{ type: 'payment', destination: M, amount: '3.0000000' }]);
+  expect(me.verify(tx.hash(), tx.signatures[0].signature())).toBe(true);
+  expect(me.verify(new Transaction(envelope, Networks.TESTNET).hash(), tx.signatures[0].signature())).toBe(false);
+  // Veil's own addresses, W… and pay links, are read by the same rules as on the website.
+  expect(await deposits.readPayable(`https://app.useveilapp.xyz/pay/${M}?n=testnet`)).toMatchObject({ ok: false });
+});
+
+it('pays a pay link with at most 10 of real money at a time, as the website does, and an address by itself as any other', async () => {
+  await setNetwork('mainnet');
+  const link = `https://app.useveilapp.xyz/pay/${M}?n=mainnet`;
+  const quote = async (text: string, typed: string) => {
+    const read = await deposits.readPayable(text);
+    if (!read?.ok) throw new Error(read?.why ?? 'not read');
+    return deposits.quotePay({ request: read.request, asset: { code: 'XLM', issuer: null }, typed });
+  };
+  expect(await quote(link, '10.0000001')).toEqual({ ok: false, why: 'While this is new on mainnet, Veil pays a deposit address at most 10 XLM at a time.' });
+  expect(await quote(link, '10')).toMatchObject({ ok: true });
+  expect(await quote(M, '11')).toMatchObject({ ok: true });
+});
+
+it('does nothing on mainnet that the app has closed there, though a ticket says mainnet', async () => {
   await setNetwork('mainnet');
   asked.length = 0;
   const there = { ...ticket, network: 'mainnet' as const };
   const place = { kind: 'pool' as const, id: 'C', asset: 'C' };
-  expect(await deposits.pay({ ...quote, network: 'mainnet' }, () => {})).toEqual({ is: 'refused', message: closed('pay-numbered', 'mainnet') });
-  expect(await pools.putIn({ ...there, pool: {}, most: {} } as never, () => {})).toEqual({ is: 'refused', message: closed('pools-put-in', 'mainnet') });
   expect(await lending.putIn({ ...there, place, amount: 1n } as never, () => {})).toEqual({ is: 'refused', message: closed('yield-put-in', 'mainnet') });
   expect(await perps.getUsdcForPerps(there, () => {})).toEqual({ is: 'refused', message: closed('perps', 'mainnet') });
   await expect(perps.readMarkets()).rejects.toThrow(closed('perps', 'mainnet')!);
-  expect(await deposits.makeAddress({ name: 'Ada' })).toEqual({ ok: false, why: closed('deposits', 'mainnet') });
   expect(asked).toEqual([]);
 });
 

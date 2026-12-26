@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import {
+  NETWORK,
   createAgentAuth,
   createRateLimiter,
   handleChat,
@@ -109,12 +110,12 @@ function sessionTokenFrom(req: NextRequest, body: Record<string, unknown>): stri
   return typeof body.sessionToken === 'string' ? body.sessionToken.trim() : ''
 }
 
-/** Health check for the uptime probe. Reports configuration, never secrets. */
+/** Health check for the uptime probe, and which network this server reads. Reports configuration, never secrets. */
 export async function GET() {
   const configured = !!(
     process.env.OPENROUTER_API_KEY || process.env.ANTHROPIC_API_KEY || process.env.DEEPSEEK_API_KEY
   )
-  return NextResponse.json({ ok: configured, model: configured ? llm().label : null })
+  return NextResponse.json({ ok: configured, model: configured ? llm().label : null, network: NETWORK })
 }
 
 export async function POST(req: NextRequest) {

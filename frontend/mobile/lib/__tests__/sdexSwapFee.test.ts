@@ -18,16 +18,17 @@
 
 import { Keypair, Networks } from '@stellar/stellar-sdk';
 
+import type { PlatformFee } from '../platformFee';
 import { sdexSwap } from '../sdexSwap';
 
 const TREASURY = 'GDYAZCT2QZZEEOG3WXBRF6IQNUVSUR3V5RW6M4RVMWGDWH3PWCSWYEF4';
 const USDC_TESTNET_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 const TX_HASH = 'a'.repeat(64);
+const SHOWN: PlatformFee = { amount: '0.1', assetCode: 'XLM', assetIssuer: null, destination: TREASURY };
 
 const mockSubmitTransaction = jest.fn();
 const mockLoadAccount = jest.fn();
 const mockStrictSendPathsCall = jest.fn();
-const mockFetchPlatformFee = jest.fn();
 
 let signerSecret: string;
 let signerPubKey: string;
@@ -58,9 +59,6 @@ jest.mock('../network', () => ({
 jest.mock('../fees', () => ({ inclusionFee: () => '100' }));
 jest.mock('../feePayerCheck', () => ({
   assertFeePayerCanCoverFee: jest.fn(async () => undefined),
-}));
-jest.mock('../platformFee', () => ({
-  fetchPlatformFee: (...args: unknown[]) => mockFetchPlatformFee(...args),
 }));
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk');
@@ -120,10 +118,10 @@ const XLM = { code: 'XLM', issuer: null };
 const USDC = { code: 'USDC', issuer: USDC_TESTNET_ISSUER };
 
 /** Swaps 10 XLM for USDC from an account holding `spendable` spendable XLM. */
-async function runSwap(spendable: string, trusted: boolean) {
+async function runSwap(spendable: string, trusted: boolean, veilFee: PlatformFee | null = SHOWN) {
   mockLoadAccount.mockResolvedValue(accountWithSpendable(spendable, { trusted }));
   mockSubmitTransaction.mockResolvedValue({ hash: TX_HASH });
-  return sdexSwap({ signerSecret, from: XLM, amountIn: '10', to: USDC, slippageBps: 50 });
+  return sdexSwap({ signerSecret, from: XLM, amountIn: '10', to: USDC, slippageBps: 50, veilFee });
 }
 
 /** The transaction that was actually submitted. */
@@ -137,12 +135,6 @@ function submitted() {
 beforeEach(() => {
   jest.clearAllMocks();
   xlmToUsdcPath();
-  mockFetchPlatformFee.mockResolvedValue({
-    amount: '0.1',
-    assetCode: 'XLM',
-    assetIssuer: null,
-    destination: TREASURY,
-  });
 });
 
 describe('sdexSwap attaches the Veil fee only within the full margin (#1201)', () => {
@@ -198,29 +190,22 @@ describe('sdexSwap attaches the Veil fee only within the full margin (#1201)', (
     expect(tx.operations[1].destination).toBe(TREASURY);
   });
 
-  it('prices the fee in the asset the swap is spending', async () => {
-    await runSwap('20', false);
-    expect(mockFetchPlatformFee).toHaveBeenCalledWith('XLM', 10);
-  });
-
-  it('never asks for a fee when the swap pays in an issued asset', async () => {
+  it('takes no fee when the swap pays in an issued asset', async () => {
     mockStrictSendPathsCall.mockResolvedValue({
       records: [{ destination_asset_type: 'native', destination_amount: '9.95', path: [] }],
     });
     mockLoadAccount.mockResolvedValue(accountWithSpendable('20', { trusted: true }));
     mockSubmitTransaction.mockResolvedValue({ hash: TX_HASH });
 
-    await sdexSwap({ signerSecret, from: USDC, amountIn: '5', to: XLM, slippageBps: 50 });
+    await sdexSwap({ signerSecret, from: USDC, amountIn: '5', to: XLM, slippageBps: 50, veilFee: SHOWN });
 
-    expect(mockFetchPlatformFee).not.toHaveBeenCalled();
     const tx = submitted();
     expect(tx.operations).toHaveLength(1);
     expect(tx.operations[0].type).toBe('pathPaymentStrictSend');
   });
 
-  it('goes out feeless when the fee service says nothing', async () => {
-    mockFetchPlatformFee.mockResolvedValue(null);
-    await expect(runSwap('20', false)).resolves.toBe(TX_HASH);
+  it('takes no fee when none was shown', async () => {
+    await expect(runSwap('20', false, null)).resolves.toBe(TX_HASH);
     expect(submitted().operations).toHaveLength(2);
   });
 

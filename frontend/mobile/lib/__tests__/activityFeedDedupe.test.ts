@@ -46,6 +46,13 @@ function record(over: Partial<TxRecord> = {}): TxRecord {
 
 beforeEach(() => hydrateActivityFeed([]));
 
+it('money that was counted together is not counted again when a part of it comes from another source', () => {
+  hydrateActivityFeed([record({ id: 'a', type: 'received', amount: '1', step: 'opened' }), record({ id: 'b', type: 'received', amount: '5.5', step: 'closed' })]);
+  expect(getActivityFeed()).toMatchObject([{ amount: '6.5' }]);
+  appendActivityFeed([record({ id: 'w-1', type: 'received', amount: '1' })]);
+  expect(getActivityFeed()).toMatchObject([{ amount: '6.5' }]);
+});
+
 describe('one movement seen through two sources', () => {
   it('does not list a transfer twice when its id changes between polls', () => {
     // Poll 1: only the contract event exists yet.

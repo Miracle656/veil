@@ -7,6 +7,8 @@ import type { ChatTurn, LlmProvider } from './llm.js'
  */
 export { createAgentAuth, isAuthFailure } from './auth.js'
 export type { AgentSignedMessage } from './auth.js'
+/** The one network this server reads, so its answer to GET can name it. */
+export { NETWORK } from './network.js'
 
 /**
  * One chat request, over plain HTTP.

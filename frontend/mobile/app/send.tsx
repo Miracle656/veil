@@ -50,13 +50,14 @@ import { useHiddenAmounts } from '../hooks/useHiddenAmounts';
 import { useReduceMotion } from '../hooks/useReduceMotion';
 import { TIME } from '../theme/measures';
 import type { Doing } from '../services/act';
-import { readAlreadyPaid, type CameIn } from '../services/deposits';
+import { mostAtOnce, readAlreadyPaid, type CameIn } from '../services/deposits';
 import {
   canMove,
   coinKey,
   mostOf,
   figure,
   forOtherNetwork,
+  formatUnits,
   parseUnits,
   quoteSend,
   readSend,
@@ -87,7 +88,7 @@ export default function SendRoute() {
   const params = Object.fromEntries((['to', 'link', 'amount', 'asset', 'issuer', 'memo', 'memo_type', 'network', 'n'] as const).map((name) => [name, carried(one(raw[name]))])) as Required<Omit<Params, 'mode'>>;
   // A second link that comes while Send is open is another payment.
   const which = JSON.stringify(params);
-  if (one(raw.mode) === 'link') return <OnNetwork waiting={<Waiting />}>{() => <SendLink amount={params.amount} />}</OnNetwork>;
+  if (one(raw.mode) === 'link') return <OnNetwork waiting={<Waiting />}>{() => <SendLink amount={params.amount} asset={params.asset} />}</OnNetwork>;
   return <OnNetwork waiting={<Waiting />}>{() => <Send key={which} params={params} />}</OnNetwork>;
 }
 
@@ -127,10 +128,14 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
   const [sentAt, setSentAt] = useState(0);
   const [link, setLink] = useState<string | null>(null);
 
+  /** What a link filled in, while nobody has typed over it. */
+  const filled = useRef<string | null>(null);
   const fill = useCallback((next: Recipient, wants: Asked) => {
     setTo(next);
     setAsked(wants.asset || wants.amount ? wants : null);
-    if (wants.amount) setTyped(wants.amount);
+    const first = wants.amount && toBegin(next, parseUnits(wants.amount)!);
+    if (first) setTyped(first);
+    filled.current = first || null;
     if (wants.asset) setPicked(null);
     setMemo(wants.memo);
     setRefused(null);
@@ -181,12 +186,23 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
   const amount = parseUnits(typed);
   const alone = to?.kind === 'numbered' || !!memo;
   const can = now && coin ? spendable(now, coin, to) : null;
-  const most = can === null || !coin || !now ? null : mostOf(now, { ...coin, spending: can }, alone);
+  const all = can === null || !coin || !now ? null : mostOf(now, { ...coin, spending: can }, alone);
+  const atOnce = to?.request ? mostAtOnce(to.request) : null;
+  const most = all !== null && atOnce !== null && atOnce < all ? atOnce : all;
   const source = now && coin && amount !== null ? sourceOf(now, { ...coin, spending: can ?? 0n }, amount, alone) : null;
   const move = no?.move ?? (source && 'move' in source ? source.move : null);
   const over = !!source && 'most' in source;
 
   const already = useAlreadyPaid(to);
+  // Some of it came in before: what is left takes the place of all of it.
+  useEffect(() => {
+    const rest = to?.request && already && already !== 'unknown' && already.state === 'part' ? leftOf(to.request, already) : null;
+    if (!to || !rest || filled.current === null) return;
+    const next = toBegin(to, rest);
+    const was = filled.current;
+    filled.current = null;
+    setTyped((now) => (now === was ? next : now));
+  }, [to, already]);
   const who = to ? (contacts.find(({ address }) => address === to.address || address === to.behind)?.name ?? to.name) : null;
 
   const check = async (memoNow = memo) => {
@@ -301,7 +317,7 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
                     It arrives in seconds, and it can’t be undone.
                   </Words>
                 )}
-                <ActionButton label="Confirm with your passkey" doing={doing} onPress={() => void pay()} testID="send-submit" />
+                <ActionButton label={quoted.passkey ? 'Confirm with your passkey' : 'Send it'} doing={doing} onPress={() => void pay()} testID="send-submit" />
               </>
             )
           }
@@ -366,7 +382,7 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
             {typed}
           </Amount>
           <Hairline />
-          <Under funds={funds} worth={worth} most={most} code={code} lacks={lacks} />
+          <Under funds={funds} worth={worth} most={all} code={code} lacks={lacks} />
           <Parts
             most={most}
             onPick={(next) => {
@@ -376,7 +392,7 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
           />
           <Whom to={to} who={who} onPress={() => setOpen('to')} />
           {asked ? <Wanted asked={asked} to={to} already={already} pays={coin && amount !== null ? { coin, amount } : null} /> : null}
-          {coin && now && coin.wallet > 0n && (now.walletShut || (most !== null && most < coin.spending + coin.wallet && canMove(coin))) ? (
+          {coin && now && coin.wallet > 0n && (now.walletShut || (all !== null && all < coin.spending + coin.wallet && canMove(coin))) ? (
             now.walletShut ? (
               <Words as="detail" muted style={styles.said}>{`${rounded(coin.wallet)} ${code} more is in your wallet. ${now.walletShut}`}</Words>
             ) : (
@@ -444,6 +460,15 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
 
 const TIME_RISE = TIME.paid;
 
+/** What to fill in of `units`: all of it, or as much as is paid at a time. */
+const toBegin = ({ request }: Recipient, units: bigint): string => {
+  const most = request && mostAtOnce(request);
+  return formatUnits(most && most < units ? most : units);
+};
+/** What is still to come of the sum in a link, in its own coin. */
+const leftOf = ({ asset, amount }: { asset: string | null; amount: bigint | null }, { totals }: CameIn): bigint | null =>
+  asset && amount !== null ? amount - ((totals as Partial<Record<string, bigint>>)[asset] ?? 0n) : null;
+
 /** What came in already for a link that asks for an amount. */
 function useAlreadyPaid(to: Recipient | null): CameIn | 'unknown' | null {
   const [state, setState] = useState<{ of: string; is: CameIn | 'unknown' | null } | null>(null);
@@ -510,13 +535,17 @@ function Whom({ to, who, onPress }: { to: Recipient | null; who: string | null; 
 
 /** What a link asks for, when it is not what is paid now, and whether it was paid before. */
 function Wanted({ asked, to, already, pays }: { asked: Asked; to: Recipient | null; already: CameIn | 'unknown' | null; pays: { coin: Pick<Held, 'code' | 'issuer'>; amount: bigint } | null }) {
+  const most = to?.request ? mostAtOnce(to.request) : null;
+  const part = already && already !== 'unknown' && already.state === 'part' ? already : null;
   const paid = already && already !== 'unknown' && (already.state === 'paid' || already.state === 'over') ? already : null;
   const amount = asked.amount ? parseUnits(asked.amount) : null;
   const other = pays && ((asked.asset && coinKey(asked.asset) !== coinKey(pays.coin)) || (amount !== null && amount !== pays.amount));
   const note = to?.request?.note;
   const lines = [
     paid ? `This was paid already: ${sums(paid.totals)} came in.` : already === 'unknown' ? 'Veil could not check just now whether this was paid already.' : null,
+    part ? `${sums(part.totals)} of it came in already.` : null,
     other ? `You were asked for ${amount === null ? asked.asset!.code : sum(amount, asked.asset?.code ?? 'XLM')}. This pays ${sum(pays.amount, pays.coin.code)}.` : null,
+    most !== null && amount !== null && amount > most ? `While this is new, Veil pays at most ${sum(most, asked.asset?.code ?? 'XLM')} at a time, so you pay this in parts.` : null,
     note ? `For “${note}”` : null,
     to?.request?.noteDropped ? 'The note in this link is not shown. It is too long, or has characters that hide.' : null,
   ].filter((line): line is string => !!line);

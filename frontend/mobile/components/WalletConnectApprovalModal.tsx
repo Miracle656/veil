@@ -5,28 +5,15 @@ import { StyleSheet } from 'react-native';
 import { useWalletConnect } from '../hooks/useWalletConnect';
 import { getNetwork } from '../lib/network';
 import { registerPasskeySigner } from '../lib/passkey';
-import { describeTransactionXdr, type RequestDetails } from '../lib/transactionRequestDetails';
-import {
-  approveWalletConnectRequest,
-  rejectWalletConnectRequest,
-  type WalletConnectRequest,
-} from '../lib/walletConnect';
-import { extractRequestXdr, isUserRejection } from '../lib/walletConnectHelpers';
+import { approveWalletConnectRequest, readWalletConnectRequest, rejectWalletConnectRequest, type RequestReading } from '../lib/walletConnect';
+import { isUserRejection } from '../lib/walletConnectHelpers';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import { Asked, useSeen } from './apps/Asked';
-import { Button, Note, Sheet, Words } from './kit';
+import { Button, Note, Reading, Shape, Sheet, Words } from './kit';
 
-/**
- * Decode enough of the request for the user to judge it — the same decoder the
- * in-app dApp browser's approval sheet uses, so a request the user approves
- * through WalletConnect and through the injected provider are described by one
- * piece of code and read the same way. See `lib/transactionRequestDetails.ts`.
- */
-function requestDetails(request: WalletConnectRequest | null): RequestDetails {
-  const xdrString = request ? extractRequestXdr(request.params) : null;
-  if (!xdrString) return { operationType: 'unknown', undecodable: true };
-  return describeTransactionXdr(xdrString, getNetwork().networkPassphrase);
-}
+/** What is on the sheet: what the request does, as read from the network, or why this wallet does not sign it. */
+type AskedOf = { is: 'reading' } | { is: 'refused'; why: string } | RequestReading;
+const READING: AskedOf = { is: 'reading' };
 
 /**
  * The safety gate on WalletConnect: nothing a connected dApp asks for is signed
@@ -45,7 +32,6 @@ export function WalletConnectApprovalModal() {
   // The sheet still has its words while it goes down.
   const [last, setLast] = useState(request);
   if (request && request !== last) setLast(request);
-  const seen = useSeen(request?.id);
 
   // The signing pipeline asks for the passkey through an injected signer, so
   // register it for as long as an approval surface is mounted.
@@ -56,7 +42,20 @@ export function WalletConnectApprovalModal() {
     setError(null);
   }, [request?.id, request?.topic]);
 
-  const details = useMemo(() => requestDetails(last), [last]);
+  // Read first. The sheet shows what was read, and only then has a yes.
+  const [read, setRead] = useState<{ of: unknown; asked: AskedOf }>({ of: null, asked: READING });
+  useEffect(() => {
+    if (!request) return;
+    let here = true;
+    readWalletConnectRequest(request)
+      .then((asked) => here && setRead({ of: request, asked }))
+      .catch((e: unknown) => here && setRead({ of: request, asked: { is: 'refused', why: errorMessage(e) } }));
+    return () => {
+      here = false;
+    };
+  }, [request]);
+  const asked = read.of === last ? read.asked : READING;
+  const seen = useSeen(asked);
 
   const dappMetadata = useMemo(() => {
     if (!last?.topic) return null;
@@ -64,11 +63,11 @@ export function WalletConnectApprovalModal() {
   }, [last?.topic, sessions]);
 
   const handleApprove = useCallback(async () => {
-    if (!request || !seen()) return;
+    if (!request || asked.is === 'reading' || asked.is === 'refused' || !seen()) return;
     setIsSubmitting(true);
     setError(null);
     try {
-      await approveWalletConnectRequest(request);
+      await approveWalletConnectRequest(request, asked.is === 'call' ? asked.digest : undefined);
     } catch (approveError: unknown) {
       // A decline is a normal outcome: the dApp has already been told, and the
       // request has left the queue, so there is nothing to report. A passkey
@@ -82,7 +81,7 @@ export function WalletConnectApprovalModal() {
     } finally {
       setIsSubmitting(false);
     }
-  }, [request, seen]);
+  }, [request, asked, seen]);
 
   const handleReject = useCallback(async () => {
     if (!request) return;
@@ -99,29 +98,52 @@ export function WalletConnectApprovalModal() {
   }, [request]);
 
   const more = pendingRequests.length - 1;
+  const name = dappMetadata?.name;
+  const signs = asked.is !== 'question';
   return (
     // Closing it in any way is a no.
-    <Sheet visible={!!request} onClose={() => void handleReject()} held={isSubmitting} title="Sign this?" testID="walletconnect-approval">
+    <Sheet visible={!!request} onClose={() => void handleReject()} held={isSubmitting} title={asked.is === 'refused' ? 'Veil does not sign this' : signs ? 'Sign this?' : 'Show it your address?'} testID="walletconnect-approval">
       {last ? (
         <>
-          <Words style={styles.who}>{dappMetadata?.name ? `${dappMetadata.name} asks for your signature. You connected it to Veil.` : 'An app you connected to Veil asks for your signature.'}</Words>
+          <Words style={styles.who}>
+            {`${name || 'An app you connected to Veil'} asks for ${signs ? 'your signature' : 'your address and the network you are on'}.${name ? ' You connected it to Veil.' : ''}`}
+          </Words>
           {/* Its address stands under the name it gives itself. */}
           {dappMetadata?.url ? (
             <Words as="label" style={styles.site}>
               {dappMetadata.url}
             </Words>
           ) : null}
-          <Asked details={details} network={getNetwork().displayName} testID="walletconnect-details" />
+          {asked.is === 'reading' ? (
+            <Reading>
+              <Shape width="80%" />
+              <Shape />
+              <Shape width="60%" />
+            </Reading>
+          ) : asked.is === 'refused' ? (
+            <Note tone="bad" testID="walletconnect-refused">
+              {asked.why}
+            </Note>
+          ) : asked.is === 'call' ? (
+            <Asked details={asked.details} network={getNetwork().displayName} testID="walletconnect-details" />
+          ) : null}
           <Words as="detail" muted style={styles.note}>
-            {`${more > 0 ? `${more} more ${more === 1 ? 'request waits' : 'requests wait'} after this one. ` : ''}After this your phone asks for your passkey.`}
+            {`${more > 0 ? `${more} more ${more === 1 ? 'request waits' : 'requests wait'} after this one. ` : ''}${asked.is === 'refused' ? 'Nothing was signed.' : signs ? 'After this your phone asks for your passkey.' : 'It can see what is in this wallet, as everybody can who knows the address. It cannot move anything.'}`}
           </Words>
           {error ? (
             <Note tone="bad" style={styles.no}>
               {error}
             </Note>
           ) : null}
-          <Button label={isSubmitting ? 'One moment' : 'Approve'} busy={isSubmitting} onPress={() => void handleApprove()} testID="walletconnect-approve" />
-          <Button label="No" outline disabled={isSubmitting} onPress={() => void handleReject()} style={styles.second} testID="walletconnect-reject" />
+          {asked.is === 'refused' ? null : (
+            <Button
+              label={isSubmitting ? 'One moment' : asked.is === 'reading' ? 'Reading what it asks for' : signs ? 'Approve' : 'Show it'}
+              busy={isSubmitting || asked.is === 'reading'}
+              onPress={() => void handleApprove()}
+              testID="walletconnect-approve"
+            />
+          )}
+          <Button label={asked.is === 'refused' ? 'Tell it no' : 'No'} outline disabled={isSubmitting} onPress={() => void handleReject()} style={styles.second} testID="walletconnect-reject" />
         </>
       ) : null}
     </Sheet>

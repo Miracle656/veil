@@ -2,8 +2,8 @@
  * The cover over the wallet: whether it is up, and why. components/StartGate.tsx
  * draws it, above everything.
  *
- * `away`: the app has been left, so the money is covered before anybody can see it
- * again. `locked`: the phone's lock has to be answered (app/lock.tsx).
+ * `away`: the app has been left, or something of the phone lies over it.
+ * `locked`: the phone's lock has to be answered (app/lock.tsx).
  * While the app is away, Android itself holds a picture of the cover up
  * (lib/nativeCover.tsx).
  */
@@ -43,6 +43,10 @@ export function armCover(yes: boolean): void {
 /** The app was left. Not when it is only the phone's own question lying over it. */
 export function coverAway(): void {
   if (cover.is === 'off' && asking === 0) set({ is: 'away' });
+}
+/** What lay over the app is gone. A lock stays: only its answer opens it. */
+export function coverBack(): void {
+  if (cover.is === 'away') set(OFF);
 }
 export function coverLocked(unlocked: () => void): void {
   set({ is: 'locked', unlocked });

@@ -7,7 +7,7 @@ import type { QuoteResponse } from '@soroswap/sdk';
 import { Horizon } from '@stellar/stellar-sdk';
 
 import { getRegisteredAsset } from '../lib/assets';
-import { fetchPlatformFee } from '../lib/platformFee';
+import { fetchPlatformFee, type PlatformFee } from '../lib/platformFee';
 import { getSdexQuote, sdexSwap } from '../lib/sdexSwap';
 import { signAndSubmitSorobanXdr } from '../lib/sorobanTx';
 import { buildSoroswapSwapXdr, ensureSwapOutTrustline, getSoroswapQuote, type SwapQuote } from '../lib/soroswap';
@@ -58,8 +58,8 @@ export interface Price extends Ticket {
   refuse: string | null;
   /** The network's fee, as it is said. */
   fee: string;
-  /** Veil's own fee, or null when there is none. */
-  veilFee: string | null;
+  /** Veil's own fee, or null when there is none. This one is signed, and no other. */
+  veilFee: PlatformFee | null;
   raw: SwapQuote | null;
 }
 
@@ -106,7 +106,7 @@ export function readPrice({ account, from, to, pays, first = false }: { account:
       refuse: measured?.shouldRefuse ? (measured.refusalReason ?? 'This swap costs too much of its price, so it is not made.') : null,
       // The network is paid for each step: the swap, turning the coin on, and Veil's own fee.
       fee: network.name === 'testnet' ? `${formatUnits(BigInt(inclusionFee()) * BigInt(1 + (first ? 1 : 0) + (veil ? 1 : 0)))} XLM` : 'Usually less than 0.02 XLM',
-      veilFee: veil ? `${veil.amount} ${veil.assetCode}` : null,
+      veilFee: veil,
       raw: quote.rawQuote ? quote : null,
     };
   });
@@ -166,7 +166,7 @@ export function swap(price: Price, told: Told<bigint | null>): Promise<Ended<big
     try {
       let hash: string;
       if (name === 'testnet') {
-        hash = await sdexSwap({ signerSecret: secret, from, amountIn: formatUnits(pays), to, slippageBps: SLIPPAGE_BPS, least: formatUnits(least), onSending });
+        hash = await sdexSwap({ signerSecret: secret, from, amountIn: formatUnits(pays), to, slippageBps: SLIPPAGE_BPS, least: formatUnits(least), veilFee: price.veilFee, onSending });
       } else {
         const network = await ready();
         // The router pays out only to an account that can hold the coin.

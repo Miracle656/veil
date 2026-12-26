@@ -3,8 +3,6 @@ import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { OpeningGround } from "../components/OpeningGround";
-import { getPendingClaimResumeRoute } from "../lib/claimFlow";
-import { noteBusy } from "../lib/whatsNew";
 import { getWalletAddress, getSignerSecret, getPasskeyId } from "../lib/walletStore";
 import { toTheWalletThereIs } from "../lib/whichWallet";
 
@@ -53,18 +51,12 @@ export default function Index() {
   useEffect(() => {
     (async () => {
       try {
-        const pendingClaimRoute = await getPendingClaimResumeRoute().catch(() => null);
         // Somebody whose only wallet is for the other money opens on that one, and not on
-        // Welcome as if there were none. A claim may be for a wallet that is yet to be made.
-        if (!pendingClaimRoute) await toTheWalletThereIs().catch(() => undefined);
+        // Welcome as if there were none.
+        await toTheWalletThereIs().catch(() => undefined);
         const entry = await readEntryState();
         if (navigated.current) return;
         navigated.current = true;
-        if (pendingClaimRoute) {
-          noteBusy();
-          router.replace(pendingClaimRoute as never);
-          return;
-        }
         router.replace(entry.wallet ? "/dashboard" : "/welcome");
       } catch {
         if (navigated.current) return;

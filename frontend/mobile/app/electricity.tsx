@@ -293,6 +293,7 @@ export default function ElectricityScreen() {
 
   // Preview platform fee on confirm step before passkey prompt
   useEffect(() => {
+    setVeilFee(null);
     if (step !== 'confirm' || cost <= 0) return;
     let cancelled = false;
     void (async () => {
@@ -490,6 +491,8 @@ export default function ElectricityScreen() {
         amount: String(amountStableCoin),
         ...(issuer ? { asset: { code: 'USDC', issuer } } : {}),
         deploy: wallet.deploy,
+        // The one beside the button, and no other.
+        veilFee,
       });
 
       setWaitingForPasskey(false);
@@ -530,6 +533,7 @@ export default function ElectricityScreen() {
     refreshPastOrders,
     saveForNextTime,
     saveMeterRecipient,
+    veilFee,
   ]);
 
   const copyToClipboard = async (tok: string) => {

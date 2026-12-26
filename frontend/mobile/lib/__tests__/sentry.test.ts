@@ -109,6 +109,17 @@ it('strips keys and amounts out of any string headed for Sentry', () => {
   expect(scrubbed).toContain('[amount]');
 });
 
+it('leaves the code, the key and the note of a money link out', () => {
+  const code = '5v9cmkFT11VW1CFFTQmSmBDoR';
+  for (const line of [`opened https://app.useveilapp.xyz/m#${code}.For_the_taxi`, `/mt#${code}`, `/m%23${code}`, `path #${code}`, `/m?a=1#${code.slice(0, 9)} and more`]) {
+    const said = scrubString(line);
+    expect(said).toContain('[link]');
+    expect(said).not.toMatch(/5v9cmk|taxi/);
+  }
+  expect(scrubString(`/claim/1?network=testnet#s=${SECRET}`)).not.toContain(SECRET);
+  expect(scrubString('issue #12 on /mt')).toBe('issue #12 on /mt');
+});
+
 it('scrubs every exception value and the message, and returns the event', async () => {
   // The hook lives on the init options, so reporting has to be armed first.
   process.env.EXPO_PUBLIC_SENTRY_DSN = DSN;

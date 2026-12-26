@@ -64,6 +64,7 @@ describe('billFlow', () => {
       expect(classifyBillPollStatus('delivered')).toBe('done');
       expect(classifyBillPollStatus('failed')).toBe('failed');
       expect(classifyBillPollStatus('refunded')).toBe('failed');
+      expect(classifyBillPollStatus('refund completed')).toBe('failed');
       expect(classifyBillPollStatus('reversed')).toBe('failed');
       expect(classifyBillPollStatus('cancelled')).toBe('failed');
       expect(classifyBillPollStatus('pending')).toBe('pending');
@@ -98,6 +99,7 @@ describe('billFlow', () => {
         coin: 'usdc',
         refundAddress: 'G_REFUND_WALLET',
         deploy: mockDeploy,
+        veilFee: null,
         onOrderReserved,
         onBeforePasskey,
         onAfterPasskey,
@@ -152,6 +154,7 @@ describe('billFlow', () => {
           coin: 'usdc',
           refundAddress: 'G_REFUND_WALLET',
           deploy: mockDeploy,
+        veilFee: null,
           payBillFn: mockPayBill,
           spendAssetFn: mockSpendAsset,
         }),

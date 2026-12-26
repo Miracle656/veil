@@ -16,7 +16,7 @@ jest.mock('expo-router', () => {
 });
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
 jest.mock('expo-camera', () => ({ CameraView: 'CameraView', useCameraPermissions: () => [null, jest.fn()] }));
 jest.mock('expo-file-system/legacy', () => ({ readAsStringAsync: async () => 'AAAA', deleteAsync: async () => undefined, EncodingType: { Base64: 'base64' } }));
 jest.mock('react-native-webview', () => ({ WebView: 'WebView' }));
@@ -41,18 +41,19 @@ jest.mock('../services/send', () => ({
   send: (...a: unknown[]) => mockSend(...a),
   settleSend: (...a: unknown[]) => mockSettle(...a),
 }));
-jest.mock('../services/deposits', () => ({ ...jest.requireActual('../services/deposits'), readAlreadyPaid: jest.fn(async () => null) }));
+jest.mock('../services/deposits', () => ({ ...jest.requireActual('../services/deposits'), readAlreadyPaid: jest.fn(async () => mockAlready) }));
+let mockAlready: unknown = null;
 
 import SendRoute from '../app/send';
 import { resolveDeepLink } from '../lib/deepLinks';
-import { hydrateNetwork } from '../lib/network';
+import { hydrateNetwork, setNetwork } from '../lib/network';
 
 const units = (n: number) => BigInt(Math.round(n * 1e7));
 const xlm = { code: 'XLM', issuer: null, name: 'Stellar Lumens', account: units(9985), spending: units(9984), wallet: 0n, usd: 0.12 };
 const now = (more: object = {}) => ({ network: 'testnet', account: mockMe, wallet: null, walletShut: null, walletRead: true, fee: 100n, callRoom: units(0.05), coins: [xlm], ...more });
 const quote = (more: object = {}) => ({
   network: 'testnet', account: mockMe, wallet: null, to: { address: mockAda, kind: 'account', name: null, request: null, behind: null }, asset: { code: 'XLM', issuer: null },
-  amount: units(25), memo: null, from: 'spending', fee: '0.00001 XLM', keeps: units(9960), opens: false, note: null, numbered: null, ...more,
+  amount: units(25), memo: null, from: 'spending', fee: '0.00001 XLM', keeps: units(9960), opens: false, note: null, numbered: null, passkey: true, ...more,
 });
 const settle = async (times = 6) => {
   for (let i = 0; i < times; i++) await act(async () => new Promise((ok) => setTimeout(ok, 5)));
@@ -70,6 +71,7 @@ const disabled = (tree: ReturnType<typeof draw>, id: string) => byId(tree, id)!.
 beforeAll(() => hydrateNetwork());
 beforeEach(() => {
   mockParams = {};
+  mockAlready = null;
   mockContacts = [{ id: 'a', name: 'Ada', address: mockAda }];
   jest.clearAllMocks();
   mockRead.mockResolvedValue(now());
@@ -256,9 +258,46 @@ it('a link for the other network fills nothing in, and says why', async () => {
   ] as Record<string, string>[]) {
     mockParams = params;
     const tree = await open();
-    expect(wordsOf(tree).join(' ')).toContain('for another network');
+    expect(wordsOf(tree).join(' ')).toContain('This request is for mainnet, and your wallet is on the test network now.');
     expect(byId(tree, 'send-check')!.props.accessibilityState.disabled).toBe(true);
   }
   mockParams = { to: mockAda, amount: '3', network: 'testnet' };
-  expect(wordsOf(await open()).join(' ')).not.toContain('for another network');
+  expect(wordsOf(await open()).join(' ')).not.toContain('This request is for');
+});
+
+it('does not speak of a passkey when the wallet has none', async () => {
+  mockParams = { to: mockAda, amount: '25' };
+  mockQuote.mockResolvedValue({ ok: true, quote: quote({ passkey: false }) });
+  const tree = await open();
+  press(tree, 'send-check');
+  await settle();
+  expect(wordsOf(tree)).toContain('Send it');
+  expect(wordsOf(tree)).not.toContain('Confirm with your passkey');
+});
+
+describe('a pay link', () => {
+  const link = (network: string, amount: number) => `https://app.useveilapp.xyz/pay/${mockNumbered}?n=${network}&asset=XLM&amount=${amount}`;
+  const part = (came: number) => ({ state: 'part', deposits: [], others: [], totals: { XLM: units(came) } });
+
+  it('that was paid in part begins with what is left of it, and says so', async () => {
+    mockParams = { link: link('testnet', 5) };
+    mockAlready = part(2);
+    const tree = await open();
+    expect(wordsOf(tree)).toEqual(expect.arrayContaining(['3', '2 XLM of it came in already.', 'You were asked for 5 XLM. This pays 3 XLM.']));
+  });
+
+  it('for real money begins with as much as is paid at a time, and all of it is no more', async () => {
+    await setNetwork('mainnet');
+    try {
+      mockParams = { link: link('mainnet', 25) };
+      const tree = await open();
+      expect(wordsOf(tree)).toEqual(expect.arrayContaining(['10', 'While this is new, Veil pays at most 10 XLM at a time, so you pay this in parts.']));
+      press(tree, 'part-50');
+      expect(wordsOf(tree)).toContain('You were asked for 25 XLM. This pays 5 XLM.');
+      press(tree, 'part-100');
+      expect(wordsOf(tree)).toContain('You were asked for 25 XLM. This pays 10 XLM.');
+    } finally {
+      await setNetwork('testnet');
+    }
+  });
 });

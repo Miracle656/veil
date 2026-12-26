@@ -4,7 +4,7 @@ import { filterPlainAssetBalances, type HorizonBalanceEntry } from '@/lib/lpPosi
 import { spendableNativeXlm } from '@/lib/reserves'
 import { getUsdcIssuer } from '@/lib/network'
 import { inclusionFee } from '@/lib/fees'
-import { fetchPlatformFee } from '@/lib/platformFee'
+import { fetchPlatformFee, type PlatformFee } from '@/lib/platformFee'
 import { canAffordSdexSwapFee } from '@/lib/sdexSwapFeeAttach'
 import { horizonErrorMessage, loadPayingAccount } from '@/lib/horizonError'
 import { PageHeader, Card, SectionLabel, Pill, TokenIcon } from '@/components/ui/primitives'
@@ -30,6 +30,9 @@ import {
   type SwapAsset,
 } from '@/lib/swapAssets'
 import { getAssetIssuer } from '@/lib/assets'
+import { checkSwap, leastOf } from '@/lib/swapCheck'
+import { forgetTrade, keepTrade, sentTrade, settleSwapBefore, tradeOutcome } from '@/lib/unconfirmed'
+import { formatUnits, parseUnits } from '@/lib/yield/units'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import {
@@ -85,6 +88,35 @@ const SLIPPAGE_OPTIONS = [
 
 type Step = 'form' | 'confirm' | 'swapping' | 'done' | 'unconfirmed' | 'error'
 
+/** The swap as the check shows it. This is what is signed, and nothing else. */
+interface Reviewed {
+  from: StellarAsset
+  to: StellarAsset
+  /** In smallest units, like the two after it. */
+  pays: bigint
+  gets: bigint
+  /** The least that is accepted. */
+  least: bigint
+  /** The router's quote, or null on Stellar's own exchange. */
+  quote: SwapQuote | null
+  /** The way through Stellar's own exchange. */
+  path: Asset[]
+  /** Another coin is held for the first time, which is one step more. */
+  first: boolean
+  /** Veil's own fee; undefined while it is asked for. */
+  veilFee: PlatformFee | null | undefined
+}
+
+const MOVED = 'The price has moved since this was shown, so nothing was sent. Look at the new price, then try again.'
+
+/** The account that swaps, when its key is open here. */
+function spendingAddress(): string | null {
+  const secret = walletSession.getItem('veil_signer_secret') || walletLocal.getItem('veil_signer_secret')
+  return secret ? Keypair.fromSecret(secret).publicKey() : null
+}
+
+/** A bid in XLM for each of `steps`, as the network may take it. */
+const bidFor = (steps: number) => formatUnits(BigInt(inclusionFee()) * BigInt(steps))
 
 // ── Swap Page ─────────────────────────────────────────────────────────────────
 /** What it draws depends on the network, which the server cannot know. */
@@ -124,14 +156,20 @@ function SwapPage() {
 
   // Classic SDEX fallback
   const [path, setPath] = useState<Asset[]>([])
-  /** Why the quote came from the classic DEX rather than Soroswap, when it did. */
+  /** What is worth knowing when the quote came from Stellar's own exchange rather than Soroswap. */
   const [venueNote, setVenueNote] = useState<string | null>(null)
+  const ownExchange = `Stellar’s own exchange${venueNote ? `. ${venueNote}` : ''}`
   /** Guards against a slow quote for an earlier pair landing after the pair changed. */
   const quoteSeq = useRef(0)
 
   // Slippage
   const [slippageBps, setSlippageBps] = useState(50)
   const [showSlippage, setShowSlippage] = useState(false)
+
+  /** What is on the check, from the moment it opens. */
+  const [reviewed, setReviewed] = useState<Reviewed | null>(null)
+  /** Two presses can come before the first is drawn. */
+  const swappingNow = useRef(false)
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<string | null>(null)
@@ -215,14 +253,12 @@ function SwapPage() {
     setPath([])
     setUsingSoroswap(false)
     setVenueNote(null)
-    if (
-      !sourceAsset ||
-      !destAsset ||
-      !sourceAmount ||
-      isNaN(parseFloat(sourceAmount)) ||
-      parseFloat(sourceAmount) <= 0
-    ) {
-      setDestAmount('')
+    // The check opens with these figures, so none stays of another amount or pair.
+    setDestAmount('')
+    setIsFetchingQuote(false)
+    const pays = parseUnits(sourceAmount)
+    if (!sourceAsset || !destAsset || pays === null) {
+      if (Number(sourceAmount) > 0) setErrorMsg('Enter an amount with at most 7 decimals.')
       return
     }
 
@@ -233,18 +269,16 @@ function SwapPage() {
       network.networkPassphrase,
     )
     if (!route.ok) {
-      setDestAmount('')
       setErrorMsg(route.reason)
       return
     }
 
     if (debounceRef.current) clearTimeout(debounceRef.current)
+    setIsFetchingQuote(true)
 
     debounceRef.current = setTimeout(async () => {
       const stale = () => seq !== quoteSeq.current
-      setIsFetchingQuote(true)
       setErrorMsg(null)
-      setDestAmount('')
 
       // --- Try Soroswap aggregator first ---
       const signerSecret =
@@ -252,7 +286,7 @@ function SwapPage() {
       const soroswap = await getSoroswapQuote({
         tokenIn: route.tokenIn,
         tokenOut: route.tokenOut,
-        amountIn: Math.round(parseFloat(sourceAmount) * 1e7).toString(),
+        amountIn: pays.toString(),
         slippageBps,
         feePayerAddress: signerSecret ? Keypair.fromSecret(signerSecret).publicKey() : '',
       })
@@ -262,7 +296,7 @@ function SwapPage() {
         setQuote(soroswap.quote)
         setUsingSoroswap(true)
         // Convert stroops back to display units
-        setDestAmount((Number(soroswap.quote.amountOut) / 1e7).toFixed(7))
+        setDestAmount(formatUnits(BigInt(soroswap.quote.amountOut)))
         setIsFetchingQuote(false)
         return
       }
@@ -276,7 +310,7 @@ function SwapPage() {
       try {
         const source = classicAsset(route.from)
         const dest = classicAsset(route.to)
-        const pathsResult = await server.strictSendPaths(source, sourceAmount, [dest]).call()
+        const pathsResult = await server.strictSendPaths(source, formatUnits(pays), [dest]).call()
         if (stale()) return
         // Only a path that pays out the asset asked for is a quote for it.
         const bestPath = pathsResult.records.find((r) => pathPaysOut(r, route.to))
@@ -315,20 +349,98 @@ function SwapPage() {
     setStep('form')
   }
 
+  // One that nobody confirmed is asked about until it is known what became of it.
+  useEffect(() => {
+    if (step !== 'unconfirmed' || !txHash) return
+    const account = spendingAddress()
+    const kept = account ? sentTrade(network.name, account, 'swap') : null
+    if (!account || kept?.hash !== txHash) return
+    let here = true
+    let timer: ReturnType<typeof setTimeout>
+    const ask = async () => {
+      const became = await tradeOutcome(network.name, kept)
+      if (!here) return
+      if (!became) {
+        timer = setTimeout(ask, 4_000)
+        return
+      }
+      forgetTrade(network.name, account, txHash, 'swap')
+      if (became === 'went-through') return setStep('done')
+      setErrorMsg('It did not go through, and nothing was swapped. You can try again.')
+      setStep('error')
+    }
+    timer = setTimeout(ask, 4_000)
+    return () => {
+      here = false
+      clearTimeout(timer)
+    }
+  }, [step, txHash])
+
+  /** What is quoted now, or null when there is no quote. */
+  const pays = parseUnits(sourceAmount)
+  const gets = parseUnits(destAmount)
+  const least = gets === null ? null : leastOf(gets, slippageBps, usingSoroswap ? quote?.rawQuote?.otherAmountThreshold : undefined)
+
+  // ── The check ──
+  // Veil's fee is asked for as it opens, so that it is on the screen before
+  // anybody confirms, and the one that is taken is the one that was shown.
+  // It rides on this transaction as one more payment, on Stellar's own exchange
+  // only and only when the swap pays in XLM: then no second balance is ever
+  // needed to carry it. The router's swap is a single Soroban invocation, which
+  // has no room for a second operation.
+  function openCheck() {
+    if (!sourceAsset || pays === null || gets === null || !least) return
+    const native = assetKey(sourceAsset) === 'native'
+    const router = usingSoroswap && quote ? quote : null
+    const carriesFee = !router && native && network.name === 'mainnet'
+    const next: Reviewed = {
+      from: sourceAsset,
+      to: destAsset,
+      pays,
+      gets,
+      least,
+      quote: router,
+      path,
+      first: assetKey(destAsset) !== 'native' && !sourceBalances.some((b) => assetKey(b) === assetKey(destAsset)),
+      veilFee: carriesFee ? undefined : null,
+    }
+    setReviewed(next)
+    setStep('confirm')
+    if (!carriesFee) return
+    void fetchPlatformFee('XLM', Number(sourceAmount)).then((asked) => {
+      const covered = asked && canAffordSdexSwapFee({
+        spendableXlm: spendableXlm ?? '0',
+        nativeAmountIn: formatUnits(pays),
+        feeAmount: asked.amount,
+        perOpBidStroops: Number(inclusionFee()),
+        opsWithoutFee: next.first ? 2 : 1,
+        addsTrustline: next.first,
+      })
+      // Only on the check it was asked for.
+      setReviewed((now) => (now === next ? { ...next, veilFee: covered ? asked : null } : now))
+    })
+  }
+
   // ── Swap Execution ──
   async function handleSwap() {
+    if (!reviewed || reviewed.veilFee === undefined || swappingNow.current) return
+    swappingNow.current = true
+    const { from, to, pays, least, veilFee } = reviewed
     beginTx()
     const link = takeLinkOut()
-    const sending = (hash: string) => {
+    /** Just before it is sent: from here on it may go through, and no other is made before it is known what became of it. */
+    let sent: { account: string; hash: string } | null = null
+    const sending = (account: string, hash: string, until: number | null) => {
+      keepTrade(network.name, account, { hash, until, what: `${formatUnits(pays)} ${from.code} for ${to.code}` }, 'swap')
+      sent = { account, hash }
       link.spent()
       setTxHash(hash)
     }
+    const known = () => { if (sent) forgetTrade(network.name, sent.account, sent.hash, 'swap') }
     setTxHash(null)
     setStep('swapping')
     setErrorMsg(null)
     try {
-      await requirePasskey()
-
       const signerSecret =
         walletSession.getItem('veil_signer_secret') ||
         walletLocal.getItem('veil_signer_secret')
@@ -340,10 +452,13 @@ function SwapPage() {
       const signerKeypair = Keypair.fromSecret(signerSecret)
       const signerPubKey = signerKeypair.publicKey()
 
+      await settleSwapBefore(network.name, signerPubKey)
+      await requirePasskey()
+
       // The pair is re-checked at submit, not trusted from when it was quoted.
       const route = swapRouteInput(
-        toSwapAsset(sourceAsset!),
-        toSwapAsset(destAsset),
+        toSwapAsset(from),
+        toSwapAsset(to),
         network.name,
         network.networkPassphrase,
       )
@@ -352,27 +467,33 @@ function SwapPage() {
         setStep('error')
         return
       }
+      const source = classicAsset(route.from)
+      const dest = classicAsset(route.to)
 
       // ── Soroswap path ──
-      if (usingSoroswap && quote) {
-        // Re-fetch an expired quote — for the same two contracts only. If the
-        // router no longer routes them, say so; do not switch venue or asset
-        // behind a quote the user has already reviewed.
-        let liveQuote: SwapQuote = quote
-        if (Date.now() > quote.ttl) {
-          const fresh = await getSoroswapQuote({
-            tokenIn: route.tokenIn,
-            tokenOut: route.tokenOut,
-            amountIn: Math.round(parseFloat(sourceAmount) * 1e7).toString(),
-            slippageBps,
-            feePayerAddress: signerPubKey,
-          })
-          if (!fresh.ok) {
-            setErrorMsg(`The quote expired and could not be refreshed: ${fresh.reason} Please retry.`)
-            setStep('error')
-            return
+      if (reviewed.quote) {
+        // Re-fetch an expired quote — for the same two contracts only, and for
+        // no less than what was shown. If the router no longer gives that, say
+        // so; do not switch venue, asset or price behind what was reviewed.
+        let liveQuote: SwapQuote = reviewed.quote
+        if (Date.now() > liveQuote.ttl) {
+          const ask = async (slippage: number) => {
+            const fresh = await getSoroswapQuote({
+              tokenIn: route.tokenIn,
+              tokenOut: route.tokenOut,
+              amountIn: pays.toString(),
+              slippageBps: slippage,
+              feePayerAddress: signerPubKey,
+            })
+            if (!fresh.ok) throw new Error('There is no price to swap at just now. Nothing was sent. Try again in a moment.')
+            return fresh.quote
           }
-          liveQuote = fresh.quote
+          // The tolerance below a new price can be less than what was shown. So it is given only the room that is left above that.
+          liveQuote = await ask(slippageBps)
+          const now = BigInt(liveQuote.amountOut)
+          const room = now > least ? Number(((now - least) * 10_000n) / now) : 0
+          if (room < 1) throw new Error(MOVED)
+          if (room < slippageBps) liveQuote = await ask(room)
         }
 
         const xdr = await buildSoroswapSwapXdr(liveQuote, signerPubKey)
@@ -381,13 +502,37 @@ function SwapPage() {
           throw new Error('Soroswap could not build this swap. Nothing was sent — please retry.')
         }
 
+        const check = (tx: Transaction) => checkSwap(tx, { account: signerPubKey, paid: source, pays, got: dest, least, networkPassphrase: network.networkPassphrase })
+
+        // Where Stellar's own exchange is the best way, the router gives a payment
+        // and no call. That one goes through Horizon, with a sequence and a bid of our own.
+        const routed = TransactionBuilder.fromXDR(xdr, network.networkPassphrase)
+        if (!('innerTransaction' in routed) && routed.operations.every(({ type }) => type !== 'invokeHostFunction')) {
+          const builder = new TransactionBuilder(await loadPayingAccount(() => server.loadAccount(signerPubKey)), {
+            fee: inclusionFee(),
+            networkPassphrase: network.networkPassphrase,
+          }).addMemo(routed.memo)
+          for (const operation of routed.toEnvelope().v1().tx().operations()) builder.addOperation(operation)
+          await applyTxDeadline(builder, server)
+          const tx = builder.build()
+          check(tx)
+          tx.sign(signerKeypair)
+          const hash = await submitClassic(server, tx, (hash) => sending(signerPubKey, hash, Number(tx.timeBounds?.maxTime) || null))
+          known()
+          setTxHash(hash)
+          setStep('done')
+          return
+        }
+
         const hash = await signAndSubmitSorobanXdr({
           xdr,
           signerSecret,
           rpcUrl: network.rpcUrl,
           networkPassphrase: network.networkPassphrase,
-          onSending: ({ hash }) => sending(hash),
+          check,
+          onSending: ({ hash, validUntil }) => sending(signerPubKey, hash, validUntil),
         })
+        known()
         setTxHash(hash)
         setStep('done')
         return
@@ -395,10 +540,6 @@ function SwapPage() {
 
       // ── Classic SDEX fallback ──
       const account = await loadPayingAccount(() => server.loadAccount(signerPubKey))
-      const source = classicAsset(route.from)
-      const dest = classicAsset(route.to)
-
-      const destMin = (parseFloat(destAmount) * (1 - slippageBps / 10000)).toFixed(7)
 
       const hasTrustline =
         dest.isNative() ||
@@ -411,8 +552,8 @@ function SwapPage() {
         fee: inclusionFee(),
         networkPassphrase: network.networkPassphrase,
       })
-      // No deadline here. It is set last, just before build(), so the fee
-      // lookup below cannot use up the time the transaction has to land.
+      // No deadline here. It is set last, just before build(), so that nothing
+      // before it can use up the time the transaction has to land.
 
       const accountLike = account as unknown as Parameters<typeof spendableNativeXlm>[0]
       const addsTrustline = !hasTrustline
@@ -424,35 +565,27 @@ function SwapPage() {
       txBuilder.addOperation(
         Operation.pathPaymentStrictSend({
           sendAsset: source,
-          sendAmount: sourceAmount,
+          sendAmount: formatUnits(pays),
           destination: signerPubKey,
           destAsset: dest,
-          destMin,
-          path,
+          destMin: formatUnits(least),
+          path: reviewed.path,
         })
       )
 
-      // The Veil fee rides on this transaction as one more payment op —
-      // classic operations only, and only when the swap pays in XLM: the fee
-      // is denominated in what the account is already spending, so no second
-      // balance or trustline is ever needed to carry it. The Soroswap branch
-      // above is a single Soroban invocation with no room for a second op.
-      //
+      // The Veil fee that the check showed, and no other (see openCheck).
       // Appended after the user's own operations, and dropped whenever the
       // account cannot cover it at the transaction's REAL cost — including the
       // extra operation's share of the fee bid and the 0.5 XLM reserve a
       // changeTrust in this same transaction locks (#1201). A fee nobody asked
       // for must never turn a swappable balance into a failed swap. The rule
       // is the mobile app's, byte for byte — see lib/sdexSwapFeeAttach.ts.
-      const platformFee = source.isNative()
-        ? await fetchPlatformFee('XLM', Number(sourceAmount))
-        : null
       if (
-        platformFee &&
+        veilFee &&
         canAffordSdexSwapFee({
           spendableXlm: spendableNativeXlm(accountLike),
-          nativeAmountIn: sourceAmount,
-          feeAmount: platformFee.amount,
+          nativeAmountIn: formatUnits(pays),
+          feeAmount: veilFee.amount,
           perOpBidStroops: Number(inclusionFee()),
           // Counted, never built: build() moves the account's sequence number
           // on, so building here and again below sent a number the network
@@ -463,9 +596,9 @@ function SwapPage() {
       ) {
         txBuilder.addOperation(
           Operation.payment({
-            destination: platformFee.destination,
+            destination: veilFee.destination,
             asset: Asset.native(),
-            amount: platformFee.amount,
+            amount: veilFee.amount,
           })
         )
       }
@@ -473,7 +606,9 @@ function SwapPage() {
       await applyTxDeadline(txBuilder, server)
       const tx = txBuilder.build()
       tx.sign(signerKeypair)
-      setTxHash(await submitClassic(server, tx, sending))
+      const hash = await submitClassic(server, tx, (hash) => sending(signerPubKey, hash, Number(tx.timeBounds?.maxTime) || null))
+      known()
+      setTxHash(hash)
       setStep('done')
     } catch (err: unknown) {
       // It may have gone through, so it is not offered again.
@@ -482,6 +617,8 @@ function SwapPage() {
         setStep('unconfirmed')
         return
       }
+      // Everything else says that it did not go through.
+      known()
       // A dismissed prompt is not a failed swap: go back to the confirmation
       // the user was reviewing, with no error banner and no transaction built.
       if (isPasskeyCancellation(err)) {
@@ -492,6 +629,7 @@ function SwapPage() {
       setErrorMsg(horizonErrorMessage(err) ?? (err instanceof Error ? err.message : String(err)))
       setStep('error')
     } finally {
+      swappingNow.current = false
       endTx()
       link.release()
     }
@@ -502,9 +640,10 @@ function SwapPage() {
       ? (parseFloat(destAmount) / parseFloat(sourceAmount)).toFixed(4)
       : null
 
-  const slippageTolerance = slippageBps / 10000
-  /** Same derivation the send screen uses, so the two quote the fee alike. */
-  const feeXlm = (Number(inclusionFee()) / 10_000_000).toFixed(7)
+  /** Each step has its own bid. What a call of the router takes is worked out as it is sent. */
+  const steps = (first: boolean, veil: boolean) => 1 + (first ? 1 : 0) + (veil ? 1 : 0)
+  const networkFee = (router: boolean, count: number) => (router ? 'Usually less than 0.02 XLM' : `${bidFor(count)} XLM`)
+  const labelOf = (a: StellarAsset) => swapAssetLabel(toSwapAsset(a), network.name)
 
   const flip = resolveFlip(sourceAsset, destAsset, sourceBalances, DESTINATIONS)
   // What the pay side can actually spend: native XLM less what the reserve
@@ -555,7 +694,7 @@ function SwapPage() {
         <div style={{ marginBottom: '1.75rem' }}>
           <PageHeader
             title="Swap"
-            action={
+            action={step === 'form' &&
               <Pill
                 variant={showSlippage ? 'outline-gold' : 'ghost'}
                 onClick={() => setShowSlippage((v) => !v)}
@@ -567,7 +706,7 @@ function SwapPage() {
         </div>
 
         {/* Slippage selector */}
-        {showSlippage && (
+        {showSlippage && step === 'form' && (
           <Card className="mb-4">
             <div className="flex items-center gap-2">
               <SectionLabel tone="dim">Slippage</SectionLabel>
@@ -747,8 +886,8 @@ function SwapPage() {
             <div style={{ marginTop: '0.5rem' }}>
               <button
                 className="btn-gold"
-                onClick={() => setStep('confirm')}
-                disabled={!sourceAmount || !destAmount || isFetchingQuote || !!errorMsg}
+                onClick={openCheck}
+                disabled={pays === null || !least || isFetchingQuote || !!errorMsg}
               >
                 Review swap
               </button>
@@ -774,9 +913,8 @@ function SwapPage() {
                   />
                   <Row
                     label="Venue"
-                    value={rate ? (usingSoroswap && quote ? quote.protocols.join(' · ') : 'SDEX') : '—'}
+                    value={rate ? (usingSoroswap && quote ? quote.protocols.join(' · ') : ownExchange) : '—'}
                   />
-                  {rate && venueNote && <Row label="Why SDEX" value={venueNote} />}
                   <Row
                     label="Price impact"
                     value={
@@ -791,12 +929,12 @@ function SwapPage() {
                   {/* Just the figure. The longer "paid by fee-payer" broke
                       mid-word in this column, and the confirm step says who
                       pays it anyway. */}
-                  <Row label="Network fee" value={`${formatTokenAmount(feeXlm)} XLM`} />
+                  <Row label="Network fee" value={networkFee(usingSoroswap, 1)} />
                   <Row
                     label="Min. received"
                     value={
-                      rate && destAmount
-                        ? `${(parseFloat(destAmount) * (1 - slippageTolerance)).toFixed(7)} ${receiveLabel}`
+                      rate && least
+                        ? `${formatUnits(least)} ${receiveLabel}`
                         : '—'
                     }
                   />
@@ -806,37 +944,37 @@ function SwapPage() {
           </div>
         )}
 
-        {step === 'confirm' && (
+        {step === 'confirm' && reviewed && (
           <div className="flex flex-col gap-5">
             <Card>
               <SectionLabel tone="dim" className="mb-4">Confirm swap</SectionLabel>
               <div className="flex flex-col gap-3">
-                <Row label="Pay" value={`${sourceAmount} ${payLabel}`} />
-                <Row label="Receive (est.)" value={`${destAmount} ${receiveLabel}`} />
-                <Row
-                  label="Min. received"
-                  value={`${(parseFloat(destAmount) * (1 - slippageTolerance)).toFixed(7)} ${receiveLabel}`}
-                />
+                <Row label="Pay" value={`${formatUnits(reviewed.pays)} ${labelOf(reviewed.from)}`} />
+                <Row label="Receive (est.)" value={`${formatUnits(reviewed.gets)} ${labelOf(reviewed.to)}`} />
+                <Row label="Min. received" value={`${formatUnits(reviewed.least)} ${labelOf(reviewed.to)}`} />
                 <Row label="Slippage tolerance" value={`${slippageBps / 100}%`} />
-                {usingSoroswap && quote && (
+                {reviewed.quote && (
                   <>
                     <Row
                       label="Price impact"
                       value={
-                        quote.priceImpact < 0.005
+                        reviewed.quote.priceImpact < 0.005
                           ? '< 0.01%'
-                          : `${(quote.priceImpact * 100).toFixed(2)}%`
+                          : `${(reviewed.quote.priceImpact * 100).toFixed(2)}%`
                       }
                     />
-                    <Row label="Route" value={quote.protocols.join(' · ')} />
+                    <Row label="Route" value={reviewed.quote.protocols.join(' · ')} />
                   </>
                 )}
-                {!usingSoroswap && <Row label="Route" value={venueNote ? `SDEX — ${venueNote}` : 'SDEX'} />}
-                <Row label="Network fee" value="0.00001 XLM" />
+                {!reviewed.quote && <Row label="Route" value={ownExchange} />}
+                <Row label="Network fee" value={networkFee(!!reviewed.quote, steps(reviewed.first, !!reviewed.veilFee))} />
+                {reviewed.veilFee !== null && (
+                  <Row label="Veil fee" value={reviewed.veilFee ? `${reviewed.veilFee.amount} ${reviewed.veilFee.assetCode}` : '…'} />
+                )}
               </div>
             </Card>
             <div className="flex flex-col gap-3">
-              <button className="btn-gold" onClick={handleSwap}>
+              <button className="btn-gold" onClick={handleSwap} disabled={reviewed.veilFee === undefined}>
                 Confirm swap
               </button>
               <button className="btn-ghost" onClick={() => setStep('form')}>

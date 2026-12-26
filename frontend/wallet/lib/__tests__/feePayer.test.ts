@@ -34,6 +34,8 @@ import {
   retryPrfFeePayer,
 } from '../feePayer'
 import { deriveFeePayerKeypair } from '../deriveFeePayer'
+import { getNetworkName, namespaceKey } from '../network'
+import { oldKeys } from '../oldKeys'
 
 const KEY_ID = 'invisible_wallet_key_id'
 const SECRET = 'veil_signer_secret'
@@ -281,6 +283,22 @@ describe('recovering from a cancelled PRF ceremony', () => {
     }
   })
 
+  it('keeps the key of the address used before, and changes nothing when it cannot', async () => {
+    localStorage.setItem(KEY_ID, CRED)
+    const random = (await ensureFeePayer(noPrf))!
+    const write = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full') })
+    expect(await retryPrfFeePayer(withPrf)).toMatchObject({ ok: false, reason: 'not-kept' })
+    write.mockRestore()
+    expect(peekFeePayerSecret()).toBe(random.secret())
+    expect(localStorage.getItem(SECRET)).toBe(random.secret())
+    expect(oldKeys('mainnet')).toEqual([])
+
+    expect((await retryPrfFeePayer(withPrf)).ok).toBe(true)
+    expect(oldKeys(getNetworkName()).map((key) => key.publicKey())).toEqual([random.publicKey()])
+    resetFeePayer()
+    expect(oldKeys(getNetworkName())).toHaveLength(1)
+  })
+
   it('refuses, and changes nothing, when the random account exists on chain', async () => {
     localStorage.setItem(KEY_ID, CRED)
     const random = await ensureFeePayer(noPrf)
@@ -505,6 +523,31 @@ describe('a wallet that comes back while Stellar cannot be asked which account i
     clearFeePayer()
     stellar((account) => (account === own.publicKey() ? 200 : 404))
     expect((await ensureFeePayer(withPrf))!.publicKey()).toBe(own.publicKey())
+  })
+
+  it('has the key its passkey makes when it is being made now, whatever else Stellar has', async () => {
+    localStorage.setItem(KEY_ID, CRED)
+    const other = (await deriveFeePayerKeypair(CRED)).publicKey()
+    global.fetch = jest.fn(async (url: string) => (url.includes(other) ? { ok: true, status: 200 } : { ok: false, status: 404 })) as unknown as typeof fetch
+    expect((await ensureFeePayer(withPrf, { newHere: true }))!.publicKey()).toBe(Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7)).publicKey())
+    resetFeePayer()
+    localStorage.setItem(KEY_ID, CRED)
+    localStorage.setItem('veil_feepayer_mode', 'legacy')
+    expect((await ensureFeePayer(withPrf, { newHere: true }))!.publicKey()).not.toBe(other)
+  })
+
+  it('keeps the account it was made with, next to one of before on the other network', async () => {
+    const before = await deriveFeePayerKeypair('T1RIRVI')
+    localStorage.setItem('veil_feepayer_mode', 'legacy')
+    localStorage.setItem(namespaceKey(SECRET, 'mainnet'), before.secret())
+    global.fetch = jest.fn(async () => ({ ok: false, status: 404 })) as unknown as typeof fetch
+    const made = (await ensureFeePayer(withPrf, { newHere: true }))!.publicKey()
+    localStorage.setItem('veil_signer_public_key', made)
+    clearFeePayer()
+    expect((await ensureFeePayer(withPrf))!.publicKey()).toBe(made)
+    // The one on the other network is as it was.
+    expect(getFeePayerMode()).toBe('legacy')
+    expect(localStorage.getItem(namespaceKey(SECRET, 'mainnet'))).toBe(before.secret())
   })
 
   it('has its key at once when it is being made now, as it cannot have had another', async () => {

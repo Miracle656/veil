@@ -383,3 +383,44 @@ describe('what an operation says', () => {
     expect((await loadHorizonActivityPage(randomAccount(), 25, undefined, { loud: true })).records).toEqual([]);
   });
 });
+
+describe('a smart wallet', () => {
+  const answer = (events: unknown[], cursor: string) => ({ events, cursor });
+
+  it('asks for each stretch of ledgers once when nothing is in it, although the server gives a cursor', async () => {
+    mockGetFeePayerAddress.mockResolvedValue(null);
+    rpcGetEvents.mockResolvedValue(answer([], 'end-of-the-stretch'));
+    expect((await loadHorizonActivityPage(contractAddress(), 25)).records).toEqual([]);
+    expect(rpcGetEvents).toHaveBeenCalledTimes(3);
+    for (const [asked] of rpcGetEvents.mock.calls) expect(asked).toHaveProperty('startLedger');
+  });
+
+  it('goes on after a full page of events', async () => {
+    const contract = contractAddress();
+    mockGetFeePayerAddress.mockResolvedValue(null);
+    const event = (n: number) => sacEvent({ id: `event-${n}`, txHash: `hash-event-${n}`, from: randomAccount(), to: contract, amount: 10_000_000, ledgerClosedAt: '2026-01-01T00:00:00Z' });
+    rpcGetEvents
+      .mockResolvedValueOnce(answer(Array.from({ length: 100 }, (_, n) => event(n)), 'after-100'))
+      .mockResolvedValueOnce(answer([event(100)], 'after-101'))
+      .mockResolvedValue(answer([], 'end'));
+    await loadHorizonActivityPage(contract, 25);
+    expect(rpcGetEvents).toHaveBeenCalledTimes(4);
+    expect(rpcGetEvents.mock.calls[1]![0]).toMatchObject({ cursor: 'after-100' });
+  });
+
+  it('hands over the payments of the spending account while the events are still read', async () => {
+    const contract = contractAddress();
+    const feePayer = randomAccount();
+    mockGetFeePayerAddress.mockResolvedValue(feePayer);
+    builder.call.mockResolvedValue({ records: [paymentOp('op-1', 'token-1', feePayer, randomAccount())] });
+    let answerEvents: (of: unknown) => void = () => undefined;
+    rpcGetEvents.mockReturnValueOnce(new Promise((ok) => (answerEvents = ok)));
+    const heard = jest.fn();
+    const whole = loadHorizonActivityPage(contract, 25, undefined, { onPayments: heard });
+    await new Promise((ok) => setTimeout(ok, 5));
+    expect(heard.mock.calls.map(([records]) => records.map((r: { id: string }) => r.id))).toEqual([['op-1']]);
+    answerEvents(answer([sacEvent({ id: 'event-1', txHash: 'hash-event-1', from: randomAccount(), to: contract, amount: 10_000_000, ledgerClosedAt: '2026-01-02T00:00:00Z' })], 'end'));
+    expect((await whole).records.map((r) => r.id)).toEqual(['event-1', 'op-1']);
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+});

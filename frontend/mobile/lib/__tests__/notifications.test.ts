@@ -3,6 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   askForNotificationsOnce,
   assertSafePushBody,
+  fireCashOutNotification,
+  fireTopUpNotification,
   fireTransferNotification,
   keepOldNotificationAnswer,
   routeForNotificationResponse,
@@ -21,6 +23,7 @@ jest.mock('../notificationPrefs', () => ({
   hydrateNotifPrefs: jest.fn().mockResolvedValue(undefined),
   getNotifIncoming: jest.fn().mockReturnValue(true),
   getNotifOutgoing: jest.fn().mockReturnValue(true),
+  getNotificationCategory: jest.fn().mockReturnValue(true),
 }));
 
 beforeEach(() => {
@@ -99,6 +102,17 @@ describe('fireTransferNotification', () => {
       );
     }
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe('news about naira orders', () => {
+  it('goes out for everything there is to say about airtime and cash-outs', async () => {
+    for (const news of ['done', 'returning', 'returned', 'failed'] as const) await fireTopUpNotification(news);
+    for (const news of ['paid', 'returning', 'returned', 'failed'] as const) await fireCashOutNotification(news, '/cash-out');
+    expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(8);
+    expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.objectContaining({ title: 'Your airtime', body: 'It is sent to the phone.', data: { route: '/transactions' } }) }),
+    );
   });
 });
 

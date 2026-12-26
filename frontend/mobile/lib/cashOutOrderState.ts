@@ -1,20 +1,23 @@
-/** The provider holds an order open for ten minutes while waiting for USDC. */
-export const CASH_OUT_ORDER_TTL_SECONDS = 600;
+/**
+ * What the page of a cash-out goes by. The words of the server are read by the one
+ * reader that the website has too (shared/lib/nairaOrderState.ts).
+ */
+import type { CashOutStand } from '../shared/lib/nairaOrderState';
+
+export {
+  CASH_OUT_ORDER_TTL_SECONDS,
+  cashOutStand,
+  hasUsdc,
+  isCashOutOver,
+  orderSecondsLeft,
+  type CashOutStand,
+} from '../shared/lib/nairaOrderState';
 
 /**
  * How many status-poll failures in a row before the screen says the status
  * cannot be refreshed. The order is not failed: it may still be progressing.
  */
 export const CASH_OUT_POLL_ERROR_NOTICE_AFTER = 3;
-
-/**
- * Seconds left in an order, or null when its start time is unknown (a resumed
- * order before the first status read has supplied it).
- */
-export function orderSecondsLeft(createdAt: number | null, now = Date.now()): number | null {
-  if (createdAt === null) return null;
-  return Math.max(0, CASH_OUT_ORDER_TTL_SECONDS - Math.floor((now - createdAt) / 1000));
-}
 
 /**
  * An order with no deposit paid is expired the moment its countdown hits zero.
@@ -47,3 +50,6 @@ export function payDisabledReason(input: {
   if (!input.statusReadSucceeded) return 'checking';
   return null;
 }
+
+/** Nobody waits for a payment any more, so none is offered. */
+export const isPaidFor = (stand: CashOutStand): boolean => stand !== 'waiting';

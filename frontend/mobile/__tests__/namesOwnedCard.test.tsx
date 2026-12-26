@@ -22,7 +22,7 @@ jest.mock('expo-router', () => {
 });
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
 jest.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 jest.mock('../hooks/useNetwork', () => ({ useNetwork: () => ({ networkName: 'mainnet' }) }));
 jest.mock('../hooks/useTheme', () => ({
@@ -47,8 +47,12 @@ jest.mock('../lib/names', () => ({
   nameState: (...args: unknown[]) => mockState(...args),
   quoteFromChain: (...args: unknown[]) => mockQuote(...args),
   usdcBalance: (...args: unknown[]) => mockBalance(...args),
-  registerName: (...args: unknown[]) => mockRegister(...args),
 }));
+
+jest.mock('../services/takeName', () => ({ takeName: (...args: unknown[]) => mockRegister(...args) }));
+const mockSettle = jest.fn();
+const mockNoted = jest.fn();
+jest.mock('../services/orderPay', () => ({ settleOrder: (...args: unknown[]) => mockSettle(...args), orderNoted: async (...args: unknown[]) => mockNoted(...args) }));
 
 import NamesScreen from '../app/names';
 import { formatNameDate } from '../lib/ownedNames';
@@ -73,6 +77,8 @@ beforeEach(() => {
   mockQuote.mockReset().mockResolvedValue(null);
   mockBalance.mockReset().mockResolvedValue(null);
   mockRegister.mockReset();
+  mockSettle.mockReset().mockResolvedValue({ is: 'nothing' });
+  mockNoted.mockReset();
 });
 
 describe('names screen: the name you already hold', () => {
@@ -141,7 +147,7 @@ describe('taking a name', () => {
   it('says the price that the registry asks, and is teal when it is taken', async () => {
     mockQuote.mockResolvedValue(20_000_000n);
     mockBalance.mockResolvedValue(50_000_000n);
-    mockRegister.mockResolvedValue('ab');
+    mockRegister.mockResolvedValue({ is: 'went-through', hash: 'ab' });
     const tree = await open();
     await write(tree, 'kemi');
     expect(text(tree)).toContain('kemi*useveilapp.xyz is free.');
@@ -150,6 +156,39 @@ describe('taking a name', () => {
     await wait(5);
     expect(mockRegister).toHaveBeenCalledWith(mockWallet, 'kemi', 1);
     expect(byId(tree, 'names-bought')).toBeTruthy();
+    await close(tree);
+  });
+
+  it('offers no name while nobody knows what became of the last one, and goes on by itself', async () => {
+    mockSettle.mockResolvedValue({ is: 'not-yet', orderId: 'kemi', hash: 'ab' });
+    let tree = await open();
+    expect(byId(tree, 'names-doubt')).toBeTruthy();
+    expect(text(tree)).toContain('Do not take a name again');
+    await close(tree);
+
+    mockSettle.mockResolvedValue({ is: 'went-through', orderId: 'kemi', hash: 'ab' });
+    tree = await open();
+    expect(byId(tree, 'names-bought')).toBeTruthy();
+    expect(text(tree)).toContain('kemi*useveilapp.xyz instead of 56 letters.');
+    // What it cost is not known here, so it is not said.
+    expect(text(tree)).not.toContain('You paid');
+    expect(mockNoted).toHaveBeenCalledWith('name', 'ab');
+    await close(tree);
+  });
+
+  it('a payment that was sent and not confirmed is never called refused', async () => {
+    mockQuote.mockResolvedValue(20_000_000n);
+    mockBalance.mockResolvedValue(50_000_000n);
+    mockRegister.mockImplementation(async () => {
+      mockSettle.mockResolvedValue({ is: 'not-yet', orderId: 'kemi', hash: 'ab' });
+      return { is: 'not-yet', hash: 'ab' };
+    });
+    const tree = await open();
+    await write(tree, 'kemi');
+    press(tree, 'names-take');
+    await wait(5);
+    expect(byId(tree, 'names-doubt')).toBeTruthy();
+    expect(byId(tree, 'names-take')).toBeUndefined();
     await close(tree);
   });
 

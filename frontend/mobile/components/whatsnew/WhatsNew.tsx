@@ -10,7 +10,7 @@ import { useWhatsNew } from '../../hooks/useWhatsNew';
 import { useReduceMotion } from '../../hooks/useReduceMotion';
 import { HOME_PATH, type WhatsNewCard, type WhatsNewState } from '../../lib/whatsNew';
 import { SIDE, UNDER_BUTTON } from '../../theme/measures';
-import { Button, fitAnton, go, IconButton, Mark, On, Pair, useGround, useMeasures, Words, LAYER, useLowest } from '../kit';
+import { Button, fitAnton, go, IconButton, Mark, On, Pair, useGround, useMeasures, Words, LAYER, useHoldClock, useLowest } from '../kit';
 import { Picture } from './pictures';
 
 /** A card stays this long. */
@@ -58,6 +58,7 @@ export function Story({ cards, animate, movesOnByItself, onClose, onTry }: Story
   const at = useRef(0);
   const card = cards[Math.min(i, cards.length - 1)];
   useLowest(card.on, LAYER.news);
+  useHoldClock();
 
   /** 0 in its place, 1 below the screen. */
   const down = useSharedValue(1);

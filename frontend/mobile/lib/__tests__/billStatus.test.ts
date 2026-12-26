@@ -21,7 +21,7 @@ describe('classifyBillStatus', () => {
   });
 
   describe('terminal failures', () => {
-    it.each(['failed', 'refunded', 'reversed', 'cancelled', 'FAILED', 'refund'])(
+    it.each(['failed', 'refunded', 'reversed', 'cancelled', 'FAILED', 'refund', 'refund completed', 'rejected', 'failed: transaction not completed'])(
       'classifies %s as terminal failure',
       (status) => {
         expect(classifyBillStatus(status)).toBe('failed');
@@ -30,7 +30,7 @@ describe('classifyBillStatus', () => {
   });
 
   describe('in-flight statuses', () => {
-    it.each(['pending', 'processing', 'queued', 'initiated', 'on-hold'])(
+    it.each(['pending', 'processing', 'queued', 'initiated', 'on-hold', 'refund_pending', 'cancel_requested', 'incomplete', 'unsuccessful'])(
       'keeps %s as pending so caller continues to poll',
       (status) => {
         expect(classifyBillStatus(status)).toBe('pending');

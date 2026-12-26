@@ -34,7 +34,7 @@ import {
 import { createHash, generateKeyPairSync, verify } from 'crypto';
 
 import { registerPasskeySigner } from '../passkey';
-import { signXdrPayload } from '../walletConnect';
+import { readAskedCall, signXdrPayload } from '../walletConnect';
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -674,5 +674,69 @@ describe('H-6: refusing what the simulation should not be allowed to ask for', (
     ).toXDR();
     await expect(signXdrPayload(bumped)).rejects.toThrow(/fee-bump/i);
     expect(mockCeremonies).toHaveLength(0);
+  });
+});
+
+// ── What another app asks for ────────────────────────────────────────────────
+
+describe('a call that another app asks for', () => {
+  const OTHER = StrKey.encodeContract(Buffer.alloc(32, 0x77));
+  const args = (amount: bigint, to = RECIPIENT) => [nativeToScVal(Address.fromString(WALLET)), nativeToScVal(Address.fromString(to)), nativeToScVal(amount, { type: 'i128' })];
+  const call = (contract: string, fn: string, given: xdr.ScVal[], inside: xdr.SorobanAuthorizedInvocation[] = []) =>
+    new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+        new xdr.InvokeContractArgs({ contractAddress: Address.fromString(contract).toScAddress(), functionName: fn, args: given }),
+      ),
+      subInvocations: inside,
+    });
+  /** The call the app asked for, with `inside` it what the network says it does with the wallet's approval. */
+  const needs = (...inside: xdr.SorobanAuthorizedInvocation[]) => {
+    const entry = recordingAuthEntry();
+    entry.rootInvocation(call(TOKEN, 'transfer', TRANSFER_ARGS, inside));
+    authEntriesOverride = [entry];
+  };
+  const native = Asset.native().contractId(Networks.TESTNET);
+
+  it('is read whole: the calls inside it, and the money they take', async () => {
+    needs(call(OTHER, 'deposit', args(7n), [call(native, 'transfer', args(25_000_000n, OTHER))]));
+    const { details } = await readAskedCall(dappTransaction(), true);
+    expect(details).toMatchObject({ operationType: 'contract', contractAddress: TOKEN, functionName: 'transfer', unexplained: true });
+    expect(details.calls?.map(({ depth, contract, method }) => [depth, contract, method])).toEqual([
+      [0, TOKEN, 'transfer'],
+      [1, OTHER, 'deposit'],
+      [2, native, 'transfer'],
+    ]);
+    expect(details.moves).toContainEqual({ does: 'move', amount: '2.5 XLM', from: WALLET, to: OTHER });
+    expect(mockCeremonies).toHaveLength(0);
+  });
+
+  it('is signed when it still does what was read', async () => {
+    needs(call(native, 'transfer', args(1n)));
+    const { digest } = await readAskedCall(dappTransaction(), true);
+    await expect(signXdrPayload(dappTransaction(), { connected: true, digest })).resolves.toEqual(expect.any(String));
+    expect(mockCeremonies).toHaveLength(1);
+  });
+
+  it('is signed only as it was read', async () => {
+    needs(call(native, 'transfer', args(1n)));
+    const { digest } = await readAskedCall(dappTransaction(), true);
+    needs(call(native, 'transfer', args(2n)));
+    await expect(signXdrPayload(dappTransaction(), { connected: true, digest })).rejects.toThrow('changed while you were reading it');
+    expect(mockCeremonies).toHaveLength(0);
+  });
+
+  it.each([true, false])('is refused with a call of the wallet itself in it (connected: %s)', async (connected) => {
+    needs(call(OTHER, 'claim', [], [call(WALLET, 'add_signer', [])]));
+    await expect(readAskedCall(dappTransaction(), connected)).rejects.toThrow('This call would change your wallet itself');
+    await expect(signXdrPayload(dappTransaction(), { connected, digest: '' })).rejects.toThrow('This call would change your wallet itself');
+    expect(mockCeremonies).toHaveLength(0);
+  });
+
+  it('with an allowance is refused to a connected app, and shown whole for one on Veil’s own list', async () => {
+    const allowance = [...args(10_000_000n, OTHER), xdr.ScVal.scvU32(LATEST_LEDGER + 10)];
+    needs(call(native, 'approve', allowance));
+    await expect(readAskedCall(dappTransaction(), true)).rejects.toThrow('would let a contract keep spending from your wallet later');
+    // Opened in Veil, from its own list: the sheet names the contract and the amount.
+    expect((await readAskedCall(dappTransaction(), false)).details.moves).toContainEqual({ does: 'allow', amount: '1 XLM', from: WALLET, to: OTHER });
   });
 });

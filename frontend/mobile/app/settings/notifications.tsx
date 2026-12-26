@@ -15,8 +15,9 @@
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 
-import { Button, Note, Row, Sheet, Switch, Words } from '../../components/kit';
+import { Button, Note, Row, SmallButton, Sheet, Switch, Words } from '../../components/kit';
 import { Group, Page, Text } from '../../components/settings/parts';
+import { usePhoneNotices } from '../../hooks/usePhoneNotices';
 import {
   areAllSwitchableCategoriesOff,
   getLastNotificationSync,
@@ -37,7 +38,7 @@ import { requestNotificationPermissions } from '../../lib/notifications';
 
 /** The three kinds, by what they tell somebody. */
 const KINDS: { key: NotificationCategory; name: string; detail: string }[] = [
-  { key: 'activity', name: 'Money', detail: 'It came in, or it went out' },
+  { key: 'activity', name: 'Money', detail: 'Payments, cash-outs and airtime' },
   { key: 'product', name: 'News', detail: 'There is a newer version, or naira works again' },
   { key: 'security', name: 'Safety', detail: 'A new passkey, or an app with permission' },
 ];
@@ -76,6 +77,12 @@ export default function NotificationsSettingsScreen() {
 
   const [syncResult, setSyncResult] = useState<NotificationServerSyncResult | null>(null);
   const [off, setOff] = useState(false);
+  const { refused, look } = usePhoneNotices();
+  /** Android asks once or twice. After that only its own settings can change the answer. */
+  const allow = async () => {
+    if (!(await requestNotificationPermissions())) await Linking.openSettings().catch(() => undefined);
+    await look();
+  };
 
   const lastSync = syncResult ?? storeLastSync;
   const remotePushEnabled = isRemotePushEnabledForPrefs();
@@ -129,6 +136,11 @@ export default function NotificationsSettingsScreen() {
   return (
     <Page title="Notifications" testID="notifications-settings-screen">
       <Text>They never show a sum or a name. Tap one and Veil opens.</Text>
+      {refused ? (
+        <Note tone="bad" style={styles.refused} below={<SmallButton outline label="Turn them on" onPress={() => void allow()} style={styles.turnOn} testID="notif-phone-allow" />} testID="notif-phone-refuses">
+          Your phone does not let Veil notify you, so none of these come, whatever is switched on here.
+        </Note>
+      ) : null}
       {KINDS.map(({ key, name, detail }, i) =>
         key === 'security' ? (
           <View key={key} testID="notif-category-security" accessible accessibilityLabel={`${name}. ${detail}. Always on`} accessibilityState={{ disabled: true, checked: true }}>
@@ -217,6 +229,8 @@ const Fact = ({ fact }: { fact: NotificationBoundaryFact }) => (
 
 const styles = StyleSheet.create({
   note: { marginTop: 14 },
+  refused: { marginBottom: 10 },
+  turnOn: { alignSelf: 'flex-start', marginTop: 4 },
   body: { marginTop: 10, marginBottom: 20 },
   fact: { paddingVertical: 8, gap: 2 },
 });

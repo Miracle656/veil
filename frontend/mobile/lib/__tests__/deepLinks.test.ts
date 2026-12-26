@@ -1,9 +1,10 @@
+import { Keypair } from '@stellar/stellar-sdk';
+
 import {
   FALLBACK_ROUTE,
   MAX_DEEP_LINK_LENGTH,
   carried,
-  clearClaimLinkSecret,
-  peekClaimLinkSecret,
+  inLink,
   resolveDeepLink,
 } from '../deepLinks';
 import { resolveRequestedAsset } from '../requestedAsset';
@@ -319,27 +320,64 @@ describe('resolveDeepLink — memo-carrying SEP-7 URIs (#704)', () => {
   });
 });
 
-describe('resolveDeepLink — /claim universal links (#1285)', () => {
-  afterEach(() => {
-    clearClaimLinkSecret();
+describe('resolveDeepLink, a money link', () => {
+  const SITE = 'https://app.useveilapp.xyz';
+  const [REAL, TEST] = ['5v9cmkFT11VW1CFFTQmSmBDoR', '9hb49quAnHYENiZW69YDuPR65'];
+  const keyOf = (route: string) => new URLSearchParams(route.split('?')[1]).get('k')!;
+  const accountOf = (route: string) => Keypair.fromSecret(inLink(keyOf(route))!.secret).publicKey();
+
+  it('opens with its network, and keeps the key and the note in memory', () => {
+    const route = resolveDeepLink(`${SITE}/m#${REAL}.For_the_taxi`);
+    expect(route).toMatch(/^\/claim\?n=mainnet&k=link-\d+$/);
+    expect(accountOf(route)).toBe('GBBC7TML6X7BVPAFSAXAVNAYKSKAS5PAFJ5NPR6F7N4JCU6C5FKQEX2P');
+    expect(inLink(keyOf(route))!.note).toBe('For the taxi');
   });
-
-  it('routes /claim/<balanceId> preserving network and note while keeping #s= strictly in memory', () => {
-    const balanceId = '00000000' + 'ef'.repeat(32);
-    const link = `https://app.useveilapp.xyz/claim/${balanceId}?network=mainnet&amount=100&asset=USDC&note=Taxi#s=STESTSECRETSEED`;
-    const resolved = resolveDeepLink(link);
-
-    expect(resolved).toBe(`/claim?id=${balanceId}&network=mainnet&note=Taxi`);
-    expect(resolved).not.toContain('STESTSECRETSEED');
-    expect(resolved).not.toContain('amount=');
-    expect(peekClaimLinkSecret(balanceId)).toBe('STESTSECRETSEED');
+  it('for test money opens with that, and with no note when there is none', () => {
+    const route = resolveDeepLink(`${SITE}/mt#${TEST}`);
+    expect(route).toMatch(/^\/claim\?n=testnet&k=link-\d+$/);
+    expect(accountOf(route)).toBe('GDDAUTH33CVZJGWHRDHVQ76GBL5Y5HLFDP4PETDONFRCHRLTF65SABG2');
+    expect(inLink(keyOf(route))!.note).toBeNull();
   });
-
-  it('routes bare /claim for intent-filter verification', () => {
-    expect(resolveDeepLink('https://app.useveilapp.xyz/claim')).toBe('/claim');
+  it.each([`veil://m#${REAL}`, `/m#${REAL}`, `${SITE}/m/#${REAL}`, `${SITE}/m?fbclid=x&k=link-1#${REAL}).`])('is read from %s', (url) => {
+    expect(accountOf(resolveDeepLink(url))).toBe('GBBC7TML6X7BVPAFSAXAVNAYKSKAS5PAFJ5NPR6F7N4JCU6C5FKQEX2P');
+  });
+  it('gives each link that is opened a place of its own', () => {
+    const [one, two] = [resolveDeepLink(`${SITE}/m#${REAL}`), resolveDeepLink(`${SITE}/m#${REAL}`)];
+    expect(one).not.toBe(two);
+  });
+  it.each([
+    ['', '/claim?n=mainnet'],
+    [`#${REAL.slice(0, 20)}`, '/claim?n=mainnet'],
+    [`#${REAL.slice(0, 24)}S`, '/claim?n=mainnet&wrong=changed'],
+    [`#${TEST}`, '/claim?n=mainnet&wrong=other-network'],
+  ])('that is not whole or not right says only that: /m%s', (after, route) => {
+    expect(resolveDeepLink(`${SITE}/m${after}`)).toBe(route);
+  });
+  it('leaves nothing of the code in a route, however it was written', () => {
+    for (const url of [`${SITE}/m#${REAL}`, `${SITE}/m#${REAL}.a%2Fb`, `${SITE}/mt#${REAL}`, `${SITE}/m#${REAL}x`, `${SITE}/m/${REAL}`, `${SITE}/m?s=${REAL}`]) expect(resolveDeepLink(url)).not.toContain(REAL.slice(0, 8));
+  });
+  it('is no page that only begins like it, and none of another site', () => {
+    for (const url of [`${SITE}/me#${REAL}`, `${SITE}/manifest.json`, `${SITE}/M#${REAL}`, `https://evil.example/m#${REAL}`, `https://${'app.useveilapp.xyz'}.evil.example/m#${REAL}`]) expect(resolveDeepLink(url)).toBe('/');
   });
 });
 
+describe('resolveDeepLink, an older money link', () => {
+  const keyOf = (route: string) => new URLSearchParams(route.split('?')[1]).get('k')!;
+  const balanceId = '00000000da0d57da7d4850e7fc10d2a9d0ebc731f7afb40574c03395b17d49149b91f5be';
+
+  it('opens with its balance, network and note, and keeps its key in memory', () => {
+    const route = resolveDeepLink(`https://app.useveilapp.xyz/claim/${balanceId}?network=mainnet&amount=100&asset=USDC&note=Taxi&wrong=changed#s=STESTSECRETSEED`);
+    expect(route).toMatch(new RegExp(`^/claim\\?id=${balanceId}&network=mainnet&note=Taxi&k=link-\\d+$`));
+    expect(inLink(keyOf(route))).toEqual({ secret: 'STESTSECRETSEED', note: null });
+  });
+  it('without its key has no place in memory', () => {
+    expect(resolveDeepLink(`https://app.useveilapp.xyz/claim/${balanceId}?network=mainnet&k=link-1`)).toBe(`/claim?id=${balanceId}&network=mainnet`);
+  });
+  it('without its balance is not whole', () => {
+    expect(resolveDeepLink('https://app.useveilapp.xyz/claim')).toBe('/claim');
+    expect(resolveDeepLink('https://app.useveilapp.xyz/claim?network=mainnet#s=STESTSECRETSEED')).toBe('/claim?network=mainnet');
+  });
+});
 
 describe('the pay link of a deposit address', () => {
   const link = 'https://app.useveilapp.xyz/pay/MAFCHAJF7Q?n=testnet&asset=XLM&amount=5&for=Rent%20for%20May';

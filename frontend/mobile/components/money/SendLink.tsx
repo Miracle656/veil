@@ -1,40 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, Share, StyleSheet, View } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import { BackHandler, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import type { Doing } from '../../services/act';
-import {
-  BEARER_LINK_WARNING,
-  DEFAULT_LINK_EXPIRY_SECONDS,
-  LINK_EXPIRY_OPTIONS,
-  LINK_RESERVE,
-  MAX_CLAIM_LINK_NOTE_LENGTH,
-  ONE_TIME_SHARE_WARNING,
-  RECLAIM_DEVICE_KEY_WARNING,
-  linkWasShown,
-  makeLink,
-  newOrderId,
-  validateClaimLinkNote,
-  waitingLink,
-  type MadeLink,
-} from '../../services/moneyLink';
+import { MOST_NOTE, costOf, linkProblem, makeLink, mostInLink, noteProblem, readLinks, type LinkCoin, type MadeLink } from '../../services/moneyLink';
 import { canMove, coinKey, figure, formatUnits, parseUnits, readSend, rounded } from '../../services/send';
+import { MOST_IN_LINK } from '../../lib/moneyLinkRules';
 import { useDoing } from '../../services/useDoing';
 import { useRead } from '../../services/useRead';
-import { ActionButton, Amount, Block, Button, Code, Field, Figure, Hairline, Head, Keypad, Line, Note, Pair, Pill, Screen, Shape, SmallButton, TextLink, Trouble, Words, sayBriefly, useMeasures } from '../kit';
+import { getUsdcIssuer } from '../../shared/lib/network';
+import { ActionButton, Amount, Block, Button, Field, Figure, Hairline, Head, Keypad, Line, Pill, Screen, Shape, SmallButton, TextLink, Trouble, Words, sayBriefly, useMeasures } from '../kit';
 import { QuietRow } from '../kit/MoveMoney';
 import { CoinButton, CoinSheet } from './CoinSheet';
 import { LittleCard } from './Little';
 import { MoveFirst } from './MoveFirst';
 import { Parts } from './Parts';
+import { ShowLink } from './ShowLink';
 import { useKeyless } from './useKeyless';
 
-const TIMES = LINK_EXPIRY_OPTIONS.map(({ id }) => id);
-const TIME_NAMES: Record<string, string> = { '1h': 'an hour', '24h': 'a day', '7d': '7 days', '30d': '30 days' };
+const NEW = 'No wallet yet';
+const HAS = 'Has Veil';
 
-/** Money by link: how much, a check, and then the link, to be shared here and now. */
-export function SendLink({ amount: first = '' }: { amount?: string }) {
+/** Money by link: how much, a check, and then the link. XLM and Circle's USDC, because everybody who opens one can use them. */
+export function SendLink({ amount: first = '', asset: wanted }: { amount?: string; asset?: string }) {
   const router = useRouter();
   const { small } = useMeasures();
   const { doing, busy, told, clear } = useDoing<Doing<MadeLink>>();
@@ -44,50 +32,55 @@ export function SendLink({ amount: first = '' }: { amount?: string }) {
   const keyless = useKeyless(none);
   const [step, setStep] = useState<'form' | 'check'>('form');
   const [typed, setTyped] = useState(/^\d+(\.\d{1,7})?$/.test(first) ? first : '');
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<LinkCoin | null>(wanted === 'USDC' || wanted === 'XLM' ? wanted : null);
   const [note, setNote] = useState('');
-  const [time, setTime] = useState<string>(LINK_EXPIRY_OPTIONS.find(({ seconds }) => seconds === DEFAULT_LINK_EXPIRY_SECONDS)!.id);
+  const [who, setWho] = useState<typeof NEW | typeof HAS>(NEW);
   const [open, setOpen] = useState<'coin' | 'move' | null>(null);
-  const [order, setOrder] = useState(newOrderId);
   const [made, setMade] = useState<MadeLink | null>(null);
-  /** One of before that was never shared, and whose time is over. */
-  const [unshared, setUnshared] = useState<MadeLink | null>(null);
 
-  const coin = now ? (now.coins.find((held) => coinKey(held) === picked) ?? now.coins[0]) : undefined;
-  const code = coin?.code ?? 'XLM';
+  const coins = (now?.coins ?? []).filter(({ code, issuer }) => !issuer || (code === 'USDC' && issuer === getUsdcIssuer()));
+  const coin = coins.find(({ code }) => code === picked) ?? coins[0];
+  const code: LinkCoin = coin?.code === 'USDC' ? 'USDC' : 'XLM';
   const amount = parseUnits(typed);
-  // The network keeps 1 XLM while the link waits, and gives it back.
-  const xlm = now?.coins[0].spending ?? 0n;
-  const most = !coin ? null : coin.issuer ? coin.spending : coin.spending > LINK_RESERVE ? coin.spending - LINK_RESERVE : 0n;
-  const inWallet = coin && now && !now.walletShut && canMove(coin) ? coin.wallet : 0n;
-  const over = most !== null && amount !== null && amount > most;
-  const move = over && amount - most <= inWallet;
-  const noReserve = !!coin?.issuer && xlm < LINK_RESERVE;
+  const network = now?.network ?? 'testnet';
+  const xlm = now?.coins[0];
+  const free = xlm?.spending ?? 0n;
+  const forNew = who === NEW;
+  const most = coin ? mostInLink(code, coin.spending, true, network) : null;
+  const canUse = !!now && !now.walletShut;
+  /** What has to come out of the wallet's contract first: the coin itself, or the XLM that goes with it. */
+  const all = (is: boolean) => {
+    const { start, kept, fee } = costOf(code, is, network);
+    return start + kept + fee + (code === 'XLM' ? (amount ?? 0n) : 0n);
+  };
+  const short = coin && xlm && amount !== null ? (coin.issuer && amount > coin.spending ? { of: coin, move: amount - coin.spending } : all(true) > free ? { of: xlm, move: all(true) - free } : null) : null;
+  const move = short && canUse && canMove(short.of) && short.of.wallet >= short.move ? short : null;
+  const inWallet = coin && canUse && canMove(coin) ? coin.wallet : 0n;
+  /** Not possible for anybody, so there is nothing to check. */
+  const never = amount === null || amount === 0n ? null : coin && amount > coin.spending ? 'More than you have' : linkProblem({ coin: code, amount, forNew: false, free, network });
 
-  // One that was sent and not shared yet: its answer got lost, or the app was closed. It is shown before another is made.
+  // One whose answer got lost stands in the list as soon as the ledger has it.
   const lost = doing?.is === 'unknown';
   useEffect(() => {
-    if (made || busy) return;
+    if (!lost) return;
     let here = true;
     let timer: ReturnType<typeof setTimeout>;
     const ask = async () => {
-      const found = await waitingLink();
+      const last = (await readLinks().catch(() => null))?.links.find(({ at }) => at !== null);
       if (!here) return;
-      setUnshared(found.is === 'over' ? found.made : null);
-      if (found.is === 'made') setMade(found.made);
-      else if (found.is === 'not-yet') timer = setTimeout(() => void ask(), 4_000);
-      else if (lost) told({ is: 'refused', message: 'It did not go through, and nothing left your account. You can make it again.' });
+      if (last && last.is === 'did-not') told({ is: 'refused', message: 'It did not go through, and nothing left your account. You can make it again.' });
+      else if (last && last.is !== 'sent') router.replace('/claim-links' as never);
+      else timer = setTimeout(() => void ask(), 4_000);
     };
     void ask();
     return () => {
       here = false;
       clearTimeout(timer);
     };
-  }, [lost, made, busy, told]);
+  }, [lost, told, router]);
 
   const back = useCallback(() => {
     if (busy) return sayBriefly('It is on its way. One moment.');
-    if (made) void linkWasShown(made);
     if (step === 'check' && !made) {
       clear();
       setStep('form');
@@ -109,43 +102,21 @@ export function SendLink({ amount: first = '' }: { amount?: string }) {
   const make = async () => {
     if (!now || !coin || amount === null || making.current) return;
     making.current = true;
-    const seconds = LINK_EXPIRY_OPTIONS.find(({ id }) => id === time)!.seconds;
-    const ended = await makeLink({ network: now.network, account: now.account, id: order, asset: { code: coin.code, issuer: coin.issuer }, amount, note, seconds }, told);
+    const ended = await makeLink({ network: now.network, account: now.account, coin: code, amount, note, forNew }, told);
     if (ended.is === 'sent') setMade(ended.value);
     else making.current = false;
   };
 
-  if (made) {
-    const share = async () => {
-      const shared = await Share.share({ message: made.claimUrl, title: `${made.amount} ${made.assetCode} on Veil` }).catch(() => null);
-      if (shared?.action === Share.sharedAction) void linkWasShown(made);
-    };
-    const copy = async () => {
-      await Clipboard.setStringAsync(made.claimUrl);
-      void linkWasShown(made);
-      sayBriefly('The link is copied.');
-    };
-    return (
-      <Screen testID="send-link-done" head={<Head title="Money link" onBack={back} />} footOn="teal" foot={<Pair><Button label="Copy it" icon="copy" outline onPress={() => void copy()} testID="send-link-copy" /><Button label="Share it" icon="share" onPress={() => void share()} testID="send-link-share" /></Pair>}>
-        <Block on="teal">
-          <Words as="heading">{BEARER_LINK_WARNING.replace(' it.', '\u00A0it.')}</Words>
-          <Figure size={small ? 80 : 120} unit={made.assetCode}>
-            {made.amount}
-          </Figure>
-          <Code size={small ? 176 : 224} label="QR code of the link" style={styles.code} testID="send-link-qr">
-            {made.claimUrl}
-          </Code>
-          <Words testID="send-link-once">{ONE_TIME_SHARE_WARNING}</Words>
-          <TextLink label="See all your links" onPress={() => router.push('/claim-links' as never)} />
-        </Block>
-      </Screen>
-    );
-  }
+  if (made) return <ShowLink link={made} onBack={back} />;
 
   if (step === 'check' && now && coin && amount !== null) {
-    const wrong = validateClaimLinkNote(note);
+    const wrong = noteProblem(note);
+    const cost = costOf(code, forNew, network);
+    const problem = linkProblem({ coin: code, amount, forNew, free, network });
+    const why = wrong ?? (problem ? (forNew && !never ? `${problem}. Put more XLM in, or choose “${HAS}”.` : `${problem}.`) : null);
+    const start = formatUnits(cost.start);
     return (
-      <Screen testID="send-link-check" keyboard head={<Head title="Money link" beside={<LittleCard />} onBack={back} />} footOn="sand" foot={<ActionButton label="Make it with your passkey" words={{ sending: 'Making it' }} doing={doing} why={wrong} onPress={() => void make()} testID="send-submit" />}>
+      <Screen testID="send-link-check" keyboard head={<Head title="Money link" beside={<LittleCard />} onBack={back} />} footOn="sand" foot={<ActionButton label="Make it with your passkey" words={{ sending: 'Making it' }} doing={doing} why={why} onPress={() => void make()} testID="send-submit" />}>
         <Block on="sand" style={small && styles.tight}>
           <View style={styles.top}>
             <Words as="heading">Check it</Words>
@@ -154,24 +125,26 @@ export function SendLink({ amount: first = '' }: { amount?: string }) {
           <Figure size={small ? 96 : 152} unit={code}>
             {figure(amount)}
           </Figure>
-          <Line name="Kept while it waits" value={`${formatUnits(LINK_RESERVE)} XLM, comes back`} testID="send-link-reserve" />
-          <Line name="Network fee" value={`${formatUnits(now.fee)} XLM`} />
+          <Words as="label" style={styles.label}>Whoever opens it</Words>
+          <Pill options={[NEW, HAS] as const} value={who} onChange={setWho} label="Does whoever opens it have a wallet" names={{ [NEW]: 'They have no wallet yet', [HAS]: 'They have a Veil wallet' }} disabled={busy} fill testID="send-link-who" />
+          <Words style={styles.start} testID="send-link-start">
+            {forNew
+              ? `The ${start} XLM opens an account for somebody who has none. Whoever takes the link keeps it.`
+              : `Without the XLM for a new account, only somebody who has a wallet can take it. The ${start} XLM is for fees, and whoever takes the link keeps it.`}
+          </Words>
+          <Line name="Goes with it" value={forNew ? `${start} XLM, to start with` : `${start} XLM`} testID="send-link-goes-with" />
+          {cost.kept > 0n ? <Line name="Kept while it waits" value={`${formatUnits(cost.kept)} XLM, comes back`} testID="send-link-kept" /> : null}
+          <Line name="Network fee, at most" value={`${formatUnits(cost.fee)} XLM`} />
           <Hairline />
-          <Words as="label" style={styles.label}>
-            {`You can take it back after ${TIME_NAMES[time]}`}
-          </Words>
-          <Pill options={TIMES} value={time as (typeof TIMES)[number]} onChange={setTime} label="When you can take it back" names={TIME_NAMES} fill />
-          <Field label="A note, if you like" placeholder="A note, if you like" value={note} onChange={setNote} trouble={note ? wrong : null} input={{ maxLength: MAX_CLAIM_LINK_NOTE_LENGTH + 10 }} testID="send-link-note" style={styles.note} />
-          <Words testID="send-link-warning">{BEARER_LINK_WARNING}</Words>
-          <Words as="detail" muted style={styles.said} testID="send-link-key">
-            {RECLAIM_DEVICE_KEY_WARNING}
-          </Words>
+          <Field label="A note, if you like" placeholder="A note, if you like" value={note} onChange={setNote} trouble={note ? wrong : null} input={{ maxLength: MOST_NOTE + 10 }} testID="send-link-note" style={styles.note} />
+          <Words testID="send-link-warning">Anyone with this link can take the money. The first one gets it.</Words>
+          <Words style={styles.words} testID="send-link-back">Until then you can take it back at any time.</Words>
         </Block>
       </Screen>
     );
   }
 
-  const label = keyless ? 'Sign in with your passkey first' : none ? 'Open or make a wallet first' : !now ? 'Reading your balance' : amount === null ? 'Type an amount' : move ? 'Move it first' : over ? 'More than you have' : noReserve ? 'It needs 1 XLM too' : 'Check it';
+  const label = keyless ? 'Sign in with your passkey first' : none ? 'Open or make a wallet first' : !now ? 'Reading your balance' : amount === null || amount === 0n ? 'Type an amount' : move ? 'Move it first' : (never ?? 'Check it');
   return (
     <>
       <Screen
@@ -183,12 +156,11 @@ export function SendLink({ amount: first = '' }: { amount?: string }) {
           <Button
             label={label}
             busy={funds.is === 'reading'}
-            disabled={!none && (!now || amount === null || (over && !move) || noReserve)}
+            disabled={!none && (!now || !amount || (!move && !!never))}
             onPress={() => {
               if (keyless) return router.push('/login');
               if (none) return router.replace('/');
               if (move) return setOpen('move');
-              setOrder(newOrderId());
               setStep('check');
             }}
             testID="send-link-next"
@@ -198,7 +170,7 @@ export function SendLink({ amount: first = '' }: { amount?: string }) {
         <Block on="sand" style={small && styles.tight}>
           <View style={styles.top}>
             <Words as="label">Amount</Words>
-            <CoinButton code={code} label="You send" onPress={now && now.coins.length > 1 ? () => setOpen('coin') : undefined} testID="send-coin" />
+            <CoinButton code={code} label="You send" onPress={now && coins.length > 1 ? () => setOpen('coin') : undefined} testID="send-coin" />
           </View>
           <Amount unit={code} size={small ? 60 : undefined} testID="send-amount">
             {typed}
@@ -207,26 +179,23 @@ export function SendLink({ amount: first = '' }: { amount?: string }) {
           <View style={styles.under}>
             {funds.is === 'reading' ? <Shape width={140} /> : most !== null ? <Words as="label" muted num style={styles.plain}>{`${rounded(most)} ${code} available`}</Words> : null}
           </View>
-          {funds.is === 'failed' ? <Trouble again={funds.again}>{funds.message}</Trouble> : <Parts most={most} onPick={setTyped} />}
-          {unshared ? (
-            <Note style={styles.words} testID="send-link-over">{`Your link for ${unshared.amount} ${unshared.assetCode} was never shared, and its time is over. Take the money back under Links you made.`}</Note>
-          ) : null}
+          {funds.is === 'failed' ? <Trouble again={funds.again}>{funds.message}</Trouble> : <Parts most={most} onPick={(part) => setTyped((parseUnits(part) ?? 0n) > MOST_IN_LINK[code] ? formatUnits(MOST_IN_LINK[code]) : part)} />}
           <Words as="detail" style={styles.words}>For somebody who has no wallet yet. They open the link, and the money is theirs.</Words>
           {inWallet > 0n ? <QuietRow words={`${rounded(inWallet)} ${code} more is in your wallet`} action="Move it" onPress={() => setOpen('move')} /> : null}
           <TextLink label="Links you made" onPress={() => router.push('/claim-links' as never)} testID="send-open-claim-links" />
           <View style={styles.grow} />
         </Block>
       </Screen>
-      <CoinSheet visible={open === 'coin'} onClose={() => setOpen(null)} title="What do you send?" coins={(now?.coins ?? []).map((held) => ({ ...held, has: rounded(held.account + held.wallet) }))} picked={coin ? coinKey(coin) : null} onPick={(key) => { setPicked(key); setOpen(null); }} />
-      {now && coin && canMove(coin) ? (
+      <CoinSheet visible={open === 'coin'} onClose={() => setOpen(null)} title="What do you send?" coins={coins.map((held) => ({ ...held, has: rounded(held.account + held.wallet) }))} picked={coin ? coinKey(coin) : null} onPick={(key) => { setPicked(key.startsWith('USDC') ? 'USDC' : 'XLM'); setOpen(null); }} />
+      {now && coin && canMove(move?.of ?? coin) ? (
         <MoveFirst
           visible={open === 'move'}
           onClose={() => setOpen(null)}
           ticket={now}
-          coin={coin.code}
-          move={move && amount !== null && most !== null ? amount - most : coin.wallet}
-          has={coin.spending}
-          why="Your wallet’s contract holds it, and a link is made from your spending account."
+          coin={(move?.of ?? coin).code === 'USDC' ? 'USDC' : 'XLM'}
+          move={move ? move.move : coin.wallet}
+          has={(move?.of ?? coin).spending}
+          why={move && move.of !== coin ? 'A link needs XLM beside the money, and your wallet’s contract holds it.' : 'Your wallet’s contract holds it, and a link is made from your spending account.'}
           onMoved={() => {
             setOpen(null);
             funds.again();
@@ -244,9 +213,8 @@ const styles = StyleSheet.create({
   under: { minHeight: 36, paddingVertical: 6, alignItems: 'flex-end', justifyContent: 'center' },
   plain: { fontFamily: 'Inter_400Regular' },
   words: { paddingTop: 12 },
+  start: { paddingTop: 12, paddingBottom: 12 },
   grow: { flexGrow: 1, minHeight: 4 },
-  code: { marginTop: 6, marginBottom: 16 },
-  label: { paddingTop: 14, paddingBottom: 10 },
+  label: { paddingTop: 10, paddingBottom: 10 },
   note: { marginTop: 14, marginBottom: 14 },
-  said: { paddingTop: 6 },
 });

@@ -593,6 +593,89 @@ describe('no signing path completes without the passkey', () => {
   })
 })
 
+describe('what the person reads is what is signed', () => {
+  beforeEach(() => load())
+
+  const address = (text: string) => sdk.nativeToScVal(text, { type: 'address' })
+  const amount = (units: bigint) => sdk.nativeToScVal(units, { type: 'i128' })
+  /** One contract call, as an app asks for it, and as the network says it has to be approved. */
+  const asks = (contract: string, method: string, args: import('@stellar/stellar-sdk').xdr.ScVal[], inside: import('@stellar/stellar-sdk').xdr.SorobanAuthorizedInvocation[] = []) => {
+    simAuth = () => [entryFor(contract, method, args, inside)]
+    return dappTxXdr((b) => { b.addOperation(new sdk.Contract(contract).call(method, ...args)) })
+  }
+  const invoked = (contract: string, method: string, args: import('@stellar/stellar-sdk').xdr.ScVal[], inside: import('@stellar/stellar-sdk').xdr.SorobanAuthorizedInvocation[] = []) =>
+    new sdk.xdr.SorobanAuthorizedInvocation({
+      function: sdk.xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+        new sdk.xdr.InvokeContractArgs({ contractAddress: new sdk.Address(contract).toScAddress(), functionName: method, args }),
+      ),
+      subInvocations: inside,
+    })
+  const entryFor: typeof asks extends (...a: infer A) => unknown ? (...a: A) => ReturnType<typeof addressEntry> : never = (...call) => {
+    const entry = addressEntry(WALLET)
+    entry.rootInvocation(invoked(...call))
+    return entry
+  }
+
+  it('reads the sum, the coin by its contract, the whole receiver and the calls inside, and signs that', async () => {
+    const to = sdk.Keypair.random().publicKey()
+    const xlm = sdk.Asset.native().contractId(sdk.Networks.TESTNET)
+    const move = invoked(xlm, 'transfer', [address(WALLET), address(to), amount(125_000_000n)])
+    const event = request('stellar_signXDR', asks(TOKEN, 'subscribe', [address(WALLET)], [move]))
+    const reading = await wc.readRequest(event)
+    expect(reading).toMatchObject({
+      is: 'call',
+      contract: TOKEN,
+      method: 'subscribe',
+      args: [WALLET],
+      movements: [{ code: 'XLM', amount: '12.5', to, token: xlm }],
+      approvals: [{ calls: [{ method: 'subscribe', depth: 0 }, { method: 'transfer', depth: 1, args: [WALLET, to, '125000000'] }] }],
+    })
+    expect(passkey).not.toHaveBeenCalled()
+    await wc.handleSignXdrRequest(event, (reading as { digest: string }).digest)
+    expect(lastResponse().result.signedXDR).toBeTruthy()
+  })
+
+  it('a call that is another by the time it is approved is not signed', async () => {
+    const event = request('stellar_signXDR', asks(TOKEN, 'subscribe', []))
+    const reading = await wc.readRequest(event)
+    simAuth = () => [entryFor(TOKEN, 'subscribe', [], [invoked(TOKEN, 'transfer', [address(WALLET), address(OTHER_WALLET), amount(1n)])])]
+    await wc.handleSignXdrRequest(event, (reading as { digest: string }).digest)
+    expect(lastResponse().error.message).toMatch(/changed while you were reading it, so nothing was signed/)
+    expect(passkey).not.toHaveBeenCalled()
+    expectNothingSigned()
+  })
+
+  it.each([
+    ['a call of the wallet itself', () => asks(WALLET, 'set_guardian', []), /would change your wallet itself/],
+    ['a lasting allowance', () => asks(TOKEN, 'approve', [address(WALLET), address(OTHER_WALLET), amount(1n), sdk.nativeToScVal(9_000, { type: 'u32' })]), /keep spending from your wallet later/],
+    ['an approval of another call than the one that is made', () => { const xdr = asks(TOKEN, 'hello', []); simAuth = () => [entryFor(TOKEN, 'transfer', [])]; return xdr }, /not a call this transaction makes/],
+  ])('%s is not signed, and it says why', async (_, build, why) => {
+    const event = request('stellar_signXDR', build())
+    await expect(wc.readRequest(event)).rejects.toThrow(why)
+    await wc.handleSignXdrRequest(event)
+    expect(lastResponse().error.message).toMatch(why)
+    expect(passkey).not.toHaveBeenCalled()
+    expectNothingSigned()
+  })
+
+  it('an approval without its transaction is not signed', async () => {
+    const event = request('stellar_signAuthEntry', { authEntry: addressEntry(WALLET).toXDR('base64') })
+    await expect(wc.readRequest(event)).rejects.toThrow('Veil does not sign this kind of request')
+    await wc.handleSignXdrRequest(event)
+    expect(lastResponse().error.code).toBe(10001)
+    expect(passkey).not.toHaveBeenCalled()
+  })
+
+  it('a message is read whole, and its signature names the public key', async () => {
+    const event = request('stellar_signMessage', { message: 'I owe you 100' })
+    expect(await wc.readRequest(event)).toEqual({ is: 'message', text: 'I owe you 100' })
+    await wc.handleSignXdrRequest(event)
+    const signed = JSON.parse(lastResponse().result.signedMessage)
+    expect(signed.publicKey).toBe(PASSKEY_PUBLIC_KEY_HEX)
+    expect(Object.keys(signed)).not.toContain('credentialId')
+  })
+})
+
 // ── Accepted requests ─────────────────────────────────────────────────────────
 
 describe('stellar_signXDR', () => {
@@ -837,7 +920,6 @@ describe('session lifecycle', () => {
           methods: [
             'stellar_signXDR',
             'stellar_signAndSubmitXDR',
-            'stellar_signAuthEntry',
             'stellar_signMessage',
             'stellar_getAccount',
             'stellar_getAddress',

@@ -184,7 +184,7 @@ export default function RecoverScreen() {
     }
 
     void run('Your phone is making it', async () => {
-      const signer = await createRecoverySigner(walletInput.trim());
+      const signer = await createRecoverySigner();
       if (!signer) {
         setNotice('No passkey was made. Nothing was sent.');
         return;

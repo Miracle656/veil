@@ -3,9 +3,9 @@ import React from 'react';
 import {
   NairaOrderHistory,
   buildNairaHistory,
-  plainOrderStatus,
   type NairaHistoryItem,
 } from '../NairaOrderHistory';
+import { plainOrderStatus } from '../../lib/nairaWords';
 import type { PersistedNairaOrder } from '../../lib/nairaOrders';
 import type { PersistedBillOrder } from '../../lib/billOrders';
 
@@ -93,13 +93,21 @@ describe('NairaOrderHistory', () => {
     ]);
   });
 
-  it('maps raw statuses to plain words', () => {
-    expect(plainOrderStatus('disbursed')).toEqual({ label: 'Completed', tone: 'done' });
-    expect(plainOrderStatus('refunded (failed)')).toEqual({ label: 'Refunded', tone: 'failed' });
-    expect(plainOrderStatus('expired')).toEqual({ label: 'Expired', tone: 'failed' });
-    expect(plainOrderStatus('cancelled')).toEqual({ label: 'Cancelled', tone: 'failed' });
-    expect(plainOrderStatus('initiated')).toEqual({ label: 'Pending', tone: 'pending' });
-    expect(plainOrderStatus('settlement_pending')).toEqual({ label: 'Pending', tone: 'pending' });
+  it('says in plain words how an order stands', () => {
+    const says = (status: string, kind: 'cashout' | 'buy' | 'bill' = 'cashout') => plainOrderStatus(status, kind);
+    expect(says('settled')).toEqual({ label: 'Completed', tone: 'done' });
+    expect(says('disbursed')).toEqual({ label: 'Sent to the bank', tone: 'pending' });
+    expect(says('disbursed', 'buy')).toEqual({ label: 'Completed', tone: 'done' });
+    expect(says('Settled in treasury', 'bill')).toEqual({ label: 'Completed', tone: 'done' });
+    expect(says('settled (completed)', 'bill')).toEqual({ label: 'Completed', tone: 'done' });
+    expect(says('refunded (failed)')).toEqual({ label: 'Refunded', tone: 'failed' });
+    expect(says('refund_pending')).toEqual({ label: 'Being sent back', tone: 'pending' });
+    expect(says('refund_pending', 'bill')).toEqual({ label: 'Being sent back', tone: 'pending' });
+    expect(says('cancel_requested')).toEqual({ label: 'Being cancelled', tone: 'pending' });
+    expect(says('expired')).toEqual({ label: 'Expired', tone: 'failed' });
+    expect(says('cancelled')).toEqual({ label: 'Cancelled', tone: 'failed' });
+    expect(says('initiated')).toEqual({ label: 'Pending', tone: 'pending' });
+    expect(says('settlement_pending')).toEqual({ label: 'Pending', tone: 'pending' });
   });
 
   it('shows the rows and opens a receipt when a row is tapped', async () => {
@@ -108,7 +116,7 @@ describe('NairaOrderHistory', () => {
         key: 'naira-cashout-c1',
         title: 'Cash out',
         amountNGN: 5000,
-        status: 'settled',
+        standing: plainOrderStatus('settled', 'cashout'),
         time: 1000,
         kind: 'cashout',
         orderId: 'c1',
@@ -120,7 +128,7 @@ describe('NairaOrderHistory', () => {
         key: 'bill-bill1',
         title: 'Airtime',
         amountNGN: 1000,
-        status: 'failed',
+        standing: plainOrderStatus('failed', 'bill'),
         time: 2000,
         kind: 'bill',
         orderId: 'bill1',

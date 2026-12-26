@@ -4,7 +4,8 @@ import { TextEncoder, TextDecoder } from 'util'
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
-import { Keypair } from '@stellar/stellar-sdk'
+import { Account, Keypair } from '@stellar/stellar-sdk'
+import type { PlatformFee } from '../platformFee'
 import { previewBillSpendFee, sendBillPayment } from '../billSpend'
 
 const mockFeePayerKeypair = Keypair.random()
@@ -153,12 +154,12 @@ describe('billSpend', () => {
 
   describe('sendBillPayment', () => {
     it('submits payment to destination with platform fee when affordable', async () => {
-      mockFetchPlatformFee.mockResolvedValue({
+      const veilFee = {
         amount: '0.05',
         assetCode: 'USDC',
         assetIssuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
         destination: mockFeeDestination,
-      })
+      }
 
       mockLoadAccount.mockResolvedValue({
         accountId: () => mockFeePayerKeypair.publicKey(),
@@ -180,6 +181,7 @@ describe('billSpend', () => {
         coin: 'usdc',
         signerSecret: mockFeePayerKeypair.secret(),
         skipPasskey: true,
+        veilFee,
       })
 
       expect(hash).toBe('0xtxhash_mock_123')
@@ -194,12 +196,12 @@ describe('billSpend', () => {
     })
 
     it('submits payment without platform fee when fee would cause insufficient balance', async () => {
-      mockFetchPlatformFee.mockResolvedValue({
+      const veilFee = {
         amount: '0.5',
         assetCode: 'USDC',
         assetIssuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
         destination: mockFeeDestination,
-      })
+      }
 
       mockLoadAccount.mockResolvedValue({
         accountId: () => mockFeePayerKeypair.publicKey(),
@@ -221,6 +223,7 @@ describe('billSpend', () => {
         coin: 'usdc',
         signerSecret: mockFeePayerKeypair.secret(),
         skipPasskey: true,
+        veilFee,
       })
 
       expect(hash).toBe('0xtxhash_mock_123')
@@ -230,6 +233,24 @@ describe('billSpend', () => {
       expect(submittedTx.operations).toHaveLength(1)
       expect(submittedTx.operations[0].destination).toBe(mockDestination)
       expect(submittedTx.operations[0].amount).toBe('2.8000000')
+    })
+
+    it('takes the fee that the check showed and asks for no other, and tells the hash before it is sent', async () => {
+      mockFetchPlatformFee.mockResolvedValue({ amount: '3', assetCode: 'XLM', assetIssuer: null, destination: mockFeeDestination })
+      const xlm = { asset_type: 'native', balance: '50.0', selling_liabilities: '0' }
+      mockLoadAccount.mockImplementation(async () => Object.assign(new Account(mockFeePayerKeypair.publicKey(), '100'), { balances: [xlm], subentry_count: 0, num_sponsoring: 0, num_sponsored: 0 }))
+      const pay = (veilFee: PlatformFee | null) => sendBillPayment({ destination: mockDestination, amount: 25, coin: 'xlm', signerSecret: mockFeePayerKeypair.secret(), skipPasskey: true, veilFee, onSending })
+      const onSending = jest.fn(() => expect(mockSubmitTransaction).not.toHaveBeenCalled())
+
+      await pay({ amount: '0.15', assetCode: 'XLM', assetIssuer: null, destination: mockFeeDestination })
+      const [tx] = mockSubmitTransaction.mock.calls[0]
+      expect(tx.operations.map((op: { amount: string }) => op.amount)).toEqual(['25.0000000', '0.1500000'])
+      expect(onSending).toHaveBeenCalledWith({ hash: tx.hash().toString('hex'), until: Number(tx.timeBounds.maxTime) })
+
+      mockSubmitTransaction.mockClear()
+      await pay(null)
+      expect(mockSubmitTransaction.mock.calls[0][0].operations).toHaveLength(1)
+      expect(mockFetchPlatformFee).not.toHaveBeenCalled()
     })
 
     it('throws error if wallet balance cannot cover the payment amount', async () => {
@@ -254,6 +275,7 @@ describe('billSpend', () => {
           coin: 'usdc',
           signerSecret: mockFeePayerKeypair.secret(),
           skipPasskey: true,
+          veilFee: null,
         }),
       ).rejects.toThrow(/less than this top-up needs/)
 

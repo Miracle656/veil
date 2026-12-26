@@ -2,28 +2,44 @@ import { StyleSheet, View } from 'react-native';
 
 import { useReverseName } from '../../hooks/useReverseName';
 import type { TxRecord } from '../../lib/activityFeed';
-import { saysOf, wholeTime, type Names } from '../../lib/activityWords';
+import { amountWords, saysOf, wholeTime, type Names } from '../../lib/activityWords';
+import { feeWords, orderFacts } from '../../lib/nairaWords';
 import type { VeilNetworkName } from '../../lib/network';
+import { isVeilFee } from '../../lib/platformFee';
 import { linkTo } from '../../services/act';
+import { Reference } from '../naira/parts';
 import { Address, Figure, LedgerLink, Line, Sheet, useMeasures, Words } from '../kit';
+import { useOrder } from './useOrder';
 
 /** One payment, opened: the sum, with whom, when, and where anybody can look it up. */
 export function PaymentSheet({ tx, visible, onClose, names, network, hidden }: { /** Kept while the sheet goes down. */ tx: TxRecord | null; visible: boolean; onClose: () => void; names: Names; network: VeilNetworkName; hidden?: boolean }) {
   const { small } = useMeasures();
   const plain = tx ? saysOf(tx, names, network) : null;
   const { name } = useReverseName(plain?.who?.address ?? '');
+  const kept = useOrder(tx, names, visible);
   if (!tx || !plain) return null;
   const said = name ? saysOf(tx, names, network, name) : plain;
   const { who, other } = said;
+  // The fee has the order of what it was for. Its own receipt says only that.
+  const order = isVeilFee(tx) ? undefined : kept;
+  // The ledger has it when the feed does; else the order kept what was signed.
+  const fee = tx.veilFee ? `${amountWords(tx.veilFee.amount, tx.veilFee.asset)} ${tx.veilFee.asset}` : order && 'veilFee' in order && order.veilFee ? feeWords(order.veilFee, order.asset) : null;
+  const cover = (words: string) => (hidden ? '••••' : words);
+  const lines: { name: string; value: string; testID?: string }[] = [
+    ...(other ? [{ name: other.name, value: cover(other.value) }] : []),
+    ...(order ? orderFacts(order).map(({ name, value, sum }) => ({ name, value: sum ? cover(value) : value, testID: `payment-${name}` })) : []),
+    ...(said.about && !who && !order ? [{ name: said.kind === 'DeFi' ? 'Where' : 'What', value: said.about }] : []),
+    ...(who && said.about.startsWith('Their own') ? [{ name: 'Paid to', value: said.about }] : []),
+    ...(fee ? [{ name: 'Veil’s fee', value: cover(fee), testID: 'payment-fee' }] : []),
+    { name: 'When', value: wholeTime(tx.timestamp) },
+  ];
   return (
     <Sheet visible={visible} onClose={onClose} title={said.name} on={said.gain ? 'teal' : 'paper'} testID="payment">
       <Figure size={small ? 72 : 88} unit={said.unit} style={styles.sum}>
-        {hidden ? '••••' : said.sum}
+        {cover(said.sum)}
       </Figure>
-      {other ? <Line first name={other.name} value={hidden ? '••••' : other.value} /> : null}
-      {said.about && !who ? <Line first={!other} name={said.kind === 'DeFi' ? 'Where' : 'What'} value={said.about} /> : null}
-      {who && said.about.startsWith('Their own') ? <Line first name="Paid to" value={said.about} /> : null}
-      <Line first={!other && !said.about} name="When" value={wholeTime(tx.timestamp)} />
+      {lines.map((line, i) => <Line key={line.name} first={!i} {...line} />)}
+      {order ? <Reference of={order.orderId} testID="payment-order" /> : null}
       {tx.memo ? <Line name="Message" value={tx.memo} /> : null}
       {who ? (
         <View style={styles.who}>

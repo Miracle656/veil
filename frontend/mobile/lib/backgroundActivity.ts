@@ -1,5 +1,6 @@
 /**
- * Check for payments while the app is closed, and notify about them.
+ * Check for payments while the app is closed, and notify about them. Also asks how the
+ * cash-outs and the airtime that are under way stand (lib/cashOutWatch.ts, lib/topUpWatch.ts).
  *
  * Notifications used to come only from the in-app activity poll, which stops
  * when the app is backgrounded — so a payment was announced the next time the
@@ -19,12 +20,16 @@
 import { AppState, Platform } from 'react-native';
 
 import { movementKey } from './activityFeed';
+import { checkCashOuts } from './cashOutWatch';
 import { isDustRecord } from './dust';
 import { loadHorizonActivity } from './horizonActivity';
 import { hydrateNetwork } from './network';
+import { newsSince, noteHistory, walletOn } from './newPayments';
 import { fireTransferNotification } from './notifications';
 import { rememberNotifiedEvent } from './notifiedEvents';
 import { loadNotifiedMovements, notifiedMovements, saveNotifiedMovements } from './notifiedMovements';
+import { isVeilFee } from './platformFee';
+import { checkTopUps } from './topUpWatch';
 import { getWalletAddress } from './walletStore';
 
 export const ACTIVITY_TASK = 'veil-activity-check';
@@ -65,25 +70,35 @@ export async function checkForNewActivity(): Promise<number> {
   // from the same shared set; doing it here too is just extra requests.
   if (AppState.currentState === 'active') return 0;
 
-  await hydrateNetwork();
+  // Also when the wallet's own history cannot be read: the bank does not wait for it.
+  const told = (await checkCashOuts().catch(() => 0)) + (await checkTopUps().catch(() => 0));
+  return told + (await checkPayments());
+}
+
+async function checkPayments(): Promise<number> {
+  const network = await hydrateNetwork();
   const address = await getWalletAddress();
   if (!address) return 0;
 
-  // No baseline means the app has never shown this wallet's history: every
-  // record would look new. The first in-app load seeds it instead.
-  if (!(await loadNotifiedMovements())) return 0;
+  // The app has never shown any payments: it draws the line itself, when it first does.
+  const of = walletOn(network, address);
+  if (!(await loadNotifiedMovements()) && newsSince(of) === null) return 0;
 
   const records = await loadHorizonActivity(address);
+  await noteHistory(of, records);
+  const since = newsSince(of) ?? Infinity;
   const seen = notifiedMovements();
   let posted = 0;
 
   // Oldest first, so the newest payment ends up on top of the shade.
   for (const tx of [...records].reverse()) {
+    if (tx.timestamp <= since) continue;
     const key = movementKey(tx);
     if (seen.has(key)) continue;
     seen.add(key);
     if (tx.type !== 'received' && tx.type !== 'sent') continue;
-    if (isDustRecord(tx) || tx.pool) continue;
+    // The fee went with something the person is told about anyway.
+    if (isDustRecord(tx) || tx.pool || isVeilFee(tx)) continue;
 
     rememberNotifiedEvent(tx.id, key);
     try {

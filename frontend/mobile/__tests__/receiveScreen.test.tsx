@@ -17,7 +17,7 @@ jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
 jest.mock('expo-sharing', () => ({ isAvailableAsync: jest.fn(async () => true), shareAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => true) }));
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
 jest.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 let mockNetwork = 'testnet';
 jest.mock('../hooks/useNetwork', () => ({ useNetwork: () => ({ networkName: mockNetwork }) }));
@@ -35,13 +35,15 @@ const mockNow = jest.fn();
 const mockMakes = jest.fn();
 const mockRemoves = jest.fn();
 const mockRenames = jest.fn();
+let mockTakes = { open: true, can: ['XLM', 'USDC'], not: ['EURC'] };
+let mockLost: string | null = null;
 jest.mock('../services/deposits', () => ({
   ...jest.requireActual('../services/deposits'),
   keptDeposits: async () => mockNow(),
   readDepositsNow: async () => mockNow(),
   looksEvery: async () => 5_000,
-  readPayableIn: async () => ({ can: ['XLM', 'USDC'], not: ['EURC'] }),
-  keyOnlyHere: async () => false,
+  readPayableIn: async () => mockTakes,
+  keyMayBeLost: async () => mockLost,
   makeAddress: (...a: unknown[]) => mockMakes(...a),
   removeAddress: (...a: unknown[]) => mockRemoves(...a),
   renameAddress: (...a: unknown[]) => mockRenames(...a),
@@ -89,6 +91,8 @@ beforeEach(() => {
   mockNetwork = 'testnet';
   mockMine = { is: 'spending', address: mockMe };
   mockSource = 'prf';
+  mockTakes = { open: true, can: ['XLM', 'USDC'], not: ['EURC'] };
+  mockLost = null;
   jest.clearAllMocks();
   mockReadiness.mockResolvedValue({ state: 'ready' });
   mockNow.mockReturnValue(list(person('Ada', '4', null), person('Chidi', '3', null), person('Bola', '2', 5), person('Kemi', '1', 5)));
@@ -152,11 +156,21 @@ describe('Receive', () => {
     mockMine = { is: 'none' };
     expect(wordsOf(await open()).join(' ')).toContain('There is no wallet on this phone');
   });
-  it('has no card where addresses cannot be made', async () => {
+  it('a code that asks for test money says that it is for the test network, and one for real money needs no word', async () => {
+    mockParams = { amount: '5' };
+    const codeOf = async () => (await open()).root.findAll((one) => typeof one.props.value === 'string' && one.props.value.startsWith('web+stellar:'))[0].props.value as string;
+    expect(new URLSearchParams((await codeOf()).split('?')[1]).get('network_passphrase')).toBe('Test SDF Network ; September 2015');
     mockNetwork = 'mainnet';
-    const words = wordsOf(await open());
-    expect(words).toContain('For mainnet only.');
-    expect(words).not.toContain('Who paid?');
+    expect(await codeOf()).not.toContain('network_passphrase');
+  });
+  it('has the card with real money too, and none for a wallet without the key of its spending account', async () => {
+    mockNetwork = 'mainnet';
+    const tree = await open();
+    expect(wordsOf(tree)).toContain('For mainnet only.');
+    expect(tree.root.findAll((one) => typeof one.props.accessibilityLabel === 'string' && one.props.accessibilityLabel.startsWith('Who paid?')).length).toBeGreaterThan(0);
+    mockMine = { is: 'wallet', address: mockWallet };
+    const bare = await open();
+    expect(bare.root.findAll((one) => typeof one.props.accessibilityLabel === 'string' && one.props.accessibilityLabel.startsWith('Who paid?'))).toEqual([]);
   });
 });
 
@@ -184,6 +198,75 @@ describe('Who paid?', () => {
     act(() => byId(tree, 'stack')!.props.onLayout({ nativeEvent: { layout: { height: 727 } } }));
     expect(byId(tree, 'person-9')).toBeDefined();
     expect(wordsOf(tree)).toContain('Share Tunde’s pay link');
+  });
+
+  describe('with real money', () => {
+    const real = (...people: One[]) => ({ ...list(...people), network: 'mainnet' });
+    const form = async () => {
+      mockNetwork = 'mainnet';
+      mockNow.mockReturnValue(real());
+      const tree = await who();
+      press(tree, 'who-first');
+      await settle(2);
+      return tree;
+    };
+
+    it('says before the first one that the money is real, and what to know', async () => {
+      mockNetwork = 'mainnet';
+      mockNow.mockReturnValue(real());
+      const tree = await who();
+      expect(wordsOf(tree).join(' ')).toContain('This is for real money. It is new, so begin with a small amount.');
+      press(tree, 'who-facts');
+      await settle(1);
+      const facts = wordsOf(tree).join(' ');
+      for (const fact of ['at most 10 XLM, USDC or EURC at a time', 'without a name: look for it in Activity', 'The names are on this phone and nowhere else', 'you can use it at once']) expect(facts).toContain(fact);
+    });
+
+    it('an account that is not open gets its address to fill, in place of the form', async () => {
+      mockTakes = { open: false, can: [], not: ['XLM', 'USDC', 'EURC'] };
+      const tree = await form();
+      expect(byId(tree, 'new-make')).toBeUndefined();
+      expect(wordsOf(tree).join(' ')).toContain('Send it about 2 XLM. Up to 1.5 of that is locked there once you add USDC');
+      press(tree, 'new-copy');
+      await settle(1);
+      expect(jest.requireMock('expo-clipboard').setStringAsync).toHaveBeenCalledWith(mockMe);
+      mockTakes = { open: true, can: ['XLM'], not: ['USDC', 'EURC'] };
+      press(tree, 'new-look');
+      await settle(2);
+      expect(byId(tree, 'new-make')).toBeDefined();
+    });
+
+    it('one that cannot hold USDC says so, with the way to Coins', async () => {
+      mockTakes = { open: true, can: ['XLM'], not: ['USDC', 'EURC'] };
+      const tree = await form();
+      expect(wordsOf(tree).join(' ')).toContain('A payment in USDC or EURC would be refused until you add it in Coins.');
+      press(tree, 'new-add-usdc');
+      expect(mockPush).toHaveBeenCalledWith('/assets');
+    });
+
+    it('a key that may be lost is said each time, with the way to secure it', async () => {
+      mockLost = 'The key is on this phone alone.';
+      const tree = await form();
+      expect(wordsOf(tree)).toContain('The key is on this phone alone.');
+      press(tree, 'new-secure');
+      expect(mockPush).toHaveBeenCalledWith('/settings/recovery');
+    });
+
+    it('says of a larger sum that somebody with Veil pays it in parts', async () => {
+      const tree = await form();
+      act(() => byId(tree, 'new-amount')!.props.onChangeText('10'));
+      expect(byId(tree, 'new-parts')).toBeUndefined();
+      act(() => byId(tree, 'new-amount')!.props.onChangeText('25'));
+      expect(wordsOf(tree).join(' ')).toContain('pays at most 10 XLM at a time');
+    });
+
+    it('says which network an address is for, and that money for an unknown number is there all the same', async () => {
+      mockNetwork = 'mainnet';
+      mockNow.mockReturnValue({ ...real(person('Ada', '4', null)), unknown: person('X', '9', 3).cameIn.deposits });
+      const words = wordsOf(await who()).join(' ');
+      expect(words).toContain('Mainnet only. The pay link says how to pay.');
+      expect(words).toContain('not on this list. The money is yours either way.');
+    });
   });
 
   it.each([undefined, SMALL])('keeps the ones who paid apart, in words too, and shows a paid address only when asked', async (phone) => {

@@ -39,6 +39,9 @@ export type StackEntry = {
   news?: string;
 };
 
+/** The most of the strip that a name takes: a longer one gets smaller letters. */
+const NAME = 0.46;
+
 /** Where everything stands. `free` is the height there is, `need` what the open card needs under its strip. */
 export function stackAt({ count, open, strip, free, need, inset, threeButtons }: { count: number; open: number; strip: number; free: number; need: number; inset: number; threeButtons: boolean }) {
   // More people than fit: the open card keeps its room and the stack scrolls. A stack that scrolls never runs under three buttons.
@@ -50,7 +53,7 @@ export function stackAt({ count, open, strip, free, need, inset, threeButtons }:
   return { long, height, ys, room: end - open * strip - strip, below: long && threeButtons ? inset : 0 };
 }
 
-export function Stack({ people, open, onOpen, need, testID = 'stack' }: { people: StackEntry[]; open: string; onOpen: (id: string) => void; /** The height the open card needs. Left out: as drawn. */ need?: number; testID?: string }) {
+export function Stack({ people, open, onOpen, need, more = 0, testID = 'stack' }: { people: StackEntry[]; open: string; onOpen: (id: string) => void; /** The height the open card needs. Left out: as drawn. */ need?: number; /** What it needs beside that, for another line. */ more?: number; testID?: string }) {
   const { small, large, bottom, threeButtons } = useMeasures();
   const calm = useReduceMotion();
   const [free, setFree] = useState(0);
@@ -58,7 +61,7 @@ export function Stack({ people, open, onOpen, need, testID = 'stack' }: { people
   const count = people.length;
   const at = Math.max(0, people.findIndex((p) => p.id === open));
   const strip = count > 4 ? (small ? 48 : 62) : small ? 58 : 72;
-  const wants = need ?? (small ? (large ? 352 : 326) : 412);
+  const wants = (need ?? (small ? (large ? 352 : 326) : 412)) + more;
   const place = stackAt({ count, open: at, strip, free, need: wants, inset: bottom, threeButtons });
   const top = place.long ? Math.max(0, (at - 1) * strip) : 0;
   const front = useInFront();
@@ -147,7 +150,7 @@ function Person({ person, order, y, strip, height, room, open, first, onOpen }: 
   const rise = useAnimatedStyle(() => ({ transform: [{ translateY: fill.value * (height + 40) }] }));
 
   const type = typeOf('person', measures);
-  const size = fitAnton(name.toUpperCase(), type.fontSize ?? 42, measures.width * 0.46);
+  const size = fitAnton(name.toUpperCase(), type.fontSize ?? 42, measures.width * NAME);
   return (
     <On on={now.on}>
       <Animated.View style={[styles.card, { top: order, height: height + 40, backgroundColor: ground.bg }, move]} testID={`person-${id}`}>
@@ -162,7 +165,7 @@ function Person({ person, order, y, strip, height, room, open, first, onOpen }: 
         ) : null}
         {paid ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.card, { backgroundColor: rising.bg }, rise]} /> : null}
         <Press label={`${name}, ${now.words}`} state={{ expanded: open }} haptic={!open} sink={1} onPress={() => onOpen(id)} style={[styles.strip, { height: strip }]} testID={`person-${id}-strip`}>
-          <Words as="person" lines={1} style={[styles.name, { fontSize: size }]}>
+          <Words as="person" lines={1} style={[styles.name, { fontSize: size, maxWidth: measures.width * (NAME + 0.02) }]}>
             {name}
           </Words>
           <View style={styles.words}>
@@ -187,7 +190,7 @@ const styles = StyleSheet.create({
   // Each card is laid out 1 below the last, for the order of TalkBack; `move` takes it back.
   card: { position: 'absolute', left: 0, right: 0, top: 0, borderTopLeftRadius: CORNER.block, borderTopRightRadius: CORNER.block },
   strip: { position: 'absolute', left: 0, right: 0, top: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16, paddingHorizontal: BLOCK_SIDE },
-  name: { flexShrink: 0, maxWidth: '48%' },
+  name: { flexShrink: 0 },
   words: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
   shrink: { flexShrink: 1 },
   inside: { position: 'absolute', left: 0, right: 0 },

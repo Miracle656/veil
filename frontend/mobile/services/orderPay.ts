@@ -6,6 +6,7 @@
  */
 import { NotEnoughToSend, previewSpendFee, spendAsset } from '../lib/spendAsset';
 import type { DeployFn } from '../lib/deployWallet';
+import type { PlatformFee } from '../lib/platformFee';
 import { isHorizonNotFound } from '../shared/lib/horizonError';
 import { LOOK_LIMIT_MS, UnconfirmedTransactionError, withTimeLimit } from '../shared/lib/txUnconfirmed';
 import { Horizon } from '@stellar/stellar-sdk';
@@ -20,28 +21,31 @@ export type OrderKind = 'airtime' | 'cashout';
 export type OrderPayment =
   | { is: 'nothing' }
   /** Nobody knows yet: ask again in a few seconds, and offer no other payment until then. */
-  | { is: 'not-yet'; orderId: string; hash: string }
+  | { is: 'not-yet'; orderId: string; hash: string; fee?: string }
   /** Write it down with the order, then say so with orderNoted: until then it is told again. */
-  | { is: 'went-through'; orderId: string; hash: string }
-  | { is: 'did-not'; orderId: string; hash: string };
+  | { is: 'went-through'; orderId: string; hash: string; fee?: string }
+  | { is: 'did-not'; orderId: string; hash: string; fee?: string };
 
 export const ORDER_IN_DOUBT = 'A payment you made a moment ago is not confirmed yet, so nothing more was paid. Wait until Veil knows what became of it.';
 
-/** What became of the last order of this kind that was paid and not confirmed. */
-export async function settleOrder(kind: OrderKind): Promise<OrderPayment> {
+export const TOO_LATE = 'The time of this order ran out, so nothing was sent.';
+
+/** What became of the last order of this kind that was paid and not confirmed. For a Veil name (services/takeName.ts) its number is the name. */
+export async function settleOrder(kind: OrderKind | 'name'): Promise<OrderPayment> {
   const { name } = await ready();
   const account = await spendingAccount();
   const sent = account ? sentTrade(name, account, kind) : null;
   if (!account || !sent) return { is: 'nothing' };
-  const { what: orderId, hash } = sent;
+  const { what: orderId, hash, fee } = sent;
+  const paid = { orderId, hash, ...(fee && { fee }) };
   const became = await tradeOutcome(name, sent);
-  if (!became) return { is: 'not-yet', orderId, hash };
+  if (!became) return { is: 'not-yet', ...paid };
   if (became === 'did-not') forgetTrade(name, account, hash, kind);
-  return { is: became, orderId, hash };
+  return { is: became, ...paid };
 }
 
 /** The order has its payment written down now, so this one is let go of. */
-export async function orderNoted(kind: OrderKind, hash: string): Promise<void> {
+export async function orderNoted(kind: OrderKind | 'name', hash: string): Promise<void> {
   const { name } = await ready();
   const account = await spendingAccount();
   if (account) forgetTrade(name, account, hash, kind);
@@ -59,29 +63,35 @@ export async function payOrder(order: {
   amount: string;
   asset?: { code: string; issuer: string };
   deploy: DeployFn;
-  noVeilFee?: boolean;
-}): Promise<{ is: 'went-through' | 'not-yet'; hash: string }> {
-  const { kind, orderId, network, ...payment } = order;
+  /** The last moment it may be sent (Unix ms). It is looked at once more just before the payment is sent. */
+  before?: number;
+  /** The Veil fee that was shown beside the button: it is signed, and no other. */
+  veilFee: PlatformFee | null;
+}): Promise<{ is: 'went-through' | 'not-yet'; hash: string; /** The Veil fee that was signed, in whole units. */ fee?: string }> {
+  const { kind, orderId, network, before: last, ...payment } = order;
   return onItsNetwork(network, async () => {
     const before = await settleOrder(kind);
     if (before.is === 'not-yet') throw new Error(ORDER_IN_DOUBT);
     // This very order was paid already.
-    if (before.is === 'went-through' && before.orderId === orderId) return { is: 'went-through', hash: before.hash };
+    if (before.is === 'went-through' && before.orderId === orderId) return { is: 'went-through', hash: before.hash, ...(before.fee && { fee: before.fee }) };
     const account = await spendingAccount();
     if (!account) throw new Error('This device has no spending key.');
     let hash: string | null = null;
+    let signed: { fee?: string } = {};
     try {
       const paid = await spendAsset({
         ...payment,
-        onSending: (sent) => {
-          keepTrade(network, account, { ...sent, what: orderId }, kind);
-          hash = sent.hash;
+        onSending: ({ hash: it, until, fee }) => {
+          if (last !== undefined && Date.now() > last) throw new Error(TOO_LATE);
+          signed = fee ? { fee: fee.amount } : {};
+          keepTrade(network, account, { hash: it, until, what: orderId, ...signed }, kind);
+          hash = it;
         },
       });
-      return { is: 'went-through', hash: paid };
+      return { is: 'went-through', hash: paid, ...signed };
     } catch (error) {
       if (!hash) throw error;
-      if (error instanceof UnconfirmedTransactionError) return { is: 'not-yet', hash };
+      if (error instanceof UnconfirmedTransactionError) return { is: 'not-yet', hash, ...signed };
       forgetTrade(network, account, hash, kind);
       throw error;
     }

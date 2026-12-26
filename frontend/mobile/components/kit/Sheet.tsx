@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { AccessibilityInfo, Modal, Pressable, ScrollView, StyleSheet, View, type Text } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
-import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Animated, { useAnimatedReaction, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { useReduceMotion } from '../../hooks/useReduceMotion';
@@ -17,7 +17,9 @@ import { Words } from './Words';
 /**
  * A question or an answer that comes up from below: 320, over black at 60%. Back, a
  * tap outside and a pull on its top close it. TalkBack starts at its title and
- * cannot leave it. It stays above the keyboard.
+ * cannot leave it. It stays above the keyboard: it moves with it, and only when the
+ * keyboard stands still is a long sheet made shorter by as much. Its height is never
+ * animated: only React lays the sheet out, and the animation only moves it.
  */
 export function Sheet({
   visible,
@@ -67,9 +69,17 @@ export function Sheet({
     }
   }, [visible, there, calm, k, finger]);
 
-  const panel = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - k.value) * tall.value + finger.value }] }));
+  /** How far the keyboard reaches above what Android keeps for itself, once it stands still. */
+  const [lifted, setLifted] = useState(0);
+  useAnimatedReaction(
+    () => (keys.progress.value >= 1 ? Math.max(0, -keys.height.value - bottom) : keys.progress.value <= 0 ? 0 : -1),
+    (now, before) => {
+      if (now >= 0 && now !== before) scheduleOnRN(setLifted, now);
+    },
+    [bottom],
+  );
+  const panel = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - k.value) * tall.value + finger.value - Math.max(0, -keys.height.value - bottom) }] }));
   const dim = useAnimatedStyle(() => ({ opacity: k.value * (1 - clamp(finger.value / Math.max(1, tall.value))) }));
-  const above = useAnimatedStyle(() => ({ height: Math.max(0, -keys.height.value - bottom) }));
 
   if (!there) return null;
   const close = () => {
@@ -97,7 +107,7 @@ export function Sheet({
               tall.value = e.nativeEvent.layout.height;
             }}
             testID={testID}
-            style={[styles.panel, { backgroundColor: ground.bg, maxHeight: height * 0.9 }, panel]}
+            style={[styles.panel, { backgroundColor: ground.bg, maxHeight: height * 0.9 - lifted }, panel]}
           >
             <GestureDetector gesture={pull}>
               <View style={styles.grip} collapsable={false}>
@@ -119,7 +129,6 @@ export function Sheet({
             </ScrollView>
             {/* Under the line a long sheet may scroll, under three buttons it may not. */}
             {threeButtons ? <View style={{ height: bottom }} testID="sheet-floor" /> : null}
-            <Animated.View style={above} />
           </Animated.View>
         </On>
       </GestureHandlerRootView>

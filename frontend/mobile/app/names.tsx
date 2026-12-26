@@ -28,7 +28,7 @@ import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import { Address, Block, Button, Field, Figure, Hairline, Head, Line, Note, Pill, Screen, TextLink, useMeasures, Words } from '../components/kit';
-import { RealMoneyOnly, State } from '../components/naira/parts';
+import { RealMoneyOnly, State, StepFigure } from '../components/naira/parts';
 import { errorMessage } from '../lib/errorMessage';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import { type OwnAddresses, getOwnAddresses } from '../lib/ownAddresses';
@@ -39,6 +39,8 @@ import {
   rememberOwnName,
 } from '../lib/ownedNames';
 import { namesContractId } from '../lib/veilIans';
+import { orderNoted, settleOrder } from '../services/orderPay';
+import { takeName } from '../services/takeName';
 import {
   MAX_NAME_LENGTH,
   MAX_TERM_YEARS,
@@ -53,7 +55,6 @@ import {
   normalizeName,
   pricePerYear,
   quoteFromChain,
-  registerName,
   usdcBalance,
   validateName,
 } from '../lib/names';
@@ -76,6 +77,10 @@ export default function NamesScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [boughtHash, setBoughtHash] = useState<string | null>(null);
+  /** The name that is theirs now. */
+  const [taken, setTaken] = useState('');
+  /** The name that was sent for and not confirmed: no other is offered until it is known. */
+  const [doubt, setDoubt] = useState<string | null>(null);
 
   // Names already held by either account, each proved against the registry.
   const [owned, setOwned] = useState<OwnedName[]>([]);
@@ -101,6 +106,35 @@ export default function NamesScreen() {
       void refreshOwned(own);
     });
   }, [refreshOwned]);
+
+  // One that was sent and not confirmed, here or before the app was closed.
+  useEffect(() => {
+    if (!registryId) return;
+    let here = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = async () => {
+      const found = await settleOrder('name').catch(() => null);
+      if (!here) return;
+      if (found?.is === 'went-through') {
+        await rememberOwnName(found.orderId);
+        await orderNoted('name', found.hash).catch(() => undefined);
+        if (!here) return;
+        setTaken(found.orderId);
+        setBoughtHash(found.hash);
+        return setDoubt(null);
+      }
+      if (found?.is === 'not-yet') setDoubt(found.orderId);
+      if (!doubt) return;
+      if (found?.is === 'did-not') setError('It did not go through, and nothing left your wallet. You can take it again.');
+      if (found?.is === 'did-not' || found?.is === 'nothing') return setDoubt(null);
+      timer = setTimeout(() => void ask(), 4_000);
+    };
+    void ask();
+    return () => {
+      here = false;
+      clearTimeout(timer);
+    };
+  }, [doubt, registryId]);
 
   const refreshBalance = useCallback(async () => {
     if (!walletAddress) return;
@@ -169,8 +203,10 @@ export default function NamesScreen() {
     setBusy(true);
     setError(null);
     try {
-      const hash = await registerName(walletAddress, name, years);
-      setBoughtHash(hash);
+      const took = await takeName(walletAddress, name, years);
+      if (took.is === 'not-yet') return setDoubt(name);
+      setTaken(name);
+      setBoughtHash(took.hash);
       setState('yours');
       await rememberOwnName(name);
       void refreshOwned({ wallet: walletAddress, spending: spendingAddress });
@@ -200,22 +236,44 @@ export default function NamesScreen() {
     );
   }
 
-  if (boughtHash) {
+  if (doubt) {
     return (
       <State
         title="Veil name"
-        on="teal"
-        testID="names-bought"
-        shout={name}
-        words={`${name}${SUFFIX} is yours. Whoever pays you from Veil or Lobstr can type it instead of 56 letters.`}
+        onBack={leave}
+        testID="names-doubt"
+        shout="Not known yet"
+        words={`Your payment for ${doubt}${SUFFIX} was sent, and nobody has confirmed it yet. Do not take a name again: Veil keeps asking.`}
+        foot={<Button label="Back to Home" onPress={leave} testID="names-home" />}
+      >
+        <Words as="detail" muted>You can close the app. Veil asks again when you come back to this page.</Words>
+      </State>
+    );
+  }
+
+  if (boughtHash) {
+    return (
+      <Screen
+        key="bought"
+        head={<Head title="Veil name" onBack={leave} />}
+        footOn="teal"
         foot={<Button label="Done" onPress={leave} testID="names-done" />}
       >
-        <View>
-          {chargeText ? <Line name="You paid" value={`${chargeText} USDC`} /> : null}
-          <Line name="For" value={years === 1 ? '1 year' : `${years} years`} />
-        </View>
-        <TextLink label="See the Veil-ians" onPress={() => router.push('/veil-ians')} testID="names-to-veil-ians" />
-      </State>
+        <Block on="teal" testID="names-bought">
+          <View style={styles.top}>
+            <Words as="heading" live style={[styles.ended, styles.grow]}>It is yours</Words>
+          </View>
+          <StepFigure>{taken.toUpperCase()}</StepFigure>
+          <Words style={styles.above}>{`Whoever pays you from Veil or Lobstr can type ${taken}${SUFFIX} instead of 56 letters.`}</Words>
+          {taken === name ? (
+            <View style={styles.above}>
+              {chargeText ? <Line name="You paid" value={`${chargeText} USDC`} /> : null}
+              <Line name="For" value={years === 1 ? '1 year' : `${years} years`} />
+            </View>
+          ) : null}
+          <TextLink label="See the Veil-ians" onPress={() => router.push('/veil-ians')} testID="names-to-veil-ians" />
+        </Block>
+      </Screen>
     );
   }
 
@@ -232,17 +290,24 @@ export default function NamesScreen() {
             : state === 'in_recovery'
               ? 'Its time is over, and for now only the person who had it can take it again.'
               : 'Veil could not ask whether it is free. That does not mean that it is.';
-  const why = !walletAddress ? 'There is no wallet on this phone to take a name for.' : short ? `This costs more USDC than the ${formatUsdc(balance ?? 0n)} in your wallet.` : null;
+  const why = !walletAddress ? 'There is no wallet on this phone to take a name for.' : short ? `This costs more USDC than the ${(Number(balance ?? 0n) / 1e7).toFixed(2)} in your wallet.` : null;
   const label = busy
     ? 'Waiting for your passkey'
     : name.length < MIN_NAME_LENGTH
       ? 'Type a name'
       : canBuy && chargeText
         ? `Take it for ${chargeText} USDC`
-        : 'Take this name';
+        : state === 'available' && !checking
+          ? short
+            ? 'Not enough USDC'
+            : 'Asking for the price'
+          : checking
+            ? 'Looking it up'
+            : 'It cannot be taken';
 
   return (
     <Screen
+      key="form"
       testID="names-screen"
       keyboard
       head={<Head title="Veil name" />}
@@ -272,10 +337,13 @@ export default function NamesScreen() {
           <Note style={styles.held} testID="names-owned-unchecked">Veil could not ask which names you hold already. Type one to look it up.</Note>
         ) : null}
 
-        <Words as="heading">{held.length ? 'Another name' : 'A name instead of an address'}</Words>
+        <View style={styles.top}>
+          <Words as="heading" style={styles.grow}>{held.length ? 'Another name' : 'Which name?'}</Words>
+        </View>
+        {held.length ? null : <Words>People type it to pay you, instead of the 56 letters of your address.</Words>}
         <Field
           label="The name you want"
-          placeholder="yourname"
+          placeholder="ada"
           value={query}
           onChange={setQuery}
           input={{ maxLength: MAX_NAME_LENGTH }}
@@ -299,11 +367,16 @@ export default function NamesScreen() {
           label="For how long"
           testID="names-years"
         />
-        <View style={styles.above}>
-          {shapeOk ? <Line first name="A year" value={`${pricePerYear(name.length)} USDC`} /> : null}
-          {chargeText ? <Line name="Together" value={`${chargeText} USDC`} testID="names-price" /> : null}
-        </View>
-        {shapeOk && !checking && quote === null ? <Words as="detail" muted live>Veil could not read the price just now, so it cannot be taken yet.</Words> : null}
+        {/* A name that cannot be had has no price. */}
+        {state === 'available' && !checking && chargeText ? (
+          <View style={styles.above}>
+            <StepFigure unit="USDC" testID="names-price">{chargeText}</StepFigure>
+            {years > 1 ? <Line name="A year" value={`${pricePerYear(name.length)} USDC`} /> : null}
+            <Line name="Network fee" value="A little XLM" />
+            {balance !== null ? <Line name="In your wallet" value={`${(Number(balance) / 1e7).toFixed(2)} USDC`} testID="names-has" /> : null}
+          </View>
+        ) : null}
+        {state === 'available' && !checking && quote === null ? <Words as="detail" muted live>Veil could not read the price just now, so it cannot be taken yet.</Words> : null}
         <Words as="detail" muted style={styles.above}>A name is rented. You can renew it any time before its end. Some time after its end somebody else can take it.</Words>
       </Block>
     </Screen>
@@ -314,6 +387,8 @@ const TERMS = Array.from({ length: MAX_TERM_YEARS }, (_, i) => String(i + MIN_TE
 
 const styles = StyleSheet.create({
   foot: { gap: 12 },
+  top: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56 },
+  ended: { fontSize: 28, lineHeight: 34 },
   held: { marginBottom: 16, gap: 4 },
   above: { marginTop: 12 },
   field: { marginTop: 10, marginBottom: 8 },

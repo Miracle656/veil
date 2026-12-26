@@ -107,7 +107,8 @@ const Ground = ({ on, children, style }: { on: GroundName; children: ReactNode; 
 
 // ── 1. The switch, and a card that comes out ────────────────────────────────
 
-const HAS = { text: '9,985', unit: 'XLM' };
+/** Covered, as with the eye closed: no sum here can be taken for somebody's own. */
+const HAS = { text: '••••', unit: 'XLM' };
 
 function HomeTurns({ plays }: Drawn) {
   const measures = useMeasures();
@@ -173,13 +174,13 @@ function HomeTurns({ plays }: Drawn) {
           <Animated.View style={[styles.money, { top: p.card, width: p.wide }, card]}>
             <Silver style={styles.all}>
               <Animated.View style={[styles.tag, long]}>
-                <Tag>Test money, no value</Tag>
+                <Tag>Example</Tag>
               </Animated.View>
               <Animated.View style={[styles.tag, styles.right, beside]}>
-                <Tag>{p.short ? 'Test' : 'Test money'}</Tag>
+                {p.short ? null : <Tag>Example</Tag>}
               </Animated.View>
               <View style={styles.eye}>
-                <Icon name="eye" />
+                <Icon name="eyeOff" />
               </View>
               <Animated.View style={[styles.figure, figure]}>
                 <Words as="shout" style={styles.big} maxFontSizeMultiplier={1}>

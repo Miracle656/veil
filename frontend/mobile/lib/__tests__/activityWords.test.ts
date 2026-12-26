@@ -1,7 +1,9 @@
 import { Keypair, StrKey } from '@stellar/stellar-sdk';
 
-import type { TxRecord } from '../activityFeed';
+import { withVeilFees, type TxRecord } from '../activityFeed';
 import { amountWords, byDay, dayWords, NO_NAMES, saysOf, whenWords, type Names } from '../activityWords';
+import type { KeptOrder } from '../nairaWords';
+import { VEIL_FEE_ACCOUNT } from '../platformFee';
 import { PERPS_MARKETS } from '../../shared/lib/perpsMarkets';
 import { BLEND_LENDING_POOLS_TESTNET } from '../../shared/lib/yield/testnet';
 import { CCTP_STELLAR_TESTNET } from '../../shared/lib/cctp';
@@ -65,8 +67,17 @@ describe('what a row says', () => {
     expect(say({ type: 'sent', counterparty: mine })).toMatchObject({ kind: 'Moved', name: 'Moved', about: 'To your spending account', sum: '5' });
   });
 
+  it('names a money link by what became of it, and the XLM beside it', () => {
+    const link = Keypair.random().publicKey();
+    const known: Names = { ...names, links: { made: new Set([link]), taken: new Set() } };
+    const move = tx({ counterparty: link, asset: 'USDC', amount: '5', destAmount: '3.5', destAsset: 'XLM' });
+    expect(saysOf({ ...move, type: 'sent' }, known, 'testnet')).toMatchObject({ name: 'Money link', sum: '−5.00', unit: 'USDC', other: { name: 'And', value: '3.5 XLM' } });
+    expect(saysOf({ ...move, type: 'received' }, known, 'testnet')).toMatchObject({ name: 'Money link taken back', sum: '+5.00' });
+    expect(saysOf({ ...move, type: 'received' }, { ...names, links: { made: new Set(), taken: new Set([link]) } }, 'testnet')).toMatchObject({ name: 'From a money link', sum: '+5.00' });
+    expect(saysOf({ ...move, type: 'sent' }, names, 'testnet')).toMatchObject({ name: 'Sent', other: { value: '3.5 XLM' } });
+  });
   it('names a cash-out, the faucet, and an amount too small to read', () => {
-    expect(say({ type: 'sent', counterparty: 'GBANK' })).toMatchObject({ name: 'Cashed out', about: 'To a bank account' });
+    expect(say({ type: 'sent', counterparty: 'GBANK' })).toMatchObject({ name: 'Sent to cash out', about: 'For a bank account' });
     const faucet = ['GAIH3ULLFQ4DGSECF2AR555KZ4KN', 'DGEKN4AFI4SU2M7B43MGK3QJZNSR'].join('');
     expect(say({ counterparty: faucet, amount: '10,000' })).toMatchObject({ name: 'Received', about: 'From the test faucet', sum: '+10,000' });
     expect(say({ counterparty: faucet }, 'mainnet').about).not.toContain('faucet');
@@ -75,6 +86,45 @@ describe('what a row says', () => {
 
   it('gives cents to dollars and leaves the rest', () => {
     expect([amountWords('4', 'USDC'), amountWords('4.5', 'USDC'), amountWords('1,000', 'EURC'), amountWords('4.0123', 'USDC'), amountWords('10,000', 'XLM')]).toEqual(['4.00', '4.50', '1,000.00', '4.0123', '10,000']);
+  });
+});
+
+describe('Veil’s fee', () => {
+  const fee = { type: 'sent' as const, counterparty: VEIL_FEE_ACCOUNT, amount: '0.02', asset: 'USDC', hash: 'h1' };
+  const cashOut = { kind: 'cashout' as const, orderId: 'c1', amountNGN: 2000, asset: 'usdc', status: 'settled', time: 1, bankName: 'Test Bank', txHash: 'h1' };
+  const airtime = { orderId: 'a1', customerRef: 'r', category: 'airtime' as const, provider: 'MTN', identifier: '08030000000', amount: 200, asset: 'xlm', status: 'completed', time: 1, txHash: 'h2' };
+  const withOrders: Names = { ...names, orders: new Map<string, KeptOrder>([['h1', cashOut], ['h2', airtime]]) };
+
+  it('is never a payment to somebody', () => {
+    const said = say(fee);
+    expect(said).toMatchObject({ kind: 'Sent', name: 'Veil’s fee', sum: '−0.02', unit: 'USDC' });
+    expect(said.who).toBeUndefined();
+  });
+
+  it('says what it was for: by the order, or by what else the transaction did', () => {
+    expect(saysOf(tx(fee), withOrders, 'mainnet').about).toBe('For the cash-out');
+    expect(saysOf(tx({ ...fee, hash: 'h2' }), withOrders, 'mainnet').about).toBe('For the airtime');
+    expect(say({ ...fee, feeFor: 'swap' }).about).toBe('For the swap');
+    expect(say({ ...fee, feeFor: { to: 'GBANK' } }).about).toBe('For the cash-out');
+    expect(say({ ...fee, feeFor: { to: ada } }).about).toBe('For a payment');
+  });
+
+  it('names what was paid by its order', () => {
+    expect(saysOf(tx({ type: 'sent', hash: 'h1' }), withOrders, 'mainnet')).toMatchObject({ name: 'Sent to cash out', about: 'To Test Bank' });
+    expect(saysOf(tx({ type: 'sent', hash: 'h2' }), withOrders, 'mainnet')).toMatchObject({ name: 'Airtime', about: 'MTN, 0803 000 0000' });
+    const buy = new Map<string, KeptOrder>([['h3', { kind: 'buy', orderId: 'b', amountNGN: 5000, asset: 'xlm', status: 'completed', time: 1, txHash: 'h3' }]]);
+    expect(saysOf(tx({ hash: 'h3' }), { ...names, orders: buy }, 'mainnet')).toMatchObject({ name: 'Bought with naira', gain: true });
+  });
+
+  it('is told of what stands beside it in the same transaction, and the other way round', () => {
+    const rows = withVeilFees([tx({ ...fee, id: 'f' }), tx({ id: 'p', type: 'sent', hash: 'h1', counterparty: 'GBANK' }), tx({ id: 'x', type: 'sent', hash: 'h9' })]);
+    expect(rows.map((row) => row.feeFor ?? row.veilFee)).toEqual([{ to: 'GBANK' }, { amount: '0.02', asset: 'USDC' }, undefined]);
+    const swap = withVeilFees([tx({ ...fee, id: 'f' }), tx({ id: 'w', type: 'sent', hash: 'h1' }), tx({ id: 's', type: 'swapped', hash: 'h1' })]);
+    expect(swap[0].feeFor).toBe('swap');
+    expect(swap.map((row) => !!row.veilFee)).toEqual([false, false, true]);
+    // Without a fee nothing is changed.
+    const plain = [tx({ hash: 'h1' })];
+    expect(withVeilFees(plain)).toBe(plain);
   });
 });
 

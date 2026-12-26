@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useNetwork } from '../../hooks/useNetwork';
-import { CHAINS, MOST_LEVERAGE, money, perpsFact, poolsFact, readToUse, yieldFact } from '../../services/facts';
+import { CHAINS, MOST_LEVERAGE, chainsFact, money, perpsFact, poolsFact, readToUse, yieldFact } from '../../services/facts';
+import { readOpenChains } from '../../services/crossChain';
 import { readLentBefore } from '../../services/lentBefore';
 import { closed } from '../../services/open';
 import { readTrader } from '../../services/perps';
@@ -16,6 +17,8 @@ export type Facts = { tools: Partial<Record<ToolId, string>>; toUse: string | nu
 const EVERY = 60_000;
 /** What stands at the end of a strip that is closed with real money. */
 export const TEST_ONLY = 'With test money';
+/** Yield with real money, when nothing is lent: taking out is all it does. */
+export const NOT_YET = 'Not open yet';
 
 /**
  * What is yours in each tool, for the deck: read when DeFi is first shown, once a
@@ -33,6 +36,8 @@ export function useFacts(on: boolean, hidden: boolean, away: boolean): Facts {
   const before = useRead(shown && open('yield') ? readLentBefore : null, how);
   const pools = useRead(shown && open('pools') ? readPools : null, how);
   const usable = useRead(shown ? readToUse : null, how);
+  const real = networkName === 'mainnet';
+  const chains = useRead(shown && real && open('cross-chain') ? readOpenChains : null, { ...how, every: 10 * EVERY });
   const agent = useAgentFact();
 
   const again = useRef<() => void>(() => undefined);
@@ -48,14 +53,14 @@ export function useFacts(on: boolean, hidden: boolean, away: boolean): Facts {
   const known = <T,>(read: { is: string; value?: T }): T | undefined => (read.is === 'ready' ? read.value : undefined);
   const has = known(usable);
   return {
-    tools: factsOf({ trader: known(trader), lent: known(lent), before: known(before), pools: known(pools), agent }, open, hidden),
+    tools: factsOf({ trader: known(trader), lent: known(lent), before: known(before), pools: known(pools), agent, real: real ? { chains: known(chains), lends: !closed('yield-put-in', networkName) } : undefined }, open, hidden),
     toUse: has == null ? null : `${hidden ? '••' : money(has)} USDC to use`,
   };
 }
 
 /** The end of each strip. With the eye closed: dots where there is something, and the fixed facts as they are. */
 export function factsOf(
-  now: { trader?: Awaited<ReturnType<typeof readTrader>>; lent?: Awaited<ReturnType<typeof readYield>>; before?: Awaited<ReturnType<typeof readLentBefore>>; pools?: Awaited<ReturnType<typeof readPools>>; agent?: string },
+  now: { trader?: Awaited<ReturnType<typeof readTrader>>; lent?: Awaited<ReturnType<typeof readYield>>; before?: Awaited<ReturnType<typeof readLentBefore>>; pools?: Awaited<ReturnType<typeof readPools>>; agent?: string; /** With real money: which chains are open, and whether lending is. */ real?: { chains: string[] | null | undefined; lends: boolean } },
   open: (id: ToolId) => boolean,
   hidden: boolean,
 ): Partial<Record<ToolId, string>> {
@@ -63,8 +68,8 @@ export function factsOf(
   const perps = perpsFact(now.trader);
   const facts: Partial<Record<ToolId, string>> = {
     perps: perps === MOST_LEVERAGE ? perps : mine(perps),
-    yield: mine(yieldFact(now.lent, now.before)),
-    'cross-chain': CHAINS,
+    yield: mine(yieldFact(now.lent, now.before)) ?? (now.real && !now.real.lends ? NOT_YET : undefined),
+    'cross-chain': now.real ? chainsFact(now.real.chains) : CHAINS,
     'agent-limits': mine(now.agent),
     pools: mine(poolsFact(now.pools)),
   };

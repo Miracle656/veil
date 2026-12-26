@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, StyleSheet, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 
 import { BLOCK_SIDE, Block, Button, Field, Head, Icon, Line, Note, Screen, useGround, useMeasures, Words } from '../components/kit';
 import { copy, RealMoneyOnly, State } from '../components/naira/parts';
+import { Support } from '../components/naira/Support';
 import { useBack } from '../components/naira/useBack';
 import { useNetwork } from '../hooks/useNetwork';
 import { FACE } from '../theme/type';
@@ -39,9 +40,15 @@ import {
  * opens.
  */
 
-type Stage = 'who' | 'nin' | 'rejected' | 'done';
+type Stage = 'who' | 'nin' | 'rejected' | 'unknown' | 'done';
 
 const NIN_LENGTH = 11;
+
+/** 0803 512 4471, as people write their number at home, goes out as +2348035124471. Any other stays as it was typed. */
+const withCountry = (typed: string): string => {
+  const digits = typed.replace(/[\s()-]/g, '');
+  return /^0\d{10}$/.test(digits) ? `+234${digits.slice(1)}` : typed.trim();
+};
 
 /**
  * The routes that send anyone here, and so the only routes a `returnTo` may
@@ -128,6 +135,8 @@ export default function VerifyScreen() {
    * about a step that did not happen.
    */
   const [failedPhase, setFailedPhase] = useState<'provision' | 'kyc'>('kyc');
+  /** Asking again whether the check went through, without the NIN. */
+  const [asking, setAsking] = useState(false);
   /** What the provider's code says this failure was, when it sent one. */
   const [failure, setFailure] = useState<NinFailure | null>(null);
 
@@ -182,6 +191,7 @@ export default function VerifyScreen() {
     setStranded(false);
     setFailure(null);
     setFailedPhase('provision');
+    let sent = false;
     try {
       // Ask Linq what it already thinks of this reference before spending a
       // NIN attempt on it.
@@ -199,7 +209,7 @@ export default function VerifyScreen() {
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         email: email.trim(),
-        phone: phone.trim(),
+        phone: withCountry(phone),
       });
 
       if (customer.verified) {
@@ -213,6 +223,7 @@ export default function VerifyScreen() {
 
       // Past this line a failure is about the NIN itself.
       setFailedPhase('kyc');
+      sent = true;
       const result = await submitKyc(customerRef, nin);
       // Cleared whichever way it went. A rejected NIN is still a NIN.
       setNin('');
@@ -272,11 +283,33 @@ export default function VerifyScreen() {
       }
 
       setRejection(message);
-      setStage('rejected');
+      // The NIN was on its way, and the answer does not say what became of it: too slow,
+      // no network, or a word that nobody knows. That is no word about the number.
+      setStage(sent && !ninFailureFor(code) ? 'unknown' : 'rejected');
     } finally {
       setBusy(false);
     }
   }, [customerRef, nin, firstName, lastName, email, phone, mainnetOnly]);
+
+  /** Whether the lost check went through. The NIN is typed again only when it did not. */
+  const askAgain = useCallback(async () => {
+    if (!customerRef) return;
+    setAsking(true);
+    try {
+      const customer = await provisionCustomer({ customerRef, firstName: firstName.trim(), lastName: lastName.trim(), email: email.trim(), phone: withCountry(phone) });
+      if (customer.verified) {
+        await setNairaVerified(true);
+        await setNairaKycMismatch(false);
+        return setStage('done');
+      }
+      setRejection(null);
+      setStage('nin');
+    } catch (err) {
+      setRejection(errorMessage(err));
+    } finally {
+      setAsking(false);
+    }
+  }, [customerRef, firstName, lastName, email, phone]);
 
   const finish = useCallback(() => {
     // `dismissTo`, not `replace`. The rail that pushed here is still on the
@@ -293,7 +326,7 @@ export default function VerifyScreen() {
     setNin('');
     setStage('who');
   }, []);
-  useBack((stage === 'nin' || stage === 'rejected') && !busy ? toWho : null);
+  useBack((stage === 'nin' || stage === 'rejected' || stage === 'unknown') && !busy ? toWho : null);
   const typeAgain = () => {
     setStage('nin');
     setTimeout(() => ninInput.current?.focus(), 120);
@@ -313,11 +346,11 @@ export default function VerifyScreen() {
         title="Identity check"
         on="teal"
         testID="verify-done"
-        shout="That is done, for good"
-        words="You never do this again. Naira can move for you now."
+        shout="Your NIN is checked"
+        words="That is done for this wallet. You do not have to do it again, and naira can move for you now."
         foot={<Button label={params.returnTo ? `Back to ${label}` : 'Go to Home'} onPress={finish} testID="verify-finish" />}
       >
-        {summary ? <Line name="You were at" value={summary} /> : null}
+        {summary ? <Line name="You were buying" value={summary} /> : null}
       </State>
     );
   }
@@ -328,12 +361,28 @@ export default function VerifyScreen() {
         title="Identity check"
         onBack={toWho}
         testID="verify-stranded"
-        shout="Your NIN is fine"
-        words="It is verified already, for another reference, most likely one from an earlier wallet. A NIN can verify only one, so trying again here does not reach it."
+        shout="This NIN is used already"
+        words="It was checked before, most likely for an earlier wallet of yours. A NIN can be used for only one, so typing it again changes nothing."
         foot={<Button label="Back to Home" onPress={() => router.dismissTo('/dashboard' as Href)} testID="verify-home" />}
       >
         {customerRef ? <Line name="Your reference" value={customerRef} mono icon="copy" onPress={() => copy(customerRef, 'The reference is copied.')} testID="verify-reference" /> : null}
-        <Words as="detail" muted>Send this reference to support. Once they have connected it, come back: this ends without asking for your NIN again.</Words>
+        {customerRef ? <Support reference={customerRef} after="They connect it to your NIN, and then you come back here. Never give your NIN itself to anybody, support included." /> : null}
+      </State>
+    );
+  }
+
+  if (stage === 'unknown') {
+    return (
+      <State
+        title="Identity check"
+        onBack={toWho}
+        testID="verify-unknown"
+        shout="No clear answer came"
+        words="It is not known yet whether your NIN was checked. Ask again: you type it once more only if it was not."
+        foot={<Button label={asking ? 'Asking' : 'Ask again'} busy={asking} onPress={() => void askAgain()} testID="verify-ask-again" />}
+      >
+        {rejection ? <Note testID="verify-reason">{rejection}</Note> : null}
+        <Words as="detail" muted>Your NIN was not kept on this phone.</Words>
       </State>
     );
   }
@@ -348,8 +397,8 @@ export default function VerifyScreen() {
         shout={before ? 'Your details were not taken' : (failure?.title ?? 'That NIN did not verify')}
         words={
           before
-            ? 'This was before your NIN was sent, so it was not looked at and is not used up. Most often it is the email or the phone number. Write the phone with its country, like +2348030000000.'
-            : (failure?.body ?? 'Compare the eleven digits with your NIN slip. Only the number is checked, so your name makes no difference here.')
+            ? 'Your NIN was not sent, so it was not looked at and is not used up. Look at the email and the phone number.'
+            : (failure?.body ?? 'Compare the eleven digits with your NIN slip. Only the number is checked, not your name.')
         }
         foot={
           before ? (
@@ -362,8 +411,9 @@ export default function VerifyScreen() {
           )
         }
       >
-        {rejection ? <Note testID="verify-reason">{rejection}</Note> : null}
-        <Words as="detail" muted>Nothing was kept, and your NIN is not used up.</Words>
+        {/* The words of the service, where Veil has none of its own for them. */}
+        {rejection && !failure ? <Note testID="verify-reason">{rejection}</Note> : null}
+        {before ? null : <Words as="detail" muted>Your NIN was not kept, and it is not used up.</Words>}
       </State>
     );
   }
@@ -371,6 +421,7 @@ export default function VerifyScreen() {
   if (stage === 'nin') {
     return (
       <Screen
+        key="nin"
         testID="verify-nin"
         keyboard
         head={<Head title="Identity check" onBack={busy ? undefined : toWho} />}
@@ -386,13 +437,15 @@ export default function VerifyScreen() {
         }
       >
         <Block on="sand" style={styles.block}>
-          <Words as="heading">Your NIN</Words>
+          <View style={styles.top}>
+            <Words as="heading">Your NIN</Words>
+          </View>
           <Words>The eleven digits on your NIN slip. Only the number is checked, not your name.</Words>
           <NinBoxes value={nin} onChange={setNin} inputRef={ninInput} />
           <Words as="detail" muted>You do not know it? Dial *346# from the phone number that belongs to it.</Words>
           <View>
             <Fact icon="name" title="What it is for">Payment rules in Nigeria ask who you are before naira can move.</Fact>
-            <Fact icon="eyeOff" title="Veil does not keep it">It is checked once. Only the answer is kept.</Fact>
+            <Fact icon="eyeOff" title="Veil does not keep it">It goes to the payment service, which checks it once. Veil keeps only the answer.</Fact>
           </View>
         </Block>
       </Screen>
@@ -401,6 +454,7 @@ export default function VerifyScreen() {
 
   return (
     <Screen
+      key="who"
       testID="verify-who"
       keyboard
       head={<Head title="Identity check" />}
@@ -408,13 +462,16 @@ export default function VerifyScreen() {
       foot={<Button label={whoReady ? 'Go on' : 'Fill in all four'} disabled={!whoReady} onPress={goToNin} testID="verify-to-nin" />}
     >
       <Block on="sand" style={styles.block}>
-        <Words as="heading">Who are you?</Words>
-        <Words>Naira can only move to a person who was checked. You do this once.</Words>
+        <View style={styles.top}>
+          <Words as="heading">Who are you?</Words>
+        </View>
+        <Words>Naira can only move for a person who was checked. You do this once for this wallet.</Words>
         <Field label="First name" placeholder="First name" value={firstName} onChange={setFirstName} input={{ autoCapitalize: 'words', autoComplete: 'given-name' }} testID="verify-first" />
         <Field label="Last name" placeholder="Last name" value={lastName} onChange={setLastName} input={{ autoCapitalize: 'words', autoComplete: 'family-name' }} testID="verify-last" />
         <Field label="Email" placeholder="Email" value={email} onChange={setEmail} input={{ autoComplete: 'email', keyboardType: 'email-address' }} testID="verify-email" />
-        <Words as="detail" muted>Receipts come here, and anything about a payment that is stuck. Use one you read.</Words>
-        <Field label="Phone" placeholder="+234 803 512 4471" value={phone} onChange={setPhone} input={{ autoComplete: 'tel', keyboardType: 'phone-pad' }} testID="verify-phone" />
+        <Words as="detail" muted>Use one you read. A message about a payment that is stuck can come here.</Words>
+        <Field label="Phone" placeholder="Phone, like 0803 512 4471" value={phone} onChange={setPhone} input={{ autoComplete: 'tel', keyboardType: 'phone-pad' }} testID="verify-phone" />
+        <Words as="detail" muted>These four go to the payment service that moves the naira. They stay on this phone too, so that you type them once.</Words>
       </Block>
     </Screen>
   );
@@ -456,7 +513,12 @@ function NinBoxes({ value, onChange, inputRef }: { value: string; onChange: (dig
       <TextInput
         ref={inputRef}
         value={value}
-        onChangeText={(t) => onChange(t.replace(/\D/g, '').slice(0, NIN_LENGTH))}
+        onChangeText={(t) => {
+          const digits = t.replace(/\D/g, '').slice(0, NIN_LENGTH);
+          onChange(digits);
+          // All eleven are there: what stands under the keyboard is what is read next.
+          if (digits.length === NIN_LENGTH) Keyboard.dismiss();
+        }}
         keyboardType="number-pad"
         maxLength={NIN_LENGTH}
         accessibilityLabel="Your NIN, eleven digits"
@@ -473,6 +535,7 @@ function NinBoxes({ value, onChange, inputRef }: { value: string; onChange: (dig
 
 const styles = StyleSheet.create({
   block: { gap: 12 },
+  top: { minHeight: 56, justifyContent: 'center', marginBottom: -12 },
   nin: { flexDirection: 'row', gap: 4, height: 64, alignItems: 'center', marginVertical: 4 },
   digit: { flex: 1, borderBottomWidth: 2, height: 52, justifyContent: 'center' },
   fact: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, borderTopWidth: 1 },

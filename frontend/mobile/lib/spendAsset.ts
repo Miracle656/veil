@@ -121,10 +121,10 @@ export async function spendAsset(params: {
   /** Omit for native XLM. */
   asset?: { code: string; issuer: string };
   deploy: DeployFn;
-  /** A payment Veil has chosen to carry free. Must match what the preview was told. */
-  noVeilFee?: boolean;
-  /** Told just before the payment itself is sent, not before money is moved together for it. */
-  onSending?: OnSending;
+  /** The fee that was shown (previewSpendFee), and null when none was. No other is taken. */
+  veilFee: PlatformFee | null;
+  /** Told just before the payment itself is sent, not before money is moved together for it, with the fee that is signed in it. */
+  onSending?: (sent: Parameters<OnSending>[0] & { fee: PlatformFee | null }) => void;
 }): Promise<string> {
   const { to, amount, asset, deploy, onSending } = params;
   const amountNumber = Number(amount);
@@ -153,7 +153,7 @@ export async function spendAsset(params: {
     // The passkey prompt raised inside this call IS the security gate — it
     // signs the Soroban authorization entry that __check_auth verifies on
     // chain, rather than merely proving presence.
-    return sendAssetFromContract(contract, to, amount, asset, onSending);
+    return sendAssetFromContract(contract, to, amount, asset, onSending && ((sent) => onSending({ ...sent, fee: null })));
   }
 
   const readSpending = async (): Promise<number | null> =>
@@ -234,8 +234,10 @@ export async function spendAsset(params: {
   // Denominated in whatever is being sent, so affording the payment means
   // affording the fee: no second balance, no extra trustline, and no way for
   // a missing fee asset to take the real payment down with it.
-  const fee = params.noVeilFee ? null : await fetchPlatformFee(code, amountNumber);
-  const feeAffordable = fee ? (inSpending ?? 0) >= amountNumber + Number(fee.amount) : false;
+  const asked = params.veilFee;
+  // Not charged when the balance would not cover both. Losing the thing
+  // they came to do, in order to collect ten cents, is a bad trade.
+  const fee = asked && (inSpending ?? 0) >= amountNumber + Number(asked.amount) ? asked : null;
 
   const result = await sendPayment(
     to,
@@ -244,10 +246,8 @@ export async function spendAsset(params: {
     undefined,
     asset,
     undefined,
-    // Not charged when the balance would not cover both. Losing the thing
-    // they came to do, in order to collect ten cents, is a bad trade.
-    feeAffordable && fee ? fee : undefined,
-    onSending,
+    fee ?? undefined,
+    onSending && ((sent) => onSending({ ...sent, fee })),
   );
   return result.hash;
 }

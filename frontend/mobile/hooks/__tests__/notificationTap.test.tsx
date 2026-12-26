@@ -220,19 +220,20 @@ it('waits while the offline screen is up', async () => {
 
 describe('a link that reaches the running app', () => {
   const LINK = 'https://app.useveilapp.xyz/claim/0000000012345678#s=x';
-  const TARGET = '/claim?id=0000000012345678';
+  /** Where the key of the link stands in memory is counted up, and is not part of what is looked at here. */
+  const TARGET = expect.stringMatching(/^\/claim\?id=0000000012345678&k=link-\d+$/);
   const arrives = () => redirectSystemPath({ path: LINK, initial: false });
 
   it('opens at once while the wallet is open', async () => {
     await start('(tabs)', 'dashboard');
-    expect(arrives()).toBe(TARGET);
+    expect(arrives()).toEqual(TARGET);
   });
 
   it('opens at once after a short time away', async () => {
     await start('(tabs)', 'dashboard');
     await appStateIs('background');
     skipped = 30_000;
-    expect(arrives()).toBe(TARGET);
+    expect(arrives()).toEqual(TARGET);
   });
 
   it.each(['before', 'after'])(
@@ -264,7 +265,7 @@ describe('a link that reaches the running app', () => {
     await start('welcome');
     await appStateIs('background');
     skipped = 61_000;
-    expect(arrives()).toBe(TARGET);
+    expect(arrives()).toEqual(TARGET);
     await appStateIs('active');
     expect(mockRouter.replace).not.toHaveBeenCalled();
   });

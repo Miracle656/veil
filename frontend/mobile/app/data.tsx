@@ -245,6 +245,7 @@ export default function DataScreen() {
   // when there is a real cost to compute. Reading balances on every keystroke
   // would be a request per digit.
   useEffect(() => {
+    setVeilFee(null);
     if (step !== 'confirm' || cost <= 0) return;
     let cancelled = false;
     void (async () => {
@@ -311,6 +312,8 @@ export default function DataScreen() {
         amount: String(amountStableCoin),
         ...(issuer ? { asset: { code: 'USDC', issuer } } : {}),
         deploy: wallet.deploy,
+        // The one beside the button, and no other.
+        veilFee,
       });
       setWaitingForPasskey(false);
       setPayHash(hash);
@@ -325,7 +328,7 @@ export default function DataScreen() {
       }
       setStep('confirm');
     }
-  }, [customerRef, refundAddress, rate, selectedBundle, operator, phoneDigits, coin, wallet.deploy, code]);
+  }, [customerRef, refundAddress, rate, selectedBundle, operator, phoneDigits, coin, wallet.deploy, code, veilFee]);
 
   const stepNumber = step === 'form' ? 1 : 2;
 

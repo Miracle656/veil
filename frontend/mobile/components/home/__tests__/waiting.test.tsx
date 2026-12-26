@@ -1,7 +1,7 @@
 /** Home when the network says nothing, and when the money that is chosen has no wallet. */
 import { act, draw } from '../../kit/testing';
 
-import { hydrateActivityFeed, type TxRecord } from '../../../lib/activityFeed';
+import { hydrateActivityFeed, subscribeActivityFeed, type TxRecord } from '../../../lib/activityFeed';
 import { NO_ANSWER } from '../../../services/say';
 import { PATIENCE_MS, SLOW_MS } from '../patience';
 import { useHome } from '../useHome';
@@ -19,7 +19,8 @@ jest.mock('../../../services/home', () => ({ ...jest.requireActual('../../../ser
 jest.mock('../../../hooks/useNetwork', () => ({ useNetwork: () => ({ networkName: mockNetwork }) }));
 jest.mock('../../../hooks/usePolling', () => ({ usePolling: () => undefined }));
 jest.mock('../../../hooks/useCurrency', () => ({ useCurrency: () => ({ format: String }) }));
-jest.mock('../../../lib/horizonActivity', () => ({ loadHorizonActivityPage: () => new Promise(() => undefined) }));
+const mockPage = jest.fn();
+jest.mock('../../../lib/horizonActivity', () => ({ loadHorizonActivityPage: (...asked: unknown[]) => mockPage(...asked) }));
 jest.mock('../../../lib/whichWallet', () => ({ toTheWalletThereIs: () => mockThere() }));
 jest.mock('../../../lib/walletRepair', () => ({ ensureCorrectWalletAddress: async () => mockWallet[mockNetwork] ?? null }));
 jest.mock('../../../lib/walletBreadcrumbs', () => ({ ensureBreadcrumbs: async () => undefined }));
@@ -37,6 +38,7 @@ beforeEach(() => {
   mockNetwork = 'testnet';
   mockWallet = { testnet: 'C1' };
   mockReplace.mockClear();
+  mockPage.mockReset().mockReturnValue(new Promise(() => undefined));
 });
 afterEach(() => jest.useRealTimers());
 
@@ -81,4 +83,48 @@ it('leads to Welcome when there is no wallet for either money', async () => {
   await pass(10);
   expect(mockReplace).toHaveBeenCalledWith('/welcome');
   act(() => tree.unmount());
+});
+
+describe('payments, while the events of the wallet are still read', () => {
+  const paid = (id: string) => ({ id, type: 'received', amount: '5', asset: 'XLM', counterparty: 'G1', timestamp: 1, hash: `h${id}` }) as TxRecord;
+  type Asked = { onPayments: (records: TxRecord[]) => void };
+  let asked: Asked;
+  let whole: (page: { records: TxRecord[] }) => void;
+  beforeEach(() => {
+    hydrateActivityFeed([]);
+    mockRead.mockReturnValue(new Promise(() => undefined));
+    mockPage.mockImplementation((...[, , , how]: [string, number, undefined, Asked]) => {
+      asked = how;
+      return new Promise((ok) => (whole = ok));
+    });
+  });
+
+  it('shows those of the spending account at once, and hands the feed only the whole page', async () => {
+    const fed: string[][] = [];
+    const stop = subscribeActivityFeed((records) => fed.push(records.map(({ id }) => id)));
+    const tree = draw(<Look />);
+    await pass(10);
+    await act(async () => asked.onPayments([paid('1')]));
+    expect([home.activity.rows.map(({ id }) => id), home.activity.settled]).toEqual([['1'], true]);
+    await pass(PATIENCE_MS * 2);
+    expect(home.activity.trouble).toBeNull();
+    expect(fed.flat()).toEqual([]);
+    await act(async () => whole({ records: [paid('2'), paid('1')] }));
+    expect(home.activity.rows.map(({ id }) => id)).toEqual(['2', '1']);
+    expect(fed.filter((ids) => ids.length)).toEqual([['2', '1']]);
+    stop();
+    act(() => tree.unmount());
+  });
+
+  it('has patience again after an answer without payments, and does not say yet that there are none', async () => {
+    const tree = draw(<Look />);
+    await pass(10);
+    await pass(PATIENCE_MS - 1000);
+    await act(async () => asked.onPayments([]));
+    await pass(PATIENCE_MS - 1000);
+    expect([home.activity.settled, home.activity.trouble]).toEqual([false, null]);
+    await act(async () => whole({ records: [] }));
+    expect([home.activity.settled, home.activity.trouble]).toEqual([true, null]);
+    act(() => tree.unmount());
+  });
 });

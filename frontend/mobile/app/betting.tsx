@@ -160,6 +160,7 @@ export default function BettingScreen() {
   const cost = rate && ngn > 0 ? ngn / rate : 0;
 
   useEffect(() => {
+    setVeilFee(null);
     if (step !== 'confirm' || cost <= 0) return;
     let cancelled = false;
     void (async () => {
@@ -243,6 +244,8 @@ export default function BettingScreen() {
         amount: String(amountStableCoin),
         ...(issuer ? { asset: { code: 'USDC', issuer } } : {}),
         deploy: wallet.deploy,
+        // The one beside the button, and no other.
+        veilFee,
       });
       setWaitingForPasskey(false);
       setPayHash(hash);
@@ -257,7 +260,7 @@ export default function BettingScreen() {
       }
       setStep('confirm');
     }
-  }, [customerRef, refundAddress, rate, ngn, provider, accountId, coin, wallet.deploy, code]);
+  }, [customerRef, refundAddress, rate, ngn, provider, accountId, coin, wallet.deploy, code, veilFee]);
 
   // Stop polling on unmount
   useEffect(() => {

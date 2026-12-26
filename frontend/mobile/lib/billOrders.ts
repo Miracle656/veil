@@ -25,6 +25,8 @@
  * - `customerName`: verified customer name
  * - `customerRef`: Linq customer reference (needed to re-query /ngn/bills/:orderId)
  * - `provider`: e.g. 'IKEDC', 'MTN'
+ * - `txHash`: the payment, once it was made; `veilFee`: what went to Veil with it
+ * - `endedAt`: when this phone first read that the order was over
  *
  * ## What We MUST NEVER Store
  * No personal identity data. A meter number is a customer identifier; a NIN
@@ -39,6 +41,7 @@ import {
   type BillCategory,
   type BillStatus,
 } from './onramp';
+import { isPurchaseOver, purchaseStand } from './orderStand';
 
 export const BILL_ORDERS_KEY = 'veil_bill_orders';
 export const MAX_BILL_ORDERS = 50;
@@ -58,6 +61,12 @@ export interface PersistedBillOrder {
   units?: string;
   meterType?: 'prepaid' | 'postpaid';
   customerName?: string;
+  /** The payment that left this wallet for it. */
+  txHash?: string;
+  /** The Veil fee that was signed with the payment, in the same asset. */
+  veilFee?: number;
+  /** When this phone first read that the order was over. */
+  endedAt?: number;
 }
 
 export type BillOrderInput = {
@@ -76,6 +85,9 @@ export type BillOrderInput = {
   units?: string;
   meterType?: 'prepaid' | 'postpaid';
   customerName?: string;
+  txHash?: string;
+  veilFee?: number;
+  endedAt?: number;
   [key: string]: unknown;
 };
 
@@ -120,12 +132,34 @@ export function sanitizeBillOrder(raw: BillOrderInput): PersistedBillOrder {
     clean.customerName = raw.customerName.trim();
   }
 
+  if (typeof raw.txHash === 'string' && raw.txHash.trim()) clean.txHash = raw.txHash.trim();
+  if (typeof raw.veilFee === 'number' && raw.veilFee > 0 && Number.isFinite(raw.veilFee)) clean.veilFee = raw.veilFee;
+  if (typeof raw.endedAt === 'number' && Number.isFinite(raw.endedAt)) clean.endedAt = raw.endedAt;
+
   return clean;
 }
 
 export function isTerminalStatus(status: string): boolean {
   const outcome = classifyBillStatus(status);
   return outcome === 'done' || outcome === 'failed';
+}
+
+/** How long Veil asks about a paid order whose last word is that it failed. */
+export const BILL_ASKED_FOR_MS = 14 * 24 * 60 * 60_000;
+
+/** Whether the server is still asked about it. One that failed is, while the money that went into it is not back. */
+export function isBillOrderAsked(order: PersistedBillOrder, now = Date.now()): boolean {
+  if (!order.txHash) return !isTerminalStatus(order.status);
+  const stand = purchaseStand(order.status);
+  return !isPurchaseOver(stand, true) && (stand !== 'failed' || now - order.time < BILL_ASKED_FOR_MS);
+}
+
+/** One change of the list after the other: two at once would each write over what the other wrote. */
+let last: Promise<unknown> = Promise.resolve();
+function inTurn<T>(change: () => Promise<T>): Promise<T> {
+  const next = last.then(change, change);
+  last = next.catch(() => undefined);
+  return next;
 }
 
 export async function getBillOrders(category?: BillCategory): Promise<PersistedBillOrder[]> {
@@ -145,7 +179,9 @@ export async function getBillOrders(category?: BillCategory): Promise<PersistedB
   }
 }
 
-export async function saveBillOrder(order: BillOrderInput): Promise<PersistedBillOrder> {
+export const saveBillOrder = (order: BillOrderInput): Promise<PersistedBillOrder> => inTurn(() => save(order));
+
+async function save(order: BillOrderInput): Promise<PersistedBillOrder> {
   const sanitized = sanitizeBillOrder(order);
   const existing = await getBillOrders();
   const index = existing.findIndex((o) => o.orderId === sanitized.orderId);
@@ -169,28 +205,33 @@ export async function saveBillOrder(order: BillOrderInput): Promise<PersistedBil
   return sanitized;
 }
 
-export async function updateBillOrderStatus(
-  orderId: string,
-  status: string,
-  token?: string,
-  units?: string,
-): Promise<PersistedBillOrder | null> {
+export const updateBillOrderStatus = (orderId: string, status: string, token?: string, units?: string): Promise<PersistedBillOrder | null> =>
+  change(orderId, { ...(status ? { status } : {}), ...(token ? { token } : {}), ...(units ? { units } : {}) });
+
+/** The payment left this wallet: from now on it is a paid order, also after the app was closed. */
+export const noteBillPaid = (orderId: string, txHash: string, veilFee?: number): Promise<PersistedBillOrder | null> =>
+  change(orderId, { txHash, ...(veilFee ? { veilFee } : {}) });
+
+/** Nothing was paid for it, so it is not something that was bought. */
+export const forgetBillOrder = (orderId: string): Promise<void> =>
+  inTurn(async () => {
+    const existing = await getBillOrders();
+    await AsyncStorage.setItem(BILL_ORDERS_KEY, JSON.stringify(existing.filter((one) => one.orderId !== orderId)));
+  });
+
+const change = (orderId: string, patch: Partial<PersistedBillOrder>): Promise<PersistedBillOrder | null> => inTurn(async () => {
   const existing = await getBillOrders();
   const index = existing.findIndex((o) => o.orderId === orderId);
   if (index < 0) return null;
 
   const current = existing[index];
-  const updatedOrder: PersistedBillOrder = {
-    ...current,
-    status,
-    ...(token ? { token } : {}),
-    ...(units ? { units } : {}),
-  };
+  const updatedOrder: PersistedBillOrder = { ...current, ...patch };
+  if (isPurchaseOver(purchaseStand(updatedOrder.status), true) && !current.endedAt) updatedOrder.endedAt = Date.now();
 
   existing[index] = updatedOrder;
   await AsyncStorage.setItem(BILL_ORDERS_KEY, JSON.stringify(existing));
   return updatedOrder;
-}
+});
 
 export async function getBillOrder(orderId: string): Promise<PersistedBillOrder | null> {
   const orders = await getBillOrders();
@@ -225,46 +266,21 @@ export async function recheckPendingBillOrders(
 ): Promise<PersistedBillOrder[]> {
   const fetchStatus = options?.getStatusFn ?? getBillStatus;
   const orders = await getBillOrders();
-  const pendingOrders = orders.filter((o) => !isTerminalStatus(o.status));
+  const pendingOrders = orders.filter((o) => isBillOrderAsked(o));
 
   if (pendingOrders.length === 0) {
     return orders;
   }
 
-  let hasUpdates = false;
-  const updatedOrders = [...orders];
-
   for (const order of pendingOrders) {
     try {
       const statusRes = await fetchStatus(order.customerRef, order.orderId);
-      const newStatus = statusRes.status;
-      const newToken = statusRes.token ?? statusRes.prepaidToken ?? order.token;
-      const newUnits = statusRes.units ?? order.units;
-
-      if (
-        newStatus !== order.status ||
-        (newToken && newToken !== order.token) ||
-        (newUnits && newUnits !== order.units)
-      ) {
-        const idx = updatedOrders.findIndex((o) => o.orderId === order.orderId);
-        if (idx >= 0) {
-          updatedOrders[idx] = {
-            ...updatedOrders[idx],
-            status: newStatus,
-            ...(newToken ? { token: newToken } : {}),
-            ...(newUnits ? { units: newUnits } : {}),
-          };
-          hasUpdates = true;
-        }
-      }
+      // Written one by one, each on what is stored by then: another order may have been made meanwhile.
+      await updateBillOrderStatus(order.orderId, statusRes.status, statusRes.token ?? statusRes.prepaidToken, statusRes.units);
     } catch (err) {
       console.warn(`[billOrders] re-check failed for order ${order.orderId}:`, err);
     }
   }
 
-  if (hasUpdates) {
-    await AsyncStorage.setItem(BILL_ORDERS_KEY, JSON.stringify(updatedOrders));
-  }
-
-  return updatedOrders;
+  return getBillOrders();
 }

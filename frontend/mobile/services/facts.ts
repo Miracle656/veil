@@ -12,6 +12,8 @@ import type { YieldNow } from './yield';
 
 export const MOST_LEVERAGE = 'Up to 10x';
 export const CHAINS = `${SOURCE_CHAINS.length} chains`;
+/** With real money, the chains that are open there now. Nothing while that was not read. */
+export const chainsFact = (open: string[] | null | undefined): string | undefined => (!open ? undefined : open.length === 1 ? `From ${open[0]}` : `From ${open.length} chains`);
 
 /** "4.00", "1,234.50": rounded down to two decimals, because it is somebody's money. Less than a cent keeps its digits. */
 export function money(units: bigint, trim = false): string {

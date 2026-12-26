@@ -1,6 +1,6 @@
 /**
  * Deposit addresses on the spending account (M…): on testnet for a wallet that this
- * website cannot move money out of, and on mainnet for everybody in the trial. The
+ * website cannot move money out of, and on mainnet for everybody. The
  * owner's page, the pay page and Receive, all real, behind a stand-in for Horizon
  * and the RPC. Each test here is money that would land where nobody can use it.
  */
@@ -30,9 +30,10 @@ jest.mock('qrcode.react', () => {
   return { QRCodeCanvas: Qr, QRCodeSVG: Qr }
 })
 const mockOn: { name: 'testnet' | 'mainnet' } = { name: 'testnet' }
+const mockSwitch = jest.fn((_to: string, _page?: string) => true)
 jest.mock('../../lib/network', () => {
   const real = jest.requireActual('../../lib/network')
-  return { ...real, getNetwork: () => real.NETWORKS[mockOn.name], getNetworkName: () => mockOn.name }
+  return { ...real, getNetwork: () => real.NETWORKS[mockOn.name], getNetworkName: () => mockOn.name, setActiveNetwork: (to: string, page?: string) => mockSwitch(to, page) }
 })
 
 import DepositAddressesPage from '../../app/receive/addresses/page'
@@ -40,7 +41,6 @@ import ReceivePage from '../../app/receive/page'
 import { depositAddresses, depositAssets, makeDepositAddress, payLink, type DepositAddress } from '../../lib/depositAddresses'
 import { CANNOT_PAY } from '../../lib/depositPayee'
 import { forgetDeposits } from '../../lib/depositsKept'
-import { readDepositsTry } from '../../lib/depositsOpen'
 import { NETWORKS } from '../../lib/network'
 import { decodeSpendingAddress } from '../../lib/spendingAddress'
 import { spendingKeyKindSlot, walletLocal, walletSession } from '../../lib/walletStorage'
@@ -64,6 +64,7 @@ beforeEach(() => {
   mockOn.name = 'testnet'
   mockSetup.is = 'android-app'
   mockAsked.mockClear()
+  mockSwitch.mockClear()
   horizon = newHorizon([xlm])
   forgetDeposits()
   localStorage.clear()
@@ -82,10 +83,7 @@ beforeEach(() => {
 })
 afterEach(() => { jest.useRealTimers() })
 
-const onMainnet = () => {
-  mockOn.name = 'mainnet'
-  readDepositsTry('?try=mainnet')
-}
+const onMainnet = () => { mockOn.name = 'mainnet' }
 const text = () => document.body.textContent!.replace(/ /g, ' ')
 const open = () => act(async () => { render(<DepositAddressesPage />) })
 const form = () => screen.findByRole('form', { name: 'Make your first address' }, { timeout: 3_000 })
@@ -178,6 +176,17 @@ describe('the owner’s page', () => {
     expect(screen.queryByRole('form')).toBeNull()
   })
 
+  // Breaks: a wallet with no passkey is asked for one, for ever.
+  it('asks a wallet that came back with its 12 words for those, and not for a passkey', async () => {
+    sessionStorage.clear()
+    walletSession.setItem('invisible_wallet_address', WALLET)
+    walletLocal.setItem('invisible_wallet_key_id', 'recovery')
+    await open()
+    expect(await screen.findByRole('heading', { name: 'Open your spending account first' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Type my 12 words' }).getAttribute('href')).toBe('/recover')
+    expect(screen.queryByRole('button', { name: 'Use my passkey' })).toBeNull()
+  })
+
   it.each([['testnet', 'Get test money'], ['mainnet', null]] as const)('makes none before the account is open on %s, and says how to open it', async (network, button) => {
     if (network === 'mainnet') onMainnet()
     horizon.balances = null
@@ -187,7 +196,11 @@ describe('the owner’s page', () => {
     if (button) expect(screen.getByRole('button', { name: button })).toBeTruthy()
     else {
       expect(text()).toContain('Send it about 2 XLM')
-      expect(text()).not.toMatch(/test (money|network)/i)
+      expect(screen.getByRole('link', { name: 'Show my spending address' }).getAttribute('href')).toBe('/receive')
+      // The XLM came from a phone meanwhile, and the page was left open.
+      horizon.balances = [xlm]
+      await press('Look again')
+      expect(await form()).toBeTruthy()
     }
   })
 
@@ -303,7 +316,92 @@ describe('the owner’s page on mainnet', () => {
     const link = screen.getByRole('link', { name: 'Pay page' }).getAttribute('href')!
     expect(link).toMatch(/\/pay\/M[A-Z2-7]{68}\?n=mainnet/)
     expect(text()).toContain('Real money')
+    expect(text()).toContain('For mainnet only. Not every wallet or exchange can pay an address like this, so send the pay link: it says how.')
     expect(text()).not.toMatch(/test (money|network)|first move it/i)
+  })
+
+  it('has a way to see it work with test money, until there is a list', async () => {
+    const { unmount } = render(<DepositAddressesPage />)
+    await form()
+    expect(screen.getByRole('region', { name: 'See it work first' })).toBeTruthy()
+    await press('Try it with test money')
+    expect(mockSwitch.mock.calls).toEqual([['testnet', undefined]])
+    unmount()
+    has()
+    await open()
+    expect(screen.queryByRole('button', { name: 'Try it with test money' })).toBeNull()
+  })
+
+  // Breaks: an address that customers were given with real money is gone from its owner's list.
+  it('keeps every address that this browser made there before, and gives out only the kind that is paid', async () => {
+    has({ name: 'Kemi' })
+    const key = `veil_deposits:mainnet:addresses:${WALLET}`
+    const kept = JSON.parse(localStorage.getItem(key)!)
+    kept.addresses.push({ id: '77', name: 'Ada', asset: null, amount: null, note: '', madeAt: 1_798_000_000_000, fromLedger: 90 })
+    localStorage.setItem(key, JSON.stringify(kept))
+    await open()
+    await press(/^Kemi/)
+    expect(document.querySelector('[data-qr]')!.getAttribute('data-qr')).toMatch(/^M/)
+    await press(/^Ada/)
+    expect(text()).toContain('Veil does not pay addresses like this one on mainnet yet.')
+    expect(document.querySelector('[data-qr]')).toBeNull()
+  })
+
+  // Breaks: money comes in without its number, and its owner looks for it where it cannot be.
+  it('says where money is that came in without its number', async () => {
+    has({ asset: 'XLM', amount: '5' })
+    horizon.payments = [horizonPayment({ to: ME, from: PAYER, amount: '5.0000000', ledger: 95 })]
+    await open()
+    await waitFor(() => expect(text()).toContain('Last look'))
+    expect(screen.getByRole('button', { name: /^Kemi/ }).textContent).toMatch(/Waiting$/)
+    expect(text()).toContain('Some wallets and exchanges may leave the number out. The money still reaches you, but without a name: look for it in Activity.')
+    expect(screen.getByRole('link', { name: 'Activity' }).getAttribute('href')).toBe('/activity')
+  })
+
+  it.each([
+    ['less than asked', [['XLM', '4']], /4 XLMPart paid$/, /4 XLM came in, 6 XLM still to come/],
+    ['more than asked', [['XLM', '12']], /12 XLMPaid more than asked$/, /That is 2 XLM more than you asked for/],
+    ['all of it twice', [['XLM', '10'], ['XLM', '10']], /20 XLMPaid more than asked$/, /That is 10 XLM more than you asked for/],
+    ['another coin', [['USDC', '10']], /Waiting$/, /Came in, but not in XLM.*It does not count toward what you asked for/],
+  ] as const)('says so when it is paid %s', async (_, paid, row, inFull) => {
+    const kemi = has({ asset: 'XLM', amount: '10' })
+    horizon.payments = paid.map(([asset, amount], i) => horizonPayment({ to: ME, from: PAYER, id: kemi.id, asset, amount: `${amount}.0000000`, ledger: 95 + i, network: 'mainnet' }))
+    await open()
+    await waitFor(() => expect(text()).toContain('Last look'))
+    expect(screen.getByRole('button', { name: /^Kemi/ }).textContent!.replace(/\u00A0/g, ' ')).toMatch(row)
+    await press(/^Kemi/)
+    expect(text()).toMatch(inFull)
+  })
+
+  it('says of a large amount that Veil’s own Send pays it in parts', async () => {
+    await open()
+    await form()
+    await press('XLM')
+    type(/How much XLM/, '10')
+    expect(text()).not.toContain('at a time')
+    type(/How much XLM/, '50')
+    expect(text()).toContain('For now Veil’s own Send pays at most 10 XLM at a time, so somebody with a Veil wallet pays this in parts.')
+  })
+
+  // Breaks: what was made or typed for test money is there again for real money.
+  it('has a list and a half-written form of its own beside the test network’s', async () => {
+    mockOn.name = 'testnet'
+    has({ name: 'Ada' })
+    const { unmount } = render(<DepositAddressesPage />)
+    await press('New address')
+    await screen.findByRole('form')
+    type(/Who or what/, 'Test invoice')
+    await press('USDC')
+    const link = screen.getByRole('link', { name: 'Add USDC in Assets' })
+    link.addEventListener('click', (event) => event.preventDefault())
+    fireEvent.click(link)
+    unmount()
+    onMainnet()
+    await open()
+    await form()
+    expect((screen.getByLabelText(/Who or what/) as HTMLInputElement).value).toBe('')
+    expect(text()).not.toContain('Ada')
+    expect(text()).toContain('Real money')
   })
 })
 
@@ -324,6 +422,9 @@ describe('the key of the account, where money is real', () => {
     await press('New address')
     expect(await screen.findByRole('form')).toBeTruthy()
     expect(screen.getByRole('form').textContent).toMatch(new RegExp(words))
+    // Then the money can be gone with the browser's data too.
+    expect(text()).toContain('the names are gone. Save them to a file')
+    expect(text()).not.toContain('never the money')
   })
 
   it('says nothing of a key that the passkey makes again', async () => {
@@ -332,6 +433,7 @@ describe('the key of the account, where money is real', () => {
     await open()
     await press(/^Kemi/)
     expect(text()).not.toMatch(/The key to your spending account/)
+    expect(text()).toContain('If you clear it or lose this device, the names are gone, but never the money. Save them to a file to keep them.')
   })
 })
 
@@ -363,6 +465,63 @@ describe('the pay page', () => {
     render(<PayScreen address={has({ asset: 'USDC', amount: '1' }).address} query="n=mainnet&asset=USDC&amount=1" />)
     await screen.findByRole('heading', { name: 'Waiting for the payment' })
     expect(text()).not.toContain('Kraken')
+  })
+
+  // Breaks: a wallet leaves the number out, the money arrives without a name, and the payer pays once more because this page still waits.
+  it('says beside the address what to check before it is sent, and not to pay twice', async () => {
+    onMainnet()
+    const made = has({ asset: 'XLM', amount: '5' })
+    horizon.payments = [horizonPayment({ to: ME, from: PAYER, amount: '5.0000000', ledger: 95 })]
+    await pay(made)
+    await screen.findByRole('heading', { name: 'Waiting for the payment' })
+    const beside = document.querySelector('[data-qr]')!.closest('section')!.textContent!
+    expect(beside).toContain('check that your wallet still shows the address that starts with M')
+    expect(beside).toContain('do not pay again: show your transaction to the person who asked you')
+    expect(text()).toContain('on Stellar’s main network. This is real money.')
+  })
+
+  it.each([['5', false], ['50', true]] as const)('says for %s XLM whether Veil pays it in parts', async (amount, parts) => {
+    onMainnet()
+    await pay(has({ asset: 'XLM', amount }))
+    await screen.findByRole('heading', { name: 'Waiting for the payment' })
+    expect(text()).toContain('Veil pays at most 10 XLM, 10 USDC or 10 EURC at a time.')
+    expect(text().includes('with Veil you pay it in parts')).toBe(parts)
+  })
+
+  it.each([
+    ['paid less', [['XLM', '4']], 'Part paid', /1 XLM of 5 XLM is still to come/],
+    ['paid more', [['XLM', '7']], 'Paid', /That is 2 XLM more than was asked for/],
+    ['paid twice', [['XLM', '5'], ['XLM', '5']], 'Paid', /That is 5 XLM more than was asked for/],
+    ['paid in another coin', [['USDC', '5']], 'Waiting for the payment', /It is not what was asked for, so it does not count here/],
+  ] as const)('says so on mainnet when it was %s', async (_, paid, title, words) => {
+    onMainnet()
+    const made = has({ asset: 'XLM', amount: '5' })
+    horizon.payments = paid.map(([asset, amount], i) => horizonPayment({ to: ME, from: PAYER, id: made.id, asset, amount: `${amount}.0000000`, ledger: 95 + i, network: 'mainnet' }))
+    await pay(made)
+    await screen.findByRole('heading', { name: title })
+    expect(text()).toMatch(words)
+    if (title === 'Paid') noAddress()
+  })
+
+  it.each([
+    ['mainnet', 'testnet', 'Your Veil is on the test network now. This moves it to mainnet, where the money is real.'],
+    ['testnet', 'mainnet', 'Your Veil is on mainnet now. This moves it to the test network, and your mainnet wallet stays as it is.'],
+  ] as const)('goes by the link when it is for %s and the visitor’s Veil is on %s, and leads there with it', async (network, mine, words) => {
+    mockOn.name = network
+    const made = has({ asset: 'XLM', amount: '5' })
+    walletLocal.setItem('invisible_wallet_key_id', 'QUJDRA')
+    const url = new URL(payLink(made, 'https://veil.example'))
+    // Each network has its own Horizon and RPC, and the link's are the ones to ask.
+    global.fetch = jest.fn(async (asked: string, init?: { body?: string }) => {
+      expect(asked.startsWith(init?.body ? NETWORKS[network].rpcUrl : NETWORKS[network].horizonUrl)).toBe(true)
+      return init?.body ? rpcAnswer(init.body, [], 100) : horizonAnswer(horizon, asked)
+    }) as unknown as typeof fetch
+    mockOn.name = mine
+    await act(async () => { render(<PayScreen address={made.address} query={url.search.slice(1)} />) })
+    await screen.findByRole('heading', { name: 'Waiting for the payment' })
+    expect(text()).toContain(words)
+    await act(async () => { fireEvent.click(screen.getByRole('link', { name: 'Pay with Veil' })) })
+    expect(mockSwitch.mock.calls).toEqual([[network, expect.stringMatching(new RegExp(`^/send\\?to=M.*n=${network}`))]])
   })
 
   it('names the issuer in the command, never the code alone', async () => {

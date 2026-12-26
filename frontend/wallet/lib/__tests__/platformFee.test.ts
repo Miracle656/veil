@@ -16,6 +16,7 @@
 // @stellar/stellar-sdk needs these at module load; jsdom omits them.
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { TextDecoder, TextEncoder })
+import { Keypair } from '@stellar/stellar-sdk'
 
 const WRAITH = 'https://wraith.example'
 const TREASURY = 'GB3JS2AJZ3FKIGVOOPXDEYYR3XOHQA474WGCYAMNFSGX6OW5HGWCKUZW'
@@ -52,8 +53,8 @@ function requestedUrl(): string {
 const ENABLED = {
   enabled: true,
   fees: {
-    USDC: { amount: '0.1', assetCode: 'USDC', assetIssuer: USDC_ISSUER, destination: TREASURY },
-    XLM: { amount: '0.5', assetCode: 'XLM', assetIssuer: null, destination: TREASURY },
+    USDC: { amount: '0.02', assetCode: 'USDC', assetIssuer: USDC_ISSUER, destination: TREASURY },
+    XLM: { amount: '0.15', assetCode: 'XLM', assetIssuer: null, destination: TREASURY },
   },
 }
 
@@ -69,7 +70,7 @@ describe('fetchPlatformFee', () => {
     const { fetchPlatformFee } = loadModule()
 
     await expect(fetchPlatformFee('USDC')).resolves.toEqual({
-      amount: '0.1',
+      amount: '0.02',
       assetCode: 'USDC',
       assetIssuer: USDC_ISSUER,
       destination: TREASURY,
@@ -84,7 +85,7 @@ describe('fetchPlatformFee', () => {
     await expect(fetchPlatformFee('XLM')).resolves.toMatchObject({
       assetCode: 'XLM',
       assetIssuer: null,
-      amount: '0.5',
+      amount: '0.15',
     })
   })
 
@@ -120,10 +121,10 @@ describe('fetchPlatformFee', () => {
     ['a zero amount', { amount: '0', assetCode: 'USDC', assetIssuer: USDC_ISSUER, destination: TREASURY }],
     ['more precision than Stellar has', { amount: '0.123456789', assetCode: 'USDC', assetIssuer: USDC_ISSUER, destination: TREASURY }],
     ['a negative amount', { amount: '-1', assetCode: 'USDC', assetIssuer: USDC_ISSUER, destination: TREASURY }],
-    ['a non-XLM asset with no issuer', { amount: '0.1', assetCode: 'USDC', assetIssuer: null, destination: TREASURY }],
-    ['an issuer that is not an account', { amount: '0.1', assetCode: 'USDC', assetIssuer: 'not-an-address', destination: TREASURY }],
-    ['a contract as the destination', { amount: '0.1', assetCode: 'USDC', assetIssuer: USDC_ISSUER, destination: 'CBINQWHATBPMY73AIGFK6DGFVNMH6QWCK4FIQQEVVHUMZLGQ6ZKFZWWK' }],
-    ['no destination at all', { amount: '0.1', assetCode: 'USDC', assetIssuer: USDC_ISSUER }],
+    ['a non-XLM asset with no issuer', { amount: '0.02', assetCode: 'USDC', assetIssuer: null, destination: TREASURY }],
+    ['an issuer that is not an account', { amount: '0.02', assetCode: 'USDC', assetIssuer: 'not-an-address', destination: TREASURY }],
+    ['a contract as the destination', { amount: '0.02', assetCode: 'USDC', assetIssuer: USDC_ISSUER, destination: 'CBINQWHATBPMY73AIGFK6DGFVNMH6QWCK4FIQQEVVHUMZLGQ6ZKFZWWK' }],
+    ['no destination at all', { amount: '0.02', assetCode: 'USDC', assetIssuer: USDC_ISSUER }],
   ])('refuses %s', async (_label, entry) => {
     respondWith({ enabled: true, fees: { USDC: entry } })
     const { fetchPlatformFee } = loadModule()
@@ -137,7 +138,7 @@ describe('fetchPlatformFee', () => {
   it('refuses a fee for a different asset than the one requested', async () => {
     respondWith({
       enabled: true,
-      fees: { USDC: { amount: '0.5', assetCode: 'XLM', assetIssuer: null, destination: TREASURY } },
+      fees: { USDC: { amount: '0.02', assetCode: 'XLM', assetIssuer: null, destination: TREASURY } },
     })
     const { fetchPlatformFee } = loadModule()
 
@@ -211,5 +212,36 @@ describe('the amount being sent', () => {
     await fetchPlatformFee('USDC', amount)
 
     expect(requestedUrl()).not.toContain('?amount=')
+  })
+})
+
+describe('the fee Veil says it charges is the most it charges', () => {
+  const other = Keypair.random().publicKey()
+  const xlm = (amount: string, change = {}) => ({ enabled: true, fees: { XLM: { amount, assetCode: 'XLM', assetIssuer: null, destination: TREASURY, ...change } } })
+  const usdc = (amount: string, change = {}) => ({ enabled: true, fees: { USDC: { amount, assetCode: 'USDC', assetIssuer: USDC_ISSUER, destination: TREASURY, ...change } } })
+
+  it.each([
+    ['the least', 'XLM', 10, xlm('0.15')],
+    ['half a percent', 'XLM', 123.4567, xlm('0.6172835')],
+    ['the most', 'XLM', 1_000_000, xlm('35')],
+    ['the least, in USDC', 'USDC', 1, usdc('0.02')],
+    ['the most, in USDC', 'USDC', 1_000_000, usdc('5')],
+    ['less than that', 'XLM', 10, xlm('0.01')],
+  ])('%s is taken as it is', async (_label, code, amount, says) => {
+    respondWith(says)
+    expect(await loadModule().fetchPlatformFee(code, amount)).toMatchObject({ assetCode: code, destination: TREASURY })
+  })
+
+  it.each([
+    ['more than half a percent', 'XLM', 1_000, xlm('5.1')],
+    ['more than the least, for a small amount', 'XLM', 10, xlm('0.16')],
+    ['more than the most', 'XLM', 1_000_000, xlm('35.0000001')],
+    ['more than the most, in USDC', 'USDC', 1_000_000, usdc('5.0000001')],
+    ['more than the least, when no amount was said', 'XLM', undefined, xlm('0.5')],
+    ['another account than Veil\'s', 'XLM', 10, xlm('0.15', { destination: other })],
+    ['another USDC', 'USDC', 10, usdc('0.02', { assetIssuer: other })],
+  ])('%s: no fee at all', async (_label, code, amount, says) => {
+    respondWith(says)
+    expect(await loadModule().fetchPlatformFee(code, amount)).toBeNull()
   })
 })

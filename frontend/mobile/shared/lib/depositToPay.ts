@@ -20,10 +20,10 @@ import { getNetworkName, type VeilNetworkName } from './network'
 import { decodeSpendingAddress, looksLikeSpendingAddress } from './spendingAddress'
 import { formatUnits } from './yield/units'
 
-/** Said wherever somebody would pay a deposit address from mainnet. */
+/** Said wherever somebody would pay a deposit address from mainnet, while those are closed there (lib/depositsOpen.ts). */
 export const DEPOSITS_CLOSED = 'Deposit addresses work on the test network for now, so this one cannot be paid from mainnet.'
 
-/** Said to somebody who may try deposit addresses with real money, of the kind that is not for that (lib/depositKind.ts). */
+/** Said on mainnet of the kind that is not for real money (lib/depositKind.ts). */
 export const CONTRACT_KIND_CLOSED = 'A deposit address that starts with W works on the test network only, so this one cannot be paid from mainnet. Ask for a new link.'
 
 const NOT_WHOLE = 'This deposit address is not right. Copy the whole of it again, or ask for its link.'

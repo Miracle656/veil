@@ -14,6 +14,8 @@
 
 import { Keypair } from '@stellar/stellar-sdk';
 
+import { linkCode as linkCodeOf, linkKey as linkKeyOf } from '../shared/lib/moneyLink';
+import { getNetworkName, type VeilNetworkName } from './network';
 import type { WalletSigner } from './sendPayment';
 import { getSignerSecret } from './walletStore';
 
@@ -41,4 +43,26 @@ export async function requireSigner(): Promise<WalletSigner> {
   const secret = await getSignerSecret();
   if (!secret) throw new SignerUnavailableError();
   return keypairSigner(secret);
+}
+
+/**
+ * The key of the money link that this wallet's spending account made with its
+ * transaction `number` (shared/lib/moneyLink.ts), so that the spending key itself does
+ * not leave this file. Null without a key, or when the app is on the other network.
+ */
+export async function linkKey(network: VeilNetworkName, number: string): Promise<Keypair | null> {
+  const spending = await spendingOn(network);
+  return spending && linkKeyOf(spending, network, number);
+}
+
+/** The code that stands in the same link. Whoever has it has the money: only for a link that is shown. */
+export async function linkCode(network: VeilNetworkName, number: string): Promise<string | null> {
+  const spending = await spendingOn(network);
+  return spending && linkCodeOf(spending, network, number);
+}
+
+async function spendingOn(network: VeilNetworkName): Promise<Keypair | null> {
+  if (getNetworkName() !== network) return null;
+  const secret = await getSignerSecret();
+  return secret && getNetworkName() === network ? Keypair.fromSecret(secret) : null;
 }

@@ -24,6 +24,8 @@ jest.mock('../lib/network', () => ({ ...jest.requireActual('../lib/network'), se
 jest.mock('../lib/settingsFacts', () => ({ passkeyCount: async () => mockPasskeys, waysBack: async () => '1 of 3' }));
 const mockThere = jest.fn(async () => 'here');
 jest.mock('../lib/whichWallet', () => ({ ...jest.requireActual('../lib/whichWallet'), walletOn: async () => mockHasWallet, toTheWalletThereIs: () => mockThere() }));
+let mockLets: boolean | null = true;
+jest.mock('../lib/notifications', () => ({ phoneLetsNotify: async () => mockLets }));
 jest.mock('../lib/appUpdate', () => ({ checkForUpdate: async () => ({ state: 'current' }) }));
 jest.mock('../lib/onramp', () => ({ isNairaVerified: async () => false, isNairaKycMismatch: async () => false }));
 jest.mock('../lib/whatsNew', () => ({ ...jest.requireActual('../lib/whatsNew'), askForWhatsNew: () => mockAsk() }));
@@ -39,6 +41,7 @@ beforeEach(() => {
   mockNetwork = 'testnet';
   mockHasWallet = true;
   mockPasskeys = '2';
+  mockLets = true;
   mockPush.mockClear();
   mockSetNetwork.mockClear();
 });
@@ -49,6 +52,13 @@ it.each([['a large phone', undefined], ['a small one', SMALL]] as const)('has el
   const words = wordsOf(await show(phone as typeof SMALL | undefined));
   expect(words.filter((word) => ROWS.includes(word))).toEqual(ROWS);
   for (const now of ['Test money has no value.', '2', '1 of 3', `After ${DEFAULT_LOCK_TIMEOUT} minutes`, 'None', 'Empty', '5 cards', 'US dollars', 'Money and news']) expect(words).toContain(now);
+});
+
+it('says so when the phone itself refuses notifications, and nothing when that cannot be read', async () => {
+  mockLets = false;
+  expect(wordsOf(await show())).toContain('Off in your phone');
+  mockLets = null;
+  expect(wordsOf(await show())).toContain('Money and news');
 });
 
 it('says nothing about passkeys it could not read', async () => {

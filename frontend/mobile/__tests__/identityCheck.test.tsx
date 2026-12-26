@@ -13,7 +13,7 @@ jest.mock('expo-router', () => {
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => true) }));
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
 jest.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 jest.mock('../hooks/useNetwork', () => ({ useNetwork: () => ({ networkName: mockNetwork }) }));
 jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ isDark: true }) }));
@@ -42,7 +42,7 @@ const toTheNumber = async () => {
   type('verify-first', 'Ada');
   type('verify-last', 'Obi');
   type('verify-email', 'ada@example.com');
-  type('verify-phone', '+2348030000000');
+  type('verify-phone', '0803 000 0000');
   press(tree, 'verify-to-nin');
   await settle();
   type('verify-digits', DIGITS);
@@ -72,6 +72,8 @@ it('asks who and then the number, and goes back to where the person was', async 
   press(tree, 'verify-check');
   await settle();
   expect(mock.submitKyc).toHaveBeenCalledWith('veil_customer', DIGITS);
+  // Typed as people write it at home, sent with its country.
+  expect(mock.provisionCustomer).toHaveBeenCalledWith(expect.objectContaining({ phone: '+2348030000000' }));
   expect(byId(tree, 'verify-done')).toBeTruthy();
   press(tree, 'verify-finish');
   expect(mockDismissTo).toHaveBeenCalledWith('/airtime');
@@ -85,6 +87,7 @@ it('says that the number was never looked at when the details were refused', asy
   await settle();
   expect(byId(tree, 'verify-details-refused')).toBeTruthy();
   expect(has('it was not looked at and is not used up')).toBe(true);
+  expect(has('Nothing was kept')).toBe(false);
   expect(mock.submitKyc).not.toHaveBeenCalled();
   press(tree, 'verify-edit');
   expect(byId(tree, 'verify-who')).toBeTruthy();
@@ -109,4 +112,37 @@ it('does not offer to try again when the NIN belongs to another reference', asyn
   expect(byId(tree, 'verify-stranded')).toBeTruthy();
   expect(byId(tree, 'verify-again')).toBeUndefined();
   expect(mock.setNairaKycMismatch).toHaveBeenCalledWith(true);
+});
+
+it('says that nobody knows when the answer got lost, and asks for the NIN again only if it was not checked', async () => {
+  mock.submitKyc.mockRejectedValue(new Error('The service did not respond in time.'));
+  await show();
+  await toTheNumber();
+  press(tree, 'verify-check');
+  await settle();
+  expect(byId(tree, 'verify-unknown')).toBeTruthy();
+  expect(has('did not verify')).toBe(false);
+  expect(has('used up')).toBe(false);
+  press(tree, 'verify-ask-again');
+  await settle();
+  expect(byId(tree, 'verify-digits')!.props.value).toBe('');
+
+  type('verify-digits', DIGITS);
+  press(tree, 'verify-check');
+  await settle();
+  mock.provisionCustomer.mockResolvedValue({ verified: true });
+  press(tree, 'verify-ask-again');
+  await settle();
+  expect(byId(tree, 'verify-done')).toBeTruthy();
+  expect(mock.submitKyc).toHaveBeenCalledTimes(2);
+});
+
+it('says of a NIN that was looked at and refused that it did not verify', async () => {
+  mock.submitKyc.mockRejectedValue(Object.assign(new Error('no'), { code: 'nin_verification_failed' }));
+  await show();
+  await toTheNumber();
+  press(tree, 'verify-check');
+  await settle();
+  expect(byId(tree, 'verify-refused')).toBeTruthy();
+  expect(has('Your NIN was not kept, and it is not used up.')).toBe(true);
 });

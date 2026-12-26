@@ -12,7 +12,7 @@ export { Silver } from './Silver';
 export { Pill } from './Pill';
 export { Switch } from './Switch';
 export { Keypad, typed, type Key } from './Keypad';
-export { Amount } from './Amount';
+export { Amount, Caret } from './Amount';
 export { Field } from './Field';
 export { Row, Line } from './Row';
 export { Choice } from './Choice';
@@ -22,6 +22,7 @@ export { ActionButton, Answer, LedgerLink, Trouble, Reading, Shape, isUnderWay }
 export { Deck, useDeckLink, stripsAt, type DeckEntry, type DeckHandle } from './deck/Deck';
 export { Stack, stackAt, type StackEntry } from './deck/Stack';
 export { useDeckCard, useOpened, useStay } from './deck/card';
-export { LAYER, useLowest } from './lowest';
+export { useKeyboardRoom } from './keyboard';
+export { LAYER, useHoldClock, useLowest } from './lowest';
 export * from './motion';
 export { SIDE, BLOCK_SIDE, HEAD, TARGET, BUTTON, TAB_BAR, UNDER_BUTTON, CORNER, TIME } from '../../theme/measures';

@@ -14,7 +14,7 @@ import { getNetwork } from './network';
 import { inclusionFee } from './fees';
 import { classicAsset, pathPaysOut, sameSwapAsset, type PathRecordAssets, type SwapAsset } from './swapAssets';
 import { assertFeePayerCanCoverFee } from './feePayerCheck';
-import { fetchPlatformFee } from './platformFee';
+import type { PlatformFee } from './platformFee';
 import { spendableNativeXlm } from './reserves';
 import { canAffordSdexSwapFee } from './sdexSwapFeeAttach';
 import { applyTxDeadline } from '../shared/lib/txValidity';
@@ -74,6 +74,8 @@ export async function sdexSwap(params: {
   slippageBps: number;
   /** The least to accept, as it was shown. Left out, it is worked out from the price as it is sent. */
   least?: string;
+  /** The Veil fee that was shown, and null when none was. No other is taken. */
+  veilFee: PlatformFee | null;
   /** Told the hash just before it is sent: from then on it may go through. */
   onSending?: (sent: { hash: string; until: number | null }) => void;
 }): Promise<string> {
@@ -119,7 +121,7 @@ export async function sdexSwap(params: {
     }),
   );
 
-  // The Veil fee rides on this transaction as one more payment op — classic
+  // The Veil fee that was shown rides on this transaction as one more payment op — classic
   // operations only, and only when the swap pays in XLM: the fee is
   // denominated in what the account is already spending, so no second balance
   // or trustline is ever needed to carry it.
@@ -129,7 +131,7 @@ export async function sdexSwap(params: {
   // operation's share of the fee bid and the 0.5 XLM reserve a changeTrust in
   // this same transaction locks (#1201). A fee nobody asked for must never
   // turn a swappable balance into a failed swap.
-  const platformFee = src.isNative() ? await fetchPlatformFee('XLM', Number(params.amountIn)) : null;
+  const platformFee = src.isNative() ? params.veilFee : null;
   const accountLike = account as unknown as Parameters<typeof spendableNativeXlm>[0];
   if (
     platformFee &&

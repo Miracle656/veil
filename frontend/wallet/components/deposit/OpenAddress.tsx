@@ -18,7 +18,6 @@ import {
   type DepositAddress,
 } from '@/lib/depositAddresses'
 import { contractAddressesWork, onlyMovedElsewhere } from '@/lib/depositKind'
-import { DEPOSITS_ON_MAINNET } from '@/lib/depositsOpen'
 import { downloadBrandedQr } from '@/lib/downloadBrandedQr'
 import { keyMayBeLostText } from '@/lib/feePayer'
 import type { CameIn } from '@/lib/muxedDeposits'
@@ -175,11 +174,9 @@ export function OpenAddress({ wallet, spending, setup, address, cameIn, onChange
             {/* The address itself does not say which network it is for. */}
             <p className="veil-small">
               For {network === 'mainnet' ? 'mainnet' : 'the test network'} only.
-              {!finished && (network === 'mainnet' && !DEPOSITS_ON_MAINNET
-                ? ' While this is a trial, the pay link opens only in a browser that is in the trial too. For anybody else it says not to pay.'
-                : address.kind === 'account'
-                  ? ' Not every wallet or exchange can pay an address like this, so send the pay link: it says how.'
-                  : ' Few wallets can pay an address like this yet, so send the pay link: it says how.')}
+              {!finished && (address.kind === 'account'
+                ? ' Not every wallet or exchange can pay an address like this, so send the pay link: it says how.'
+                : ' Few wallets can pay an address like this yet, so send the pay link: it says how.')}
             </p>
           </div>
           {!finished && <WhereItLands address={address} spending={spending} setup={setup} />}

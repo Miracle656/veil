@@ -7,13 +7,14 @@
  * page's one block of colour. After that it is the address that is open, or a
  * new one, and never both.
  *
- * Making an address asks no passkey, as nothing is signed or sent. It works on
- * the test network, and on mainnet where lib/depositsOpen.ts says so. Which kind
+ * Making an address asks no passkey, as nothing is signed or sent. It works with
+ * test money and with real money (lib/depositsOpen.ts). Which kind
  * is made, on the wallet's contract or on the spending account, is decided in
  * lib/depositKind.ts. The list is there whatever that says: only a new address waits
  * for it, and for the account to be ready (SpendingNotReady).
  */
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
 import { TryTestnet } from '@/components/defi/TryTestnet'
@@ -23,21 +24,21 @@ import { BeforeAfter } from '@/components/deposit/BeforeAfter'
 import { CameInList } from '@/components/deposit/CameInList'
 import { KeepList } from '@/components/deposit/KeepList'
 import { NewAddress, isHalfWritten } from '@/components/deposit/NewAddress'
-import { RealMoneyFacts, Trial, TrialIsOnMainnet, XlmToMoveIt, whatMovingTakes } from '@/components/deposit/RealMoney'
+import { RealMoneyFacts, TryFirst, XlmToMoveIt, whatMovingTakes } from '@/components/deposit/RealMoney'
 import { spendingNotReady } from '@/components/deposit/SpendingNotReady'
 import { money } from '@/components/deposit/words'
 import { PageHeader, Pending } from '@/components/ui/primitives'
 import { useAddressKind } from '@/hooks/useAddressKind'
-import { useDepositsOpen } from '@/hooks/useDepositsOpen'
 import { useDeposits, type Deposits } from '@/hooks/useDeposits'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
 import { useSpendingAccount } from '@/hooks/useSpendingAccount'
+import { depositsAreOpen } from '@/lib/depositAddresses'
 import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
 import type { AddressKind } from '@/lib/depositKind'
-import { DEPOSITS_ON_MAINNET, depositsTriedHere, readDepositsTry } from '@/lib/depositsOpen'
 import type { VeilNetworkName } from '@/lib/network'
 import { timeLabel } from '@/lib/timeLabel'
+import { hasWalletHere } from '@/lib/walletStorage'
 
 const TITLE = 'Deposit addresses'
 const WHAT = 'Your own address, with a name tag on it. Give one to each customer or invoice, and see who paid.'
@@ -88,6 +89,12 @@ function GoodToKnow({ network, kind, older }: { network: VeilNetworkName; kind: 
           </>
         )}
         <li>Anybody can pay any amount to any of them. Veil shows what came in, not why.</li>
+        {kind === 'account' && (
+          <li>
+            Some wallets and exchanges may leave the number out. The money still reaches you, but without a name: look for it in{' '}
+            <Link href="/activity" className="veil-inline">Activity</Link>.
+          </li>
+        )}
         {(kind === 'contract' || older) && (
           <li>
             {kind === 'account' && 'You have an address that starts with W. For that one: '}
@@ -176,6 +183,7 @@ function Addresses({ wallet, network }: {
             }}
           />
         )}
+        {none && network === 'mainnet' && <TryFirst />}
         {!none && (
           <section aria-labelledby="deposit-list">
             <header className="veil-depo__head">
@@ -250,26 +258,34 @@ function Addresses({ wallet, network }: {
   )
 }
 
+/** For a visitor with no wallet in this browser: what it takes, before anything is asked of them. */
+function NoWalletYet() {
+  return (
+    <>
+      <section className="veil-note grid justify-items-start gap-3" aria-labelledby="deposit-wallet">
+        <h2 id="deposit-wallet" className="veil-h3">You need a Veil wallet for this</h2>
+        <p>It takes a passkey and a few seconds, and it is for real money. Then you come back here.</p>
+        <Link href="/lock" className="veil-btn">Make a wallet</Link>
+      </section>
+      <TryFirst />
+    </>
+  )
+}
+
 export default function DepositAddressesPage() {
   const router = useRouter()
   useInactivityLock()
-  const [linkRead, setLinkRead] = useState(false)
-  const walletNetwork = useWalletNetwork()
-  /** Null until the browser says which network it is on, and what its address asked for was read: the server cannot know. */
-  const network = linkRead ? walletNetwork : null
-  const open = useDepositsOpen(network) === true
+  /** Null until the browser says which network it is on: the server cannot know. */
+  const network = useWalletNetwork()
+  const open = network !== null && depositsAreOpen(network)
   const wallet = useSessionWallet()
-
-  useEffect(() => {
-    // It is done once, and stays out of the address: that is copied, and a reload must not begin the trial again.
-    if (readDepositsTry(window.location.search)) window.history.replaceState(null, '', window.location.pathname)
-    setLinkRead(true)
-  }, [])
+  /** Real money, and no wallet to put it in: the page says what it is for before it asks for one. */
+  const visitor = network === 'mainnet' && !wallet && !hasWalletHere()
 
   useEffect(() => {
     // Where it is closed there is only the way to testnet here, which needs no wallet.
-    if (open && !wallet) router.replace('/lock')
-  }, [router, open, wallet])
+    if (open && !wallet && !visitor) router.replace('/lock')
+  }, [router, open, wallet, visitor])
 
   if (network !== null && !open) {
     return (
@@ -294,14 +310,19 @@ export default function DepositAddressesPage() {
           <li>Test money, no value</li>
         </ul>
       )}
-      {network === 'testnet' && !DEPOSITS_ON_MAINNET && depositsTriedHere() && <TrialIsOnMainnet />}
       {network === 'mainnet' && <RealMoneyFacts />}
-      {network === null || !wallet ? (
+      {visitor ? (
+        <div className="veil-depo__grid">
+          <div data-area="main" className="veil-depo__main">
+            <BeforeAfter />
+            <NoWalletYet />
+          </div>
+        </div>
+      ) : network === null || !wallet ? (
         <Pending className="w-full" label="Loading" />
       ) : (
         <Addresses wallet={wallet} network={network} />
       )}
-      {network === 'mainnet' && <Trial />}
     </div>
   )
 }

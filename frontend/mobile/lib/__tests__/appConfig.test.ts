@@ -90,7 +90,7 @@ describe('app.config.ts — claimed paths', () => {
     // Collected rather than asserted in the loop so a failure names every
     // offending URL at once instead of stopping at the first.
     const claimedButNotRouted = appLinkData
-      .map((entry) => `https://${entry.host}${entry.pathPrefix}`)
+      .map((entry) => `https://${entry.host}${entry.pathPrefix ?? entry.path}`)
       .filter((url) => resolveDeepLink(url) === FALLBACK_ROUTE);
 
     expect(claimedButNotRouted).toEqual([]);
@@ -99,6 +99,17 @@ describe('app.config.ts — claimed paths', () => {
   it('claims the payment-request path, which is the point of the exercise', () => {
     const prefixes = appLinkData.map((entry) => entry.pathPrefix);
     expect(prefixes).toContain('/pay');
+  });
+
+  // As Android compares them: `path` is the whole of it, `pathPrefix` its beginning.
+  const opens = (path: string) => appLinkData.some((entry) => entry.path === path || (entry.pathPrefix && path.startsWith(entry.pathPrefix)));
+
+  it('opens a money link, short or of the older kind', () => {
+    for (const path of ['/m', '/mt', `/claim/${'0'.repeat(72)}`]) expect(opens(path)).toBe(true);
+  });
+
+  it('leaves every other page that begins with m to the browser', () => {
+    for (const path of ['/manifest.json', '/masquerade', '/me', '/mtx', '/m/a', '/multisig']) expect(opens(path)).toBe(false);
   });
 });
 

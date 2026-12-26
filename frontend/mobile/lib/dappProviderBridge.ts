@@ -55,7 +55,7 @@ import { errorMessage } from './errorMessage';
 import { isUserRejection } from './walletConnectHelpers';
 import {
   describeAuthEntryXdr,
-  describeTransactionXdr,
+  neverForAnApp,
   type RequestDetails,
 } from './transactionRequestDetails';
 import type { PermissionScope } from './permissions';
@@ -92,8 +92,10 @@ export type ProviderContext = {
   isGranted: (origin: string, scope: PermissionScope) => boolean;
   /** The wallet address this device would disclose, or null when there is none. */
   getAddress: () => Promise<string | null>;
-  /** Sign a dApp transaction. `signXdrPayload`. */
-  signTransactionXdr: (xdrString: string) => Promise<string>;
+  /** What a dApp transaction would do, as the network says it is now. `readAskedCall`. */
+  readTransactionXdr: (xdrString: string) => Promise<{ details: RequestDetails; digest: string }>;
+  /** Sign a dApp transaction, when it still does what `digest` names. `signXdrPayload`. */
+  signTransactionXdr: (xdrString: string, digest: string) => Promise<string>;
   /** Sign one standalone Soroban auth entry. `signAuthEntryPayload`. */
   signAuthEntryXdr: (xdrString: string) => Promise<string>;
   /** Whether a passkey signer is registered at all. */
@@ -268,23 +270,16 @@ function validateAuthEntryRequest(
   }
   if (addressed !== walletAddress) return NOT_SIGNED_FOR_YOU;
 
-  return null;
+  return neverForAnApp([entry], walletAddress);
 }
 
-/** What to show the user for the thing they are about to approve. */
-function detailsForRequest(request: ProviderRequest, networkPassphrase: string): RequestDetails | undefined {
-  if (request.method === 'signTransaction' && request.xdr) {
-    return describeTransactionXdr(request.xdr, networkPassphrase);
-  }
-  if (request.method === 'signAuthEntry') {
-    const entries = authEntryRequests(request);
-    if (!entries.length) return undefined;
-    // What all the entries move, together.
-    const [first, ...more] = entries.map((entry) => describeAuthEntryXdr(entry, networkPassphrase));
-    const moves = [first, ...more].flatMap((one) => one.moves ?? []);
-    return more.length > 0 ? { ...first, operationCount: entries.length, ...(moves.length > 0 && { moves }), unexplained: [first, ...more].some((one) => one.unexplained || one.undecodable) } : first;
-  }
-  return undefined;
+/** What to show the user for the entries they are about to approve: what all of them move and call, together. */
+function detailsOfEntries(entries: string[], networkPassphrase: string): RequestDetails {
+  const [first, ...more] = entries.map((entry) => describeAuthEntryXdr(entry, networkPassphrase));
+  if (more.length === 0) return first;
+  const moves = [first, ...more].flatMap((one) => one.moves ?? []);
+  const calls = [first, ...more].flatMap((one) => one.calls ?? []);
+  return { ...first, operationCount: entries.length, calls, ...(moves.length > 0 && { moves }), unexplained: [first, ...more].some((one) => one.unexplained || one.undecodable) };
 }
 
 async function respondToRequest(
@@ -410,13 +405,26 @@ async function respondToSigningRequest(
     }
   }
 
+  let details: RequestDetails;
+  let digest = '';
+  if (request.method === 'signTransaction') {
+    // Read first: the sheet shows what the network says, and `digest` goes along to the signing.
+    try {
+      ({ details, digest } = await context.readTransactionXdr(request.xdr as string));
+    } catch (error) {
+      return toProviderError(error);
+    }
+  } else {
+    details = detailsOfEntries(entries, context.network().networkPassphrase);
+  }
+
   const options: AuthorizeOptions = {
     origin: context.approvedOrigin,
     scope: 'transaction_signing',
     name: context.dappName,
     prompt: context.prompt,
     alwaysPrompt: true,
-    details: detailsForRequest(request, context.network().networkPassphrase),
+    details,
   };
 
   // One approval for the call, then one assertion per payload. A batch of auth
@@ -425,7 +433,7 @@ async function respondToSigningRequest(
   try {
     const signed = await withOriginPermission(options, async () => {
       if (request.method === 'signTransaction') {
-        return [await context.signTransactionXdr(request.xdr as string)];
+        return [await context.signTransactionXdr(request.xdr as string, digest)];
       }
       const all: string[] = [];
       for (const entry of entries) all.push(await context.signAuthEntryXdr(entry));

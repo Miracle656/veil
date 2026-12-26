@@ -292,6 +292,32 @@ describe('classic operations', () => {
     });
   });
 
+  describe('one movement, one row', () => {
+    const [me, link] = [randomAccount(), randomAccount()];
+    const op = (id: string, more: Record<string, unknown>) => ({ id, transaction_hash: 'one', created_at: '2026-01-01T00:00:00Z', ...more });
+    const opened = (starting_balance: string, to = link) => op('open', { type: 'create_account', funder: to === link ? me : link, account: to, starting_balance });
+    const usdc = (from: string, to: string) => op('pay', { type: 'payment', from, to, amount: '5.0000000', asset_type: 'credit_alphanum4', asset_code: 'USDC' });
+    const closed = op('close', { type: 'account_merge', account: link, into: me });
+    const rows = async (records: unknown[], left = '3.4999400') => {
+      horizonCall.mockResolvedValueOnce({ records });
+      const effects = { call: async () => ({ records: [{ type: 'account_removed' }, { type: 'account_credited', amount: left }] }) };
+      MockHorizonServer.mockImplementation(() => ({
+        operations: () => ({ forAccount: () => ({ order: () => ({ limit: () => ({ call: horizonCall }) }) }) }),
+        effects: () => ({ forOperation: () => effects }),
+      }));
+      return loadHorizonActivity(me, 10);
+    };
+
+    it('money put into a link: the coin, with the XLM beside it', async () =>
+      expect(await rows([usdc(me, link), opened('3.5000000')])).toMatchObject([{ type: 'sent', amount: '5', asset: 'USDC', destAmount: '3.5', destAsset: 'XLM', counterparty: link }]));
+    it('money that came from one: the coin, with what was left in the account it closed', async () =>
+      expect(await rows([{ ...closed, id: 'close-1' }, usdc(link, me), opened('1.5000000', me)], '1.9999400')).toMatchObject([{ type: 'received', amount: '5', asset: 'USDC', destAmount: '3.4999', destAsset: 'XLM', counterparty: link }]));
+    it('XLM alone is counted together', async () =>
+      expect(await rows([{ ...closed, id: 'close-2' }, opened('1.0000000', me)], '5.4999700')).toMatchObject([{ type: 'received', amount: '6.5', asset: 'XLM' }]));
+    it('two payments to one person in one transaction stay two', async () =>
+      expect(await rows([usdc(me, link), { ...usdc(me, link), id: 'pay-2', asset_code: undefined, asset_type: 'native' }])).toHaveLength(2));
+  });
+
   // Known gap, documented rather than approved: on a received path payment
   // the row shows the sender's source amount, not the amount that reached us.
   it.each(['path_payment_strict_send', 'path_payment_strict_receive'])(

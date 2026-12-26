@@ -37,8 +37,8 @@
  *
  * Every signing here is classic-key signing (sender, ephemeral, sponsor).
  * The recipient's passkey ceremony belongs to the standard create-wallet
- * flow and is out of scope for a Node spike — see docs/LINK_CLAIM_SPIKE.md
- * for how the real client signs nothing beyond what register() already does.
+ * flow and is out of scope for a Node spike. How links work in the product:
+ * docs/MONEY_LINKS.md.
  *
  * Run: node scripts/spikes/link-claim-spike.mjs
  */

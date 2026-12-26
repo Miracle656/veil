@@ -2,7 +2,7 @@ import { Address, Asset, Horizon, StrKey, scValToNative, xdr, rpc as SorobanRpc 
 
 import { getNetwork } from './network';
 import { getFeePayerAddress } from './activity';
-import type { TxRecord } from './activityFeed';
+import { withVeilFees, type TxRecord } from './activityFeed';
 import { isDustAmount } from './dust';
 
 /** Trim a Horizon amount ("2500.0000000") to a clean grouped number. */
@@ -33,6 +33,8 @@ function assetOf(type: string | undefined, code: string | undefined): string {
 const CHUNK = 2_900; // ≈ 4h of ledgers, under QuickNode's processing cap
 const BACKSCAN_CHUNKS = 3; // ≈ 12h initial lookback
 const MAX_CACHED = 50;
+/** Events in one answer of the RPC. */
+const EVENTS_PAGE = 100;
 
 const sacScan: { key: string; lastLedger: number; records: TxRecord[] } = {
   key: '',
@@ -54,11 +56,12 @@ async function scanWindow(
     // RPC, so the walk can overrun endLedger into already-covered ledgers —
     // the id-dedupe downstream absorbs the overlap.
     const res = await server.getEvents(
-      cursor ? { cursor, filters, limit: 100 } : { startLedger, endLedger, filters, limit: 100 },
+      cursor ? { cursor, filters, limit: EVENTS_PAGE } : { startLedger, endLedger, filters, limit: EVENTS_PAGE },
     );
     events.push(...res.events);
     cursor = (res as { cursor?: string }).cursor;
-    if (!cursor) break;
+    // The RPC gives a cursor with every answer. A page that is not full has all there was.
+    if (!cursor || res.events.length < EVENTS_PAGE) break;
   }
   return events;
 }
@@ -292,6 +295,22 @@ type ClassicActivityPage = HorizonActivityPage & {
   rowTokens: Map<string, string>;
 };
 
+const leftover = new Map<string, string>();
+/** What an account that was closed still had. The operation does not say it, only its effects do. Null when they were not read. */
+async function leftIn(server: Horizon.Server, operation: string): Promise<string | null> {
+  const known = leftover.get(operation);
+  if (known !== undefined) return known;
+  try {
+    const { records } = await server.effects().forOperation(operation).call();
+    const amount = (records as unknown as { type: string; amount?: string }[]).find(({ type }) => type === 'account_credited')?.amount;
+    if (amount === undefined) return null;
+    leftover.set(operation, amount);
+    return amount;
+  } catch {
+    return null;
+  }
+}
+
 async function loadClassicActivity(
   account: string,
   mine: Set<string>,
@@ -386,7 +405,13 @@ async function loadClassicActivity(
           counterparty: String((sent ? r['account'] : r['funder']) ?? 'unknown'),
           timestamp,
           hash,
+          step: 'opened',
         });
+      } else if (type === 'account_merge' && r['into'] === account) {
+        const amount = await leftIn(server, id);
+        if (amount !== null) {
+          out.push({ id, type: 'received', amount: fmt(amount), isDust: isDustAmount(amount), asset: 'XLM', counterparty: String(r['account'] ?? 'unknown'), timestamp, hash, step: 'closed' });
+        }
       } else if (type.startsWith('path_payment')) {
         const sent = r['from'] === account;
         out.push({
@@ -426,7 +451,7 @@ async function loadClassicActivity(
   const nextCursor =
     cursorRecord && cursorRecord['paging_token'] ? String(cursorRecord['paging_token']) : null;
 
-  return { records: out, nextCursor, ended, rowTokens };
+  return { records: withVeilFees(out), nextCursor, ended, rowTokens };
 }
 
 /**
@@ -440,12 +465,17 @@ async function loadClassicActivity(
  * only. Soroban RPC events cannot be paged back beyond their short retention
  * window, so older pages of a smart wallet's history are honestly whatever
  * Horizon still has; the screen says so.
+ *
+ * `onPayments` hears the fee-payer's operations of a contract wallet as soon as
+ * they are there, before the events are. They are to be looked at only: what is
+ * new is judged by the whole page, or the events after them would be announced
+ * as new payments.
  */
 export async function loadHorizonActivityPage(
   address: string,
   limit = 25,
   cursor?: string,
-  { loud = false }: { loud?: boolean } = {},
+  { loud = false, onPayments }: { loud?: boolean; onPayments?: (records: TxRecord[]) => void } = {},
 ): Promise<HorizonActivityPage> {
   if (!StrKey.isValidContract(address)) {
     const page = await loadClassicActivity(address, new Set([address]), limit, cursor, loud);
@@ -465,7 +495,10 @@ export async function loadHorizonActivityPage(
   const [contractRecords, classic] = await Promise.all([
     loadContractSacActivity([...mine], limit),
     feePayer
-      ? loadClassicActivity(feePayer, mine, limit, undefined, loud)
+      ? loadClassicActivity(feePayer, mine, limit, undefined, loud).then((page) => {
+          onPayments?.(page.records);
+          return page;
+        })
       : Promise.resolve<ClassicActivityPage>({ records: [], nextCursor: null, ended: true, rowTokens: new Map() }),
   ]);
 

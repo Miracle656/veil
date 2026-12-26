@@ -26,6 +26,8 @@ export const notRead = (details: RequestDetails | undefined): boolean =>
  */
 export function Asked({ details, network, testID }: { details: RequestDetails | undefined; network: string; testID?: string }) {
   const kind = details?.operationType ?? 'unknown';
+  // The first is the call itself, which has its own lines.
+  const inside = details?.calls?.slice(1) ?? [];
   return (
     <View testID={testID}>
       <Line name="What it does" value={DOES[kind]} />
@@ -41,11 +43,21 @@ export function Asked({ details, network, testID }: { details: RequestDetails | 
         <>
           {details.functionName ? <Line name="What it calls" value={details.functionName} mono /> : null}
           {details.contractAddress ? <Whole name="In the contract">{details.contractAddress}</Whole> : null}
-          {details.unexplained ? details.args?.slice(0, MOST_ARGS).map((arg, i) => (
-            <Words key={i} as="address" style={styles.arg}>
-              {arg.length > 120 ? `${arg.slice(0, 120)}…` : arg}
-            </Words>
-          )) : null}
+          {details.unexplained ? <Given args={details.args ?? details.calls?.[0]?.args ?? []} /> : null}
+          {inside.length > 0 ? (
+            <View testID="asked-inside">
+              <Words as="label" muted style={[styles.plain, styles.whole]}>
+                {inside.length === 1 ? 'And one more call that you approve with it' : `And ${inside.length} more calls that you approve with it`}
+              </Words>
+              {inside.map((call, i) => (
+                <View key={i}>
+                  <Line name="It calls" value={call.method} mono />
+                  <Whole name="In the contract">{call.contract}</Whole>
+                  {details.unexplained ? <Given args={call.args} /> : null}
+                </View>
+              ))}
+            </View>
+          ) : null}
         </>
       ) : null}
       {details?.operationCount && details.operationCount > 1 ? <Line name="Steps in this request" value={String(details.operationCount)} /> : null}
@@ -67,6 +79,15 @@ export function Asked({ details, network, testID }: { details: RequestDetails | 
       ) : null}
     </View>
   );
+}
+
+/** What a call is given, in its own order. */
+function Given({ args }: { args: string[] }) {
+  return args.slice(0, MOST_ARGS).map((arg, i) => (
+    <Words key={i} as="address" style={styles.arg}>
+      {arg.length > 120 ? `${arg.slice(0, 120)}…` : arg}
+    </Words>
+  ));
 }
 
 function Whole({ name, children }: { name: string; children: string }) {

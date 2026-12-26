@@ -13,7 +13,7 @@
  * the dApp's problem to answer for, not a reason to break the UI.
  */
 
-import { Address, Asset, Networks, Operation, Transaction, TransactionBuilder, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { Address, Asset, Networks, Operation, Transaction, TransactionBuilder, hash, scValToNative, xdr } from '@stellar/stellar-sdk';
 
 import { verifiedAsset } from './assets';
 import { verifiedCodeForContract } from '../shared/lib/blendReserves';
@@ -30,6 +30,9 @@ export type RequestMove = {
   from?: string;
   to: string;
 };
+
+/** One call that is approved. `depth` is 0 for the call itself, 1 for one that it makes, and so on. */
+export type RequestCall = { depth: number; contract: string; method: string; args: string[] };
 
 /** What an envelope asks for, in the few words a prompt has room for. */
 export type RequestDetails = {
@@ -50,6 +53,8 @@ export type RequestDetails = {
   unexplained?: boolean;
   /** What such a call is given, in its own order. */
   args?: string[];
+  /** Every call that is approved, with the ones inside it, as the network says they are needed. */
+  calls?: RequestCall[];
   /** The envelope could not be read at all, or not far enough to describe it. */
   undecodable?: boolean;
 };
@@ -143,6 +148,46 @@ function movesIn(node: xdr.SorobanAuthorizedInvocation, passphrase: string): Pic
   walk(node);
   return { ...(moves.length > 0 ? { moves } : {}), ...(unexplained ? { unexplained: true } : {}) };
 }
+
+/** Every node of the trees that `entries` approve, with how deep it lies. */
+function nodesOf(entries: xdr.SorobanAuthorizationEntry[]): { depth: number; node: xdr.SorobanAuthorizedInvocation }[] {
+  const below = (node: xdr.SorobanAuthorizedInvocation, depth: number): { depth: number; node: xdr.SorobanAuthorizedInvocation }[] => [
+    { depth, node },
+    ...node.subInvocations().flatMap((one) => below(one, depth + 1)),
+  ];
+  return entries.flatMap((entry) => below(entry.rootInvocation(), 0));
+}
+
+/** The contract call that a node is, or null when it makes or uploads a contract. */
+const callOf = (node: xdr.SorobanAuthorizedInvocation): xdr.InvokeContractArgs | null =>
+  node.function().switch().name === 'sorobanAuthorizedFunctionTypeContractFn' ? node.function().contractFn() : null;
+
+/** Why no app may have `wallet` approve these, or null when it may be asked. The website refuses the same, in the same words. */
+export function neverForAnApp(entries: xdr.SorobanAuthorizationEntry[], wallet: string): string | null {
+  for (const { node } of nodesOf(entries)) {
+    const call = callOf(node);
+    if (!call) return 'This call would deploy a contract in your name. Veil does not approve that from another app.';
+    if (addressToString(call.contractAddress()) === wallet) {
+      return 'This call would change your wallet itself (its signers or settings). Veil does not approve that from another app.';
+    }
+  }
+  return null;
+}
+
+/** What approving `entries` does: the money, and every call with the ones inside it. */
+export function describeApproved(entries: xdr.SorobanAuthorizationEntry[], passphrase: string): Pick<RequestDetails, 'moves' | 'unexplained' | 'calls'> {
+  const read = entries.map((entry) => movesIn(entry.rootInvocation(), passphrase));
+  const moves = read.flatMap((one) => one.moves ?? []);
+  const calls = nodesOf(entries).flatMap(({ depth, node }) => {
+    const call = callOf(node);
+    return call ? [{ depth, contract: addressToString(call.contractAddress()) ?? '', method: String(call.functionName()), args: call.args().map(argText) }] : [];
+  });
+  return { ...(moves.length > 0 ? { moves } : {}), ...(read.some((one) => one.unexplained) ? { unexplained: true } : {}), calls };
+}
+
+/** Names exactly what `entries` approve: another as soon as one call in them is another. */
+export const digestOf = (entries: xdr.SorobanAuthorizationEntry[]): string =>
+  hash(Buffer.from(entries.map((entry) => entry.rootInvocation().toXDR('base64')).sort().join('|'))).toString('hex');
 
 /**
  * Read the contract and function out of an `invokeHostFunction` operation.
@@ -252,7 +297,7 @@ export function describeAuthEntryXdr(xdrString: string, networkPassphrase: strin
       operationType: 'authEntry',
       contractAddress: addressToString(contractFn.contractAddress()),
       functionName: symbolToString(contractFn.functionName()),
-      ...movesIn(entry.rootInvocation(), networkPassphrase),
+      ...describeApproved([entry], networkPassphrase),
       args: contractFn.args().map(argText),
     };
   } catch {

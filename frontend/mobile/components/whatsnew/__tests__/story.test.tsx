@@ -2,6 +2,7 @@
 import { act, byId, byLabel, draw, press, SMALL, wordsOf } from '../../kit/testing';
 
 import { readyCards } from '../../../lib/whatsNew';
+import { Bars } from '../../kit';
 import { meant, Story } from '../WhatsNew';
 
 jest.mock('expo-router', () => {
@@ -27,8 +28,11 @@ jest.mock('../../home/tools', () => ({
 const cards = readyCards();
 const onClose = jest.fn();
 const onTry = jest.fn();
+const shown: ReturnType<typeof draw>[] = [];
+afterEach(() => act(() => shown.splice(0).forEach((tree) => tree.unmount())));
 const show = (phone?: typeof SMALL) => {
   const tree = draw(<Story cards={cards} animate={false} movesOnByItself={false} onClose={onClose} onTry={onTry} />, phone);
+  shown.push(tree);
   // The window of the picture gets its size from the layout, which Jest does not do.
   open(tree);
   return tree;
@@ -89,7 +93,23 @@ it('opens the real thing', () => {
   expect(onTry).toHaveBeenCalledWith(cards[1]);
 });
 
-it('says every example is test money, also when somebody uses real money', () => {
+it('shows a wallet that nobody can take for their own: no sum, and "Example" on it', () => {
+  const words = wordsOf(show());
+  expect(words).toEqual(expect.arrayContaining(['Example', '••••']));
+  expect(words.join(' ')).not.toMatch(/\d,\d{3}/);
+});
+
+it('keeps the colour of the clock on every card, whatever is drawn anew underneath', () => {
+  const clocks = (tree: ReturnType<typeof draw>) => tree.root.findAll((node) => (node.type as unknown) === 'StatusBar').map((node) => node.props.style);
+  const under = draw(<Bars on="page" />);
+  expect(clocks(under)).toHaveLength(1);
   const tree = show();
-  expect(wordsOf(tree)).toContain('Test money, no value');
+  expect(clocks(under)).toEqual([]);
+  for (const card of cards) {
+    expect(clocks(tree)).toEqual([['ink', 'page'].includes(card.on) ? 'light' : 'dark']);
+    press(tree, 'news-next');
+  }
+  act(() => tree.unmount());
+  expect(clocks(under)).toHaveLength(1);
+  act(() => under.unmount());
 });

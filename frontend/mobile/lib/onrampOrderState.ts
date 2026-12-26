@@ -1,3 +1,5 @@
+import { purchaseOutcome } from './orderStand';
+
 /**
  * Pure state-transition logic for the NGN buy (onramp) flow.
  *
@@ -43,88 +45,16 @@ export type OnrampStatusOutcome = 'done' | 'failed' | 'pending';
  */
 export const LATE_CHECK_GRACE_MS = 10 * 60_000;
 
+/** For how long an order that nobody called paid is kept after its time, and shown as over. */
+export const UNPAID_KEPT_MS = 24 * 60 * 60_000;
+
 export interface OnrampTransition {
   step: OnrampStep;
   forgetOrder: boolean;
 }
 
-const IN_PROGRESS_TOKENS = new Set([
-  'pending',
-  'processing',
-  'awaiting',
-  'queued',
-  'initiated',
-  'progress',
-]);
-
-const SUCCESS_TOKENS = new Set([
-  'complete',
-  'completed',
-  'success',
-  'succeeded',
-  'successful',
-  'delivered',
-  'settled',
-  'disbursed',
-]);
-
-const FAILURE_TOKENS = new Set([
-  'fail',
-  'failed',
-  'failure',
-  'cancel',
-  'canceled',
-  'cancelled',
-  'refund',
-  'refunded',
-  'reverse',
-  'reversed',
-  'reversal',
-  'expire',
-  'expired',
-  'timeout',
-  'timedout',
-  'rejected',
-  'declined',
-]);
-
-/**
- * Classify a provider status string using whole-word tokens rather than bare
- * substrings.
- *
- * In-progress words (`pending`, `processing`, etc.) are checked first so
- * compound statuses like `success_pending` or `refund_pending` stay in
- * progress. Whole-word matching ensures negated words like `incomplete` or
- * `unsuccessful` never match `complete` or `success` and become neither done
- * nor failed.
- */
-export function classifyOnrampStatus(status: string): OnrampStatusOutcome {
-  const tokens = status
-    .trim()
-    .toLowerCase()
-    .split(/[^a-z]+/)
-    .filter(Boolean);
-
-  if (tokens.length === 0) return 'pending';
-
-  if (tokens.some((token) => IN_PROGRESS_TOKENS.has(token))) {
-    return 'pending';
-  }
-
-  if (tokens.includes('not')) {
-    return 'pending';
-  }
-
-  if (tokens.some((token) => SUCCESS_TOKENS.has(token))) {
-    return 'done';
-  }
-
-  if (tokens.some((token) => FAILURE_TOKENS.has(token))) {
-    return 'failed';
-  }
-
-  return 'pending';
-}
+/** How an order stands, by the one reader of the server's words (lib/orderStand.ts). */
+export const classifyOnrampStatus = (status: string): OnrampStatusOutcome => purchaseOutcome(status);
 
 /** True while the screen should keep polling status and running the timer. */
 export function shouldPollOnramp(step: OnrampStep): boolean {
@@ -134,8 +64,8 @@ export function shouldPollOnramp(step: OnrampStep): boolean {
 /**
  * Whether a stored order should still be kept on launch.
  *
- * Unpaid orders are dropped as soon as `expiresAt` passes so the app never
- * restores a closed account number to pay. Orders where the user already said
+ * Unpaid orders are kept for a day after `expiresAt` and restored as over, never as one
+ * to pay: the transfer may have been sent without a word here. Orders where the user already said
  * they sent the transfer are retained even after the extra checking window
  * ends (or after a provider failure) so the user never loses their order
  * reference when closing and reopening the app; they are only cleared on
@@ -156,19 +86,19 @@ export function isOrderRetentionActive(
 
   const expMs = new Date(expiresAt).getTime();
   if (!Number.isFinite(expMs)) return false;
-  return nowMs < expMs;
+  return nowMs < expMs + UNPAID_KEPT_MS;
 }
 
 /**
  * Which step to restore a persisted order into on launch, or `null` if an
- * unpaid order is past its expiry and should be dropped.
+ * unpaid order is long past its expiry and should be dropped.
  */
 export function resolveRestoredOnrampStep(
   expiresAt: string,
   paidClaimed: boolean,
   nowMs: number = Date.now(),
   terminalStep?: OnrampTerminalStep,
-): 'pay' | 'waiting' | 'waiting_late' | 'unconfirmed' | 'failed' | null {
+): 'pay' | 'expired' | 'waiting' | 'waiting_late' | 'unconfirmed' | 'failed' | null {
   if (paidClaimed) {
     if (terminalStep === 'failed') return 'failed';
     if (terminalStep === 'unconfirmed') return 'unconfirmed';
@@ -182,7 +112,8 @@ export function resolveRestoredOnrampStep(
 
   const expMs = new Date(expiresAt).getTime();
   if (!Number.isFinite(expMs)) return null;
-  return nowMs < expMs ? 'pay' : null;
+  if (nowMs < expMs) return 'pay';
+  return nowMs < expMs + UNPAID_KEPT_MS ? 'expired' : null;
 }
 
 /** Whole seconds remaining in the post-expiry late-checking window. */
@@ -209,7 +140,7 @@ export function transitionOnTick(
 
   if (step === 'pay') {
     if (nowMs >= validExpMs) {
-      return { step: 'expired', forgetOrder: true };
+      return { step: 'expired', forgetOrder: false };
     }
     return { step: 'pay', forgetOrder: false };
   }

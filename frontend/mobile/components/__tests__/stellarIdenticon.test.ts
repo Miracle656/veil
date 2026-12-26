@@ -9,6 +9,8 @@
  * upstream package renders to a browser <canvas>, which does not exist under
  * jest, and pulling it in would test the mock rather than the maths.
  */
+import { StrKey } from '@stellar/stellar-sdk';
+
 import { __identiconForTest } from '../StellarIdenticon';
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -59,7 +61,8 @@ function refMatrix(address: string): { grid: boolean[][]; colorByte: number } {
 }
 
 const ADDRESSES = [
-  'GAE6BEVEA6IH4HLTGU3AEGZZWSLNCCWLKD4GLN2XHLXFFNFB24COWUJY',
+  // Made up: nobody has the key to it.
+  StrKey.encodeEd25519PublicKey(Buffer.from(Array.from({ length: 32 }, (_, i) => i * 7 + 3))),
   'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
   'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
   // A contract address — these appear as counterparties on swaps, and the

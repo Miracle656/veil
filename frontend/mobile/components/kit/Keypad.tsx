@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { FACE } from '../../theme/type';
@@ -24,16 +25,28 @@ export function typed(amount: string, key: Key, decimals = 7): string {
 export function Keypad({ value, onChange, decimals = 7, disabled }: { value: string; onChange: (next: string) => void; decimals?: number; disabled?: boolean }) {
   const ground = useGround();
   const { small } = useMeasures();
+  // Two fingers can be faster than the screen: a key goes on from what the last one made, drawn or not.
+  const now = useRef(value);
+  useLayoutEffect(() => {
+    now.current = value;
+  }, [value]);
+  const say = (next: string) => {
+    now.current = next;
+    onChange(next);
+  };
   return (
     <View style={styles.keys}>
-      {KEYS.map((key) => (
+      {KEYS.map((key) => key === '.' && decimals === 0 ? (
+        // Whole numbers only: no key that does nothing.
+        <View key={key} style={[styles.key, { height: small ? 48 : 58 }]} />
+      ) : (
         <Press
           key={key}
           label={key === 'delete' ? 'Delete' : key === '.' ? 'Point' : key}
           role="keyboardkey"
           disabled={disabled}
-          onPress={() => onChange(typed(value, key, decimals))}
-          onLongPress={key === 'delete' ? () => onChange('') : undefined}
+          onPress={() => say(typed(now.current, key, decimals))}
+          onLongPress={key === 'delete' ? () => say('') : undefined}
           sink={0.92}
           testID={`key-${key}`}
           style={[styles.key, { height: small ? 48 : 58 }]}

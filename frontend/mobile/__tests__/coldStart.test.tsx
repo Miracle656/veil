@@ -32,7 +32,6 @@ let mockStoreWaits: Promise<void> | null = null;
 let mockLevel = 1;
 let mockAnswers: ((result: { success: boolean; error?: string }) => void)[] = [];
 let mockInitialUrl: string | null = null;
-let mockClaimRoute: string | null = null;
 let mockLastTap: unknown = null;
 let mockUrlListener: ((event: { url: string }) => void) | null = null;
 let mockOnline = true;
@@ -72,7 +71,6 @@ jest.mock('../lib/notifiedMovements', () => ({
   notifiedMovements: () => new Set<string>(),
   saveNotifiedMovements: async () => undefined,
 }));
-jest.mock('../lib/claimFlow', () => ({ getPendingClaimResumeRoute: async () => mockClaimRoute }));
 jest.mock('../lib/connectivity', () => ({ useConnectivity: () => ({ isOnline: mockOnline }) }));
 jest.mock('../lib/walletStore', () => {
   const secure = jest.requireActual('../lib/storage');
@@ -173,7 +171,6 @@ beforeEach(async () => {
   mockLevel = 1;
   mockAnswers = [];
   mockInitialUrl = null;
-  mockClaimRoute = null;
   mockLastTap = null;
   mockOnline = true;
   drawn = [];
@@ -235,7 +232,8 @@ it('stays locked when the lock is not answered, and asks again on the button', a
 
 it.each([
   ['a payment link', 'veil://send?to=GABC&amount=5', 'send'],
-  ['a claim link', `https://app.useveilapp.xyz/claim/${CLAIM}#s=x`, 'claim'],
+  ['a money link', 'https://app.useveilapp.xyz/mt#9hb49quAnHYENiZW69YDuPR65', 'claim'],
+  ['an older money link', `https://app.useveilapp.xyz/claim/${CLAIM}#s=x`, 'claim'],
 ])('keeps %s behind the lock and then goes to it', async (_name, url, target) => {
   mockInitialUrl = url;
   await openApp();
@@ -260,15 +258,6 @@ it('keeps a tapped notification behind the lock and then opens its payment', asy
 
   await answerLock(true);
   expect(drawn[drawn.length - 1]).toBe('transactions');
-});
-
-it('keeps an interrupted claim behind the lock and then goes on with it', async () => {
-  mockClaimRoute = `/claim?id=${CLAIM}`;
-  await openApp();
-  expect(drawn).toEqual([]);
-
-  await answerLock(true);
-  expect(drawn).toEqual(['claim']);
 });
 
 it('sets a link aside that arrives while the lock is up, and goes there after it', async () => {

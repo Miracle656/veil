@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
 import { colourBarButtons } from '../../lib/nativeCover';
 import { useRolesOf, type GroundName } from './ground';
@@ -40,3 +40,25 @@ export function useLowest(on: GroundName | null, layer: number): void {
     };
   }, [on, dark, layer]);
 }
+
+/*
+ * The clock at the top is coloured by whoever said it last. What lies over a whole screen
+ * keeps it: a screen that is drawn anew underneath says nothing until that is gone.
+ */
+let holding = 0;
+const heard = new Set<() => void>();
+const listen = (f: () => void) => {
+  heard.add(f);
+  return () => void heard.delete(f);
+};
+const hold = (by: 1 | -1) => {
+  holding += by;
+  heard.forEach((f) => f());
+};
+/** For what lies over a whole screen and colours the clock itself. */
+export const useHoldClock = (): void =>
+  useEffect(() => {
+    hold(1);
+    return () => hold(-1);
+  }, []);
+export const useClockHeld = (): boolean => useSyncExternalStore(listen, () => holding > 0, () => false);

@@ -5,6 +5,7 @@ import * as Linking from 'expo-linking';
 import { linkTo } from '../../services/act';
 import { removeAddress, renameAddress, type DepositsNow } from '../../services/deposits';
 import { Button, Field, Note, Pair, Row, Sheet, SmallButton, Words, sayBriefly, short } from '../kit';
+import { Facts, GOOD_TO_KNOW } from './GoodToKnow';
 import { readList, saveList } from './listFile';
 import type { One } from './people';
 import { sum, when } from './words';
@@ -19,6 +20,7 @@ export function MoreAbout({ one, network, onClose, onChanged }: { one: One | nul
   const [name, setName] = useState('');
   const [trouble, setTrouble] = useState<string | null>(null);
   const [sure, setSure] = useState(false);
+  const [facts, setFacts] = useState(false);
   const of = useRef<string | null>(null);
   const id = one?.address.id ?? null;
   useEffect(() => {
@@ -26,6 +28,7 @@ export function MoreAbout({ one, network, onClose, onChanged }: { one: One | nul
       setName(one!.address.name);
       setTrouble(null);
       setSure(false);
+      setFacts(false);
     }
     of.current = id;
   }, [id, one]);
@@ -46,8 +49,10 @@ export function MoreAbout({ one, network, onClose, onChanged }: { one: One | nul
     sayBriefly(`${address.name} is off your list.`);
   };
   return (
-    <Sheet visible={!!one} onClose={onClose} title={sure ? `Take ${address.name} off your list?` : address.name} testID="more-about">
-      {sure ? (
+    <Sheet visible={!!one} onClose={onClose} title={facts ? GOOD_TO_KNOW : sure ? `Take ${address.name} off your list?` : address.name} testID="more-about">
+      {facts ? (
+        <Facts network={network} />
+      ) : sure ? (
         <>
           <Words style={styles.words}>The address can still be paid, and the money still comes to your spending account. Veil no longer shows it under this name.</Words>
           <Pair>
@@ -83,6 +88,7 @@ export function MoreAbout({ one, network, onClose, onChanged }: { one: One | nul
           />
           <Row first name="Take it off the list" detail="It can still be paid" onPress={() => setSure(true)} testID="remove" />
           <ListRows onChanged={onChanged} />
+          <Row name={GOOD_TO_KNOW} detail="Who sees what, and money without a name" onPress={() => setFacts(true)} testID="more-facts" />
         </>
       )}
     </Sheet>
@@ -106,7 +112,7 @@ export function ListRows({ onChanged, only }: { onChanged: () => void; /** There
   return (
     <View>
       {only ? null : <Row name="Save the list to a file" detail="The names are on this phone and nowhere else" onPress={() => void save()} testID="list-save" />}
-      <Row name="Read a saved list" detail={only ? 'Its names are back here at once' : 'What is missing here is added'} onPress={() => void read()} testID="list-read" />
+      <Row name="Read a saved list" detail={only ? 'The names are back here at once. The money does not depend on them' : 'What is missing here is added'} onPress={() => void read()} testID="list-read" />
       {said ? <Note tone={said.ok ? 'good' : 'bad'} style={styles.said} testID="list-said">{said.words}</Note> : null}
     </View>
   );

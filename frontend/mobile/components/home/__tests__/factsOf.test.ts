@@ -1,7 +1,7 @@
 import 'react-native-gesture-handler/jestSetup';
 
 import { closed } from '../../../services/open';
-import { factsOf, TEST_ONLY } from '../useFacts';
+import { factsOf, NOT_YET, TEST_ONLY } from '../useFacts';
 
 // The screens of the tools are not needed to know what stands on their strips.
 jest.mock('../tools', () => ({
@@ -26,6 +26,9 @@ it('puts dots with the eye closed where there is something, and keeps the fixed 
   expect(factsOf(now, on('testnet'), true)).toEqual({ perps: 'Up to 10x', yield: '••', 'cross-chain': '9 chains', 'agent-limits': '••', pools: undefined });
 });
 
-it('promises nothing with real money that works with test money only', () => {
-  expect(factsOf(now, on('mainnet'), false)).toEqual({ perps: TEST_ONLY, yield: '4.00 USDC lent out', 'cross-chain': TEST_ONLY, 'agent-limits': TEST_ONLY, pools: undefined });
+it('says with real money what is true of it', () => {
+  const real = { chains: ['Base'], lends: false };
+  expect(factsOf({ ...now, real }, on('mainnet'), false)).toEqual({ perps: TEST_ONLY, yield: '4.00 USDC lent out', 'cross-chain': 'From Base', 'agent-limits': TEST_ONLY, pools: undefined });
+  // Nothing lent, and Veil's server did not say which chains are open.
+  expect(factsOf({ real: { chains: undefined, lends: false } }, on('mainnet'), true)).toEqual({ perps: TEST_ONLY, yield: NOT_YET, 'cross-chain': undefined, 'agent-limits': TEST_ONLY, pools: undefined });
 });

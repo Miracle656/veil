@@ -9,9 +9,7 @@ import { Keypair, StrKey } from '@stellar/stellar-sdk'
 import { encodeMuxedContract } from '@veil/muxed-contract'
 
 import { depositAssets, payLink, type DepositAddress } from '../depositAddresses'
-import { depositsAreOpen } from '../depositAddresses'
-import { readDepositsTry, stopDepositsTry } from '../depositsOpen'
-import { CONTRACT_KIND_CLOSED, DEPOSITS_CLOSED, asDepositAsset, behindAddress, issuerOf, payPath, readDeposit, readHandOver, sendPath, type DepositRequest } from '../depositToPay'
+import { CONTRACT_KIND_CLOSED, asDepositAsset, behindAddress, issuerOf, payPath, readDeposit, readHandOver, sendPath, type DepositRequest } from '../depositToPay'
 import { encodeSpendingAddress } from '../spendingAddress'
 import { isReturnable } from '../unlockReturn'
 
@@ -67,7 +65,7 @@ describe('what is typed, pasted or scanned', () => {
 
   // Breaks: a deposit address is paid with real money.
   it('says on mainnet that it cannot be paid, and still reads a link for the test network, to offer the switch', () => {
-    expect(readDeposit(W, 'mainnet')).toEqual({ ok: false, reason: DEPOSITS_CLOSED })
+    expect(readDeposit(W, 'mainnet')).toEqual({ ok: false, reason: CONTRACT_KIND_CLOSED })
     expect(readDeposit(link('n=testnet&asset=XLM&amount=5'), 'mainnet')).toMatchObject({ ok: true, network: 'testnet' })
   })
 })
@@ -103,7 +101,7 @@ describe('what another page hands over', () => {
 
   it('takes the wallet’s own network when it names none, and never mainnet', () => {
     expect(readHandOver(new URLSearchParams({ to: W, asset: 'XLM', amount: '5' }))).toMatchObject({ ok: true, network: 'testnet' })
-    expect(readHandOver(new URLSearchParams({ to: W, asset: 'XLM', amount: '5' }), 'mainnet')).toEqual({ ok: false, reason: DEPOSITS_CLOSED })
+    expect(readHandOver(new URLSearchParams({ to: W, asset: 'XLM', amount: '5' }), 'mainnet')).toMatchObject({ ok: false, reason: expect.stringContaining('Do not pay it') })
     expect(readHandOver(new URLSearchParams({ to: W, n: 'mainnet' }), 'mainnet')).toMatchObject({ ok: false })
   })
 
@@ -147,7 +145,6 @@ describe('an address on an ordinary account (M…)', () => {
   const ACCOUNT = Keypair.random().publicKey()
   const M = encodeSpendingAddress(ACCOUNT, '12345678901234567891')
   const mLink = (query: string) => `${SITE}/pay/${M}?${query}`
-  afterEach(stopDepositsTry)
 
   it('is taken bare on both networks by everybody, and asks for nothing', () => {
     for (const network of ['testnet', 'mainnet'] as const) {
@@ -166,12 +163,9 @@ describe('an address on an ordinary account (M…)', () => {
     expect(isReturnable(sendPath(request))).toBe(true)
   })
 
-  // Breaks: a deposit link is paid with real money by somebody who is not in the trial.
-  it('in a pay link for mainnet is for the trial alone, where the other kind is closed', () => {
-    expect(readDeposit(mLink('n=mainnet&asset=XLM&amount=5'), 'mainnet')).toMatchObject({ ok: false })
-    readDepositsTry('?try=mainnet')
-    expect(depositsAreOpen('mainnet')).toBe(true)
+  it('in a pay link for mainnet is paid there, where the other kind is closed', () => {
     expect(readDeposit(mLink('n=mainnet&asset=XLM&amount=5'), 'mainnet')).toMatchObject({ ok: true, network: 'mainnet', address: M })
+    expect(readDeposit(link('n=mainnet&asset=XLM&amount=5'), 'mainnet')).toMatchObject({ ok: false, reason: expect.stringMatching(/starts with W works on the test network only.*Do not pay it/) })
     expect(readDeposit(W, 'mainnet')).toEqual({ ok: false, reason: CONTRACT_KIND_CLOSED })
   })
 

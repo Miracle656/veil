@@ -390,9 +390,8 @@ Earn. **Taking money out is always open**: it never asks that line.
 
 A change to the line reaches every page loaded after it is published. It does not
 reach everybody at once: a page that is already open keeps the line it was loaded
-with until it is loaded again. A browser that has visited `/yield?try=mainnet` can
-put money in whatever the line says. If the line is ever true, that link changes
-nothing you see; the browser only remembers it.
+with until it is loaded again. A browser that asked to try it can put money in
+whatever the line says.
 
 ### Tried with real money
 

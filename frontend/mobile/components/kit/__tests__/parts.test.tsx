@@ -19,7 +19,7 @@ jest.mock('expo-router', () => {
 });
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
 jest.mock('../../../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 jest.mock('../../../hooks/useNetwork', () => ({ useNetwork: () => ({ networkName: mockNetwork }) }));
 jest.mock('../../../hooks/useTheme', () => ({ useTheme: () => ({ isDark: true }) }));
@@ -200,6 +200,12 @@ describe('small parts', () => {
     const change = jest.fn();
     press(draw(<Keypad value="2" onChange={change} />), 'Delete');
     expect(change).toHaveBeenCalledWith('');
+  });
+  it('a keypad keeps every digit of somebody who types faster than the screen draws', () => {
+    const change = jest.fn();
+    const tree = draw(<Keypad value="" onChange={change} />);
+    for (const key of ['2', '5', '0']) press(tree, key);
+    expect(change).toHaveBeenLastCalledWith('250');
   });
   it('a row is one stop for TalkBack', () => {
     const tree = draw(<Row name="Kemi paid you" detail="Her own deposit address" sum="+5" unit="XLM" onPress={jest.fn()} />);

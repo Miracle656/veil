@@ -30,17 +30,17 @@ export const NIN_FAILURES: Record<string, NinFailure> = {
   },
   nin_already_used: {
     title: 'This NIN is already verified elsewhere',
-    body: 'A NIN can only ever verify one account, and this one is bound to a different reference — most likely from an earlier wallet. Retrying here cannot reach it; send the reference below to support and they can re-bind it.',
+    body: 'A NIN can only ever verify one account, and this one is bound to a different reference, most likely from an earlier wallet. Retrying here cannot reach it. Send the reference below to support and they can re-bind it.',
     terminal: true,
   },
   nin_verification_failed: {
-    title: "That NIN didn't verify",
-    body: 'The number was checked and came back unverified. Only the number is checked, so your name makes no difference — compare the 11 digits against your NIN slip and try again.',
+    title: 'That NIN did not verify',
+    body: 'The number was checked and came back unverified. Only the number is checked, so your name makes no difference. Compare the 11 digits with your NIN slip and try again.',
     terminal: false,
   },
   kyc_provider_error: {
     title: 'The identity service is having trouble',
-    body: 'This is their side, not your number. Nothing was used up — wait a minute and try the same NIN again.',
+    body: 'This is their side, not your number. Nothing was used up. Wait a minute and try the same NIN again.',
     terminal: false,
   },
   kyc_internal_error: {

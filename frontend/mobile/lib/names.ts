@@ -22,6 +22,7 @@
 import { nativeToScVal, xdr } from '@stellar/stellar-sdk';
 
 import { invokeAsWallet, simulateRead } from './contractInvoke';
+import type { OnSending } from './sendPayment';
 import { namesContractId, usdcContractId } from './veilIans';
 
 export const SUFFIX = '*useveilapp.xyz';
@@ -156,10 +157,12 @@ export async function registerName(
   walletAddress: string,
   name: string,
   years: number,
+  /** Told the hash and its last moment just before it is sent. */
+  onSending?: OnSending,
 ): Promise<string> {
   const id = namesContractId();
   if (!id) throw new Error('Veil names are not available on this network.');
-  return invokeAsWallet(id, 'register', [addr(walletAddress), str(name), u32(years)]);
+  return invokeAsWallet(id, 'register', [addr(walletAddress), str(name), u32(years)], onSending);
 }
 
 /**

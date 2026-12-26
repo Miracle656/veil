@@ -382,7 +382,8 @@ const needed = (fee: bigint) => (fee > 10_000_000n ? (fee + 9_999_999n) / 10_000
  */
 export async function payDepositAddress({ network, address, key, asset, amount, known, onSending }: DepositPayment): Promise<string> {
   const { passphrase: expected, name, asksFees, realMoney } = DEPOSIT_NETWORKS[network]
-  if (!depositsAreOpen(network) || NETWORKS[network].networkPassphrase !== expected) throw new Error(DEPOSITS_CLOSED)
+  if (!depositsAreOpen(network)) throw new Error(DEPOSITS_CLOSED)
+  if (NETWORKS[network].networkPassphrase !== expected) throw new Error(ANOTHER_NETWORK)
   if (!contractAddressesWork(network)) throw new Error(`${CONTRACT_KIND_CLOSED} Nothing was paid.`)
   const tooMuch = tooMuchAtOnce(network, asset, amount)
   if (tooMuch) throw new Error(`${tooMuch} Nothing was paid.`)
@@ -397,7 +398,7 @@ export async function payDepositAddress({ network, address, key, asset, amount, 
     // Without them it bids what the wallet always does.
     asksFees ? (question(network, 'getFeeStats', {}).catch(() => null) as Promise<FeeStats | null>) : null,
   ]).then((answers) => { if (!answers[0]) throw noAnswer(); return answers }).catch(() => { throw noAnswer() })
-  if (passphrase !== expected) throw new Error(realMoney ? ANOTHER_NETWORK : DEPOSITS_CLOSED)
+  if (passphrase !== expected) throw new Error(ANOTHER_NETWORK)
   if (payee !== null && payee !== 'ready') throw new Error(`${CANNOT_PAY[payee]} Nothing was paid.`)
   if (!entry) throw new Error(realMoney ? 'Your spending account has no XLM yet, and it needs a little for the fee. Nothing was paid. Add some XLM to it first.' : EMPTY_TEST_WALLET_MESSAGE)
 

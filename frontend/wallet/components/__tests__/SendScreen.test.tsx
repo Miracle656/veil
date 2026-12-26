@@ -3,7 +3,7 @@ import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Account, Keypair, xdr, type Operation, type Transaction } from '@stellar/stellar-sdk'
 
 jest.mock('next/navigation', () => {
@@ -33,9 +33,13 @@ jest.mock('@stellar/stellar-sdk', () => {
   }
 })
 
+const mockNote = jest.fn()
+jest.mock('../../lib/nairaOrders', () => ({ noteCashOutPaid: (...paid: unknown[]) => mockNote(...paid) }))
+
 import SendPage from '../../app/send/page'
 import { USDC_TESTNET_ISSUER } from '../../lib/assets'
 import { forgetHome, homeOf, updateHome } from '../../lib/homeSnapshot'
+import { settlePaid } from '../../lib/depositsPaid'
 import { fetchPlatformFee, type PlatformFee } from '../../lib/platformFee'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 
@@ -48,6 +52,7 @@ const usdc = { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer:
 const xlm = { asset_type: 'native', balance: '50.0000000', selling_liabilities: '0', buying_liabilities: '0' }
 
 beforeEach(() => {
+  mockNote.mockClear()
   localStorage.clear()
   sessionStorage.clear()
   window.history.replaceState(null, '', '/send')
@@ -174,6 +179,8 @@ describe('Send', () => {
     await heading('Sent')
     expect(paid()).toEqual([[12.5, 'USDC', SHOP], [0.0625, 'USDC', VEIL]])
     expect(askFee).toHaveBeenCalledTimes(1)
+    // A cash-out that this address belongs to knows its payment.
+    expect(mockNote).toHaveBeenCalledWith(SHOP, 'ab'.repeat(32))
   })
 
   it('says nothing of a fee when there is none', async () => {
@@ -286,6 +293,28 @@ describe('a payment filled in from a link', () => {
     expect(screen.queryByRole('button', { name: /again|Confirm|Review/ })).toBeNull()
     const sent = horizon.submitTransaction.mock.calls[0][0] as Transaction
     expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(sent.hash().toString('hex'))
+  })
+
+  it('is kept when the page is closed, and that address is not paid again before it is known what became of it', async () => {
+    horizon.submitTransaction.mockRejectedValueOnce(new Error('Network Error'))
+    await confirm(request())
+    await heading('Sent, not confirmed yet')
+    const hash = (horizon.submitTransaction.mock.calls[0][0] as Transaction).hash().toString('hex')
+    cleanup()
+
+    await openSend(request())
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+    fireEvent.click(button(/^Review/))
+    await screen.findByText(/^You sent 5 USDC to this address a moment ago, and it is not confirmed yet/)
+    expect(button('Confirm & sign').disabled).toBe(true)
+
+    expect(mockNote).not.toHaveBeenCalled()
+    act(() => settlePaid(hash, 'landed'))
+    expect(mockNote).toHaveBeenCalledWith(SHOP, hash)
+    await waitFor(() => expect(button('Confirm & sign').disabled).toBe(false))
+    fireEvent.click(button('Confirm & sign'))
+    await heading('Sent')
+    expect(horizon.submitTransaction).toHaveBeenCalledTimes(2)
   })
 
   it('is still on the screen, to try again, when Stellar refused it', async () => {

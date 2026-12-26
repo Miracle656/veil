@@ -3,9 +3,9 @@
  *
  * Subscribes to the module-level activity feed store and fires a local
  * notification whenever a *new* incoming transfer (or, optionally, a
- * completed outgoing transaction) appears. "New" is defined as an id that
- * was not present in the previous snapshot — so the initial hydration never
- * triggers a notification, only fresh poll results do.
+ * completed outgoing transaction) appears. "New" is what came after the line that
+ * lib/newPayments.ts draws for each wallet, and was not told about yet — so a
+ * wallet's past never triggers a notification, only what comes in later does.
  *
  * Mount once at the app root alongside the other gate components.
  */
@@ -20,7 +20,9 @@ import { useRouter, useSegments } from 'expo-router';
 
 import { isLockDue } from '../lib/lockReturn';
 import { fireTransferNotification, routeForNotificationResponse } from '../lib/notifications';
+import { isVeilFee } from '../lib/platformFee';
 import { rememberNotifiedEvent } from '../lib/notifiedEvents';
+import { newsSince } from '../lib/newPayments';
 import { loadNotifiedMovements, notifiedMovements, saveNotifiedMovements } from '../lib/notifiedMovements';
 import { consumePendingRoute, hasPendingRoute, setPendingRoute } from '../lib/pendingRoute';
 import { noteBusy } from '../lib/whatsNew';
@@ -39,13 +41,6 @@ import { noteBusy } from '../lib/whatsNew';
  * announced while the app was closed is not announced again on opening.
  */
 const seenIds = notifiedMovements();
-
-/**
- * Whether the very first snapshot has been received. The initial hydration
- * (fetching existing history) must not fire notifications — only subsequent
- * poll updates should.
- */
-let initialised = false;
 
 /**
  * The notification whose tap was handled last. On a cold start one tap can be
@@ -69,14 +64,16 @@ let handledNotification: string | null = null;
 const NOTIFICATIONS_SUPPORTED = Platform.OS !== 'web';
 
 /**
- * Process a post-initialisation activity snapshot: mark every unseen movement
- * as seen and fire a transfer notification for non-dust incoming/outgoing rows.
+ * Mark every unseen movement that came after `since` as seen, and fire a transfer
+ * notification for the non-dust incoming and outgoing ones.
  *
  * Exported for unit tests so the foreground notification path can be verified
  * directly without a React renderer.
  */
-export function processNotificationSnapshot(records: TxRecord[], seen: Set<string>): void {
+export function processNotificationSnapshot(records: TxRecord[], seen: Set<string>, since = 0): void {
   for (const tx of records) {
+    // The wallet's past: a page of older payments, or a wallet that is new to this phone.
+    if (tx.timestamp <= since) continue;
     const key = movementKey(tx);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -87,6 +84,9 @@ export function processNotificationSnapshot(records: TxRecord[], seen: Set<strin
 
     // Into or out of a pool: the person did it themselves, nobody paid them.
     if (tx.pool) continue;
+
+    // Veil's fee went with something that is told about already.
+    if (isVeilFee(tx)) continue;
 
     if (tx.type === 'received' || tx.type === 'sent') rememberNotifiedEvent(tx.id, key);
 
@@ -114,7 +114,6 @@ export function useNotifications(): void {
   const router = useRouter();
   const segments = useSegments();
   const seenRef = useRef(seenIds);
-  const initRef = useRef(initialised);
   // Counts the moments at which a waiting tap may be able to travel.
   const [travelCheck, setTravelCheck] = useState(0);
 
@@ -194,37 +193,17 @@ export function useNotifications(): void {
     let cancelled = false;
     let unsubscribe: (() => void) | undefined;
 
-    // Nothing may be judged new until the stored set is back. Subscribing first
-    // would hand us the whole history with an empty set to compare it against,
-    // which is the flood this exists to prevent.
-    void loadNotifiedMovements().then((stored) => {
-      if (cancelled) return;
-      if (stored) {
-        // A stored set means we already know what the user has been told about,
-        // so the next snapshot is judged, not swallowed.
-        initRef.current = true;
-        initialised = true;
-      }
-      unsubscribe = subscribeActivityFeed(onSnapshot);
+    // Nothing may be judged new until what is stored is back. Subscribing first
+    // would hand us the whole history with an empty set to compare it against.
+    void loadNotifiedMovements().then(() => {
+      if (!cancelled) unsubscribe = subscribeActivityFeed(onSnapshot);
     });
 
     function onSnapshot(records: TxRecord[]) {
-      if (!initRef.current) {
-        // Fresh install. Seed from the first snapshot that actually carries
-        // something: an empty one says nothing about what the user has seen,
-        // and treating it as the seed is what let the history through.
-        if (records.length === 0) return;
-        for (const r of records) seenRef.current.add(movementKey(r));
-        initRef.current = true;
-        // Write through to the module-level flag as well. `useRef` copied the
-        // value at first render, so without this the hook re-seeds on every
-        // remount — and a transfer landing during one would be swallowed.
-        initialised = true;
-        void saveNotifiedMovements();
-        return;
-      }
-
-      processNotificationSnapshot(records, seenRef.current);
+      const since = newsSince();
+      // Nothing is known of this wallet's past yet: its first whole page says what is news.
+      if (since === null || records.length === 0) return;
+      processNotificationSnapshot(records, seenRef.current, since);
     }
 
     return () => {

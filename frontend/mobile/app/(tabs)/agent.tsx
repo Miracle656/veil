@@ -2,14 +2,13 @@ import '../../lib/polyfills';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import type Animated from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 
 import { AgentAnswer, type Turn } from '../../components/agent/AgentAnswer';
 import { EXAMPLES, NOT_SEEN_ON_TESTNET } from '../../components/agent/handOff';
 import { hasKey, leftToday, useKept, useVisitRead } from '../../components/agent/visit';
-import { Block, Field, Head, Icon, Press, Reading, Screen, Shape, TAB_BAR, TextLink, useGround, useInFront, useMeasures, Words } from '../../components/kit';
+import { Block, Field, Head, Icon, Press, Reading, Screen, Shape, TAB_BAR, TextLink, useGround, useInFront, useKeyboardRoom, useMeasures, Words } from '../../components/kit';
 import { useContacts } from '../../hooks/useContacts';
 import { useNetwork } from '../../hooks/useNetwork';
 import { useReduceMotion } from '../../hooks/useReduceMotion';
@@ -203,10 +202,7 @@ function Go({ off, onPress }: { off: boolean; onPress: () => void }) {
 
 /** The bar with the four places lies over the foot. While the keyboard is up, the bar is gone and so is its room. */
 function AboveTheBar() {
-  const { height } = useReanimatedKeyboardAnimation();
-  const { bottom } = useMeasures();
-  const room = useAnimatedStyle(() => ({ height: Math.max(0, TAB_BAR - 2 - Math.max(0, -height.value - bottom)) }));
-  return <Animated.View style={room} />;
+  return <View style={{ height: Math.max(0, TAB_BAR - 2 - useKeyboardRoom()) }} />;
 }
 
 const styles = StyleSheet.create({

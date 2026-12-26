@@ -11,6 +11,7 @@ import {
 } from '@stellar/stellar-sdk'
 import type { FeeBumpTransaction, Transaction } from '@stellar/stellar-sdk'
 import type { WebAuthnSignature } from '@veil/sdk'
+import { onlyWhatWasAsked } from './askedFor'
 import { inclusionFee } from './fees'
 import { assembleCall, signCall } from '@veil/testnet-fees'
 import { failedOnLedger, notSent, refused } from './txFailed'
@@ -301,6 +302,7 @@ export async function cancelPendingRecovery(params: {
 
   const successSim = sim as SorobanRpc.Api.SimulateTransactionSuccessResponse
   const authEntries = successSim.result?.auth
+  onlyWhatWasAsked(authEntries ?? [], tx, walletAddress)
   if (authEntries) {
     const networkIdBytes = new Uint8Array(
       await crypto.subtle.digest('SHA-256', new TextEncoder().encode(networkPassphrase)),

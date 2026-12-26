@@ -2,8 +2,8 @@
 /**
  * Veil mainnet usage stats: wallets, deployments, transactions, balances.
  *
- *   node scripts/veil-mainnet-stats.mjs
- *   FUNDERS=GAE6...,GXYZ... SEEDS=GABC... JSON_OUT=stats.json node scripts/veil-mainnet-stats.mjs
+ *   node scripts/veil-mainnet-stats.mjs GFUNDER... [GFUNDER2...]
+ *   FUNDERS=GFUNDER...,GXYZ... SEEDS=GABC... JSON_OUT=stats.json node scripts/veil-mainnet-stats.mjs
  *
  * Needs @stellar/stellar-sdk resolvable (e.g. run with
  * NODE_PATH=frontend/mobile/node_modules).
@@ -36,12 +36,19 @@ const EXPERT = 'https://api.stellar.expert/explorer/public';
 const RPC_URL = process.env.RPC_URL ?? 'https://app.useveilapp.xyz/api/rpc/mainnet';
 const USDC = new Asset('USDC', 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN');
 
-// The community funder that created tester spending accounts. Add others via FUNDERS.
-const DEFAULT_FUNDERS = ['GAE6BEVEA6IH4HLTGU3AEGZZWSLNCCWLKD4GLN2XHLXFFNFB24COWUJY'];
-
 const list = (v) => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-const FUNDERS = list(process.env.FUNDERS).length ? list(process.env.FUNDERS) : DEFAULT_FUNDERS;
+// The accounts that opened spending accounts for people. Whose they are is not written down here.
+const FUNDERS = process.argv.length > 2 ? process.argv.slice(2).flatMap(list) : list(process.env.FUNDERS);
 const SEEDS = list(process.env.SEEDS);
+if (!FUNDERS.length && !SEEDS.length) {
+  console.error('Name the accounts that funded the wallets: node scripts/veil-mainnet-stats.mjs GFUNDER..., or FUNDERS=GFUNDER...,GOTHER... in front. SEEDS=G... adds single spending accounts.');
+  process.exit(1);
+}
+const wrong = [...FUNDERS, ...SEEDS].find((address) => !StrKey.isValidEd25519PublicKey(address));
+if (wrong) {
+  console.error(`"${wrong}" is not a Stellar account address. It begins with G and has 56 characters.`);
+  process.exit(1);
+}
 
 const horizon = new Horizon.Server(HORIZON_URL);
 const soroban = new rpc.Server(RPC_URL);

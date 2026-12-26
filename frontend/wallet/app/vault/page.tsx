@@ -10,6 +10,8 @@ import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { beginTx, endTx } from '@/lib/txState'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
+import { TxLink } from '@/components/ui/Job'
 import {
   cancelVaultWithdrawal,
   deployAndInitializeVault,
@@ -77,6 +79,8 @@ export default function VaultPage() {
   const [loading, setLoading] = useState(false)
   const [action, setAction] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** The hash of one that was sent and not confirmed. */
+  const [doubt, setDoubt] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1_000))
 
@@ -155,6 +159,7 @@ export default function VaultPage() {
     setAction(name)
     setError(null)
     setNotice(null)
+    setDoubt(null)
     try {
       if (ownerAction) await confirmOwnerAction()
       const hash = await operation()
@@ -166,6 +171,11 @@ export default function VaultPage() {
       if (isPasskeyCancellation(cause)) {
         setError(null)
         return false
+      }
+      // It may have gone through: the link says so, and what the vault holds is read again.
+      if (cause instanceof UnconfirmedTransactionError) {
+        setDoubt(cause.hash)
+        void loadDetails()
       }
       const message = cause instanceof PasskeyCeremonyError ? cause.message : cause instanceof Error ? cause.message : String(cause)
       setError(message)
@@ -271,7 +281,7 @@ export default function VaultPage() {
         </div>
 
         {error && (
-          <div style={errorStyle}>{error}</div>
+          <div style={errorStyle}>{error}{doubt && <p style={{ marginTop: '0.5rem' }}><TxLink hash={doubt} /></p>}</div>
         )}
         {notice && (
           <div style={noticeStyle}>{notice}</div>

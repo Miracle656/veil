@@ -21,6 +21,8 @@ import {
   type BillOrder,
   type NairaCoin,
 } from './onramp';
+import { purchaseOutcome } from './orderStand';
+import type { PlatformFee } from './platformFee';
 import { spendAsset } from './spendAsset';
 
 export type BillStep = 'form' | 'confirm' | 'paying' | 'done' | 'failed' | 'unconfirmed';
@@ -97,25 +99,8 @@ export function canContinueBillForm(params: {
   return params.customerValid && params.amountNgn > 0 && params.rateState === 'ready';
 }
 
-/**
- * Map a `getBillStatus` status string to the bill flow's terminal state, or
- * `'pending'` while the vend is still in flight.
- *
- * `settled` and `disbursed` are in the success list because they are the words
- * Linq actually ends a vend with. Without them a delivered, paid-for top-up
- * classified as `pending` and the screen waited for it forever. wraith now
- * appends "(completed)" for installed apps that predate this
- * (`billStatusForClients`), but a client that can read the provider's own word
- * should not need the translation.
- */
-export function classifyBillPollStatus(status: string): 'done' | 'failed' | 'pending' {
-  // Checked before the success test: "settlement_pending" and "refund_pending"
-  // both contain a terminal word and are not terminal.
-  if (/pending|processing|awaiting|queued|initiated|progress/i.test(status)) return 'pending';
-  if (/complete|success|delivered|settled|disbursed/i.test(status)) return 'done';
-  if (/fail|refund|revers|cancel|expire|timeout/i.test(status)) return 'failed';
-  return 'pending';
-}
+/** How a bill stands, by the one reader of the server's words (lib/orderStand.ts). */
+export const classifyBillPollStatus = purchaseOutcome;
 
 /**
  * Reserve the bill order first, then spend the locked crypto amount to the
@@ -136,6 +121,8 @@ export async function executeBillPayment(params: {
   coin: NairaCoin;
   refundAddress: string;
   deploy: DeployFn;
+  /** The Veil fee that was shown, and null when none was. */
+  veilFee: PlatformFee | null;
   onOrderReserved?: (order: BillOrder, amountStableCoin: number) => void;
   onBeforePasskey?: () => void;
   onAfterPasskey?: () => void;
@@ -166,6 +153,7 @@ export async function executeBillPayment(params: {
     amount: String(amountStableCoin),
     ...(issuer ? { asset: { code: 'USDC', issuer } } : {}),
     deploy: params.deploy,
+    veilFee: params.veilFee,
   });
   params.onAfterPasskey?.();
 

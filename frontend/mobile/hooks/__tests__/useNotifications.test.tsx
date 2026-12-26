@@ -33,6 +33,7 @@ jest.mock('../../lib/activityFeed', () => ({
 import { processNotificationSnapshot } from '../useNotifications';
 import type { TxRecord } from '../../lib/activityFeed';
 import { movementOfEvent } from '../../lib/notifiedEvents';
+import { VEIL_FEE_ACCOUNT } from '../../lib/platformFee';
 
 const tx = (overrides: Partial<TxRecord> = {}): TxRecord => ({
   id: 'op-1',
@@ -105,3 +106,10 @@ it.each(['received', 'sent'] as const)(
     expect(mockSave).toHaveBeenCalledTimes(1);
   },
 );
+
+it('says nothing of the fee that went to Veil beside a payment', () => {
+  const seen = new Set<string>(['seed-tx']);
+  processNotificationSnapshot([tx({ type: 'sent' }), tx({ id: 'op-fee', type: 'sent', amount: '0.15', counterparty: VEIL_FEE_ACCOUNT })], seen);
+  expect(mockFire).toHaveBeenCalledTimes(1);
+  expect(mockFire).toHaveBeenCalledWith({ type: 'sent', eventId: 'op-1' });
+});

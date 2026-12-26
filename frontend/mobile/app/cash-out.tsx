@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Keyboard, StyleSheet, View, type ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import { BankMark } from '../components/BankMark';
-import { Address, Block, Button, Field, Figure, Hairline, Head, Icon, Line, Note, Row, Screen, Sheet, SmallButton, TextLink, useMeasures, Words } from '../components/kit';
-import { clock, coins, copy, naira, Rate, RealMoneyOnly, State, TypedNaira } from '../components/naira/parts';
+import { Address, Block, Button, Field, Hairline, Head, Icon, Keypad, Line, Note, Row, Screen, Sheet, TextLink, Words } from '../components/kit';
+import { when } from '../components/money/words';
+import { clock, coins, copy, feeWords, KeyedNaira, naira, Rate, RealMoneyOnly, State, StepFigure } from '../components/naira/parts';
 import { useBack } from '../components/naira/useBack';
 import { SavedRecipients, SaveRecipientSwitch } from '../components/SavedRecipients';
 import { useWallet } from '../components/WalletProvider';
@@ -23,11 +24,9 @@ import {
   getOfframpRate,
   type OfframpCoin,
   getOrderStatus,
-  isFailure,
   OfframpOrderUnreadable,
   activeOrder,
   forgetActiveOrder,
-  isTerminal,
   rememberActiveOrder,
   rememberDepositAddress,
   verifyBankAccount,
@@ -39,16 +38,24 @@ import { getWalletAddress } from '../lib/walletStore';
 import { loadHoldings, type Holding } from '../lib/holdings';
 import { errorMessage } from '../lib/errorMessage';
 import {
+  CASH_OUT_ORDER_TTL_SECONDS,
   CASH_OUT_POLL_ERROR_NOTICE_AFTER,
+  cashOutStand,
+  hasUsdc,
+  isCashOutOver,
   isOrderExpired,
+  isPaidFor,
   orderSecondsLeft,
   payDisabledReason,
+  type CashOutStand,
 } from '../lib/cashOutOrderState';
 import { NotEnoughToSend, orderNoted, paidOnLedger, payOrder, previewSpendFee, settleOrder } from '../services/orderPay';
 import { consumeCashOutHandoff } from '../lib/cashOutHandoff';
-import { saveNairaOrder } from '../lib/nairaOrders';
+import { getNairaOrder, saveNairaOrder, updateNairaOrder, wentIn } from '../lib/nairaOrders';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import type { PlatformFee } from '../lib/platformFee';
+import { withTimeLimit } from '../shared/lib/txUnconfirmed';
+
 /** Circle's USDC on mainnet — the only asset Linq's Stellar leg credits. */
 const USDC_MAINNET_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 
@@ -69,27 +76,55 @@ type Step = 'amount' | 'bank' | 'review' | 'deposit' | 'done';
 
 const POLL_MS = 6_000;
 
+/** An end that is read this soon after the answer before it is told as of now. */
+const JUST_NOW_MS = 60_000;
+
+const newKey = () => `veil_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+/** The fee is shown before it is signed. When nobody says what it is in this time, there is none. */
+const FEE_LIMIT_MS = 10_000;
+
 /**
- * Linq's status strings in the user's terms.
+ * How an order that waits, moves or stopped half way is told. What has only begun is
+ * told as begun, and nothing is called paid out here.
  *
- * Theirs describe their own internals — "processing: wallet worker on it.."
- * sounds like work is happening TO the order when it means they are waiting
- * for a deposit that only the user can make. Left as-is, the screen tells
- * someone to stand by at the exact moment they need to act.
+ * `paid`: the USDC went into it, from here or from another wallet.
  */
-function describeStatus(status: string): string {
-  const s = status.toLowerCase();
-  if (s.includes('wallet worker') || s === 'initiated') return 'Waiting for your USDC to come in.';
-  if (s.includes('bank queue')) return 'Your USDC is there. The naira goes to the bank now.';
-  if (s.includes('disbursed')) return 'The naira is on its way into the account.';
-  if (s.includes('settled')) return 'The naira is in the account.';
-  // Before `failed`: the backend sends a refund as "refunded (failed)" so older
-  // builds can finish the order, and a refund is not the same as a failed payout.
-  if (s.includes('refund')) return 'Your USDC was sent back to your spending account.';
-  if (s.includes('timeout') || s.includes('expire')) return 'No USDC came in time, so the order is over.';
-  if (s.includes('cancel') || s.includes('revers')) return 'It was cancelled. USDC that came in is sent back.';
-  if (s.includes('failed')) return 'The bank did not take it.';
-  return 'It is under way.';
+function tell(stand: CashOutStand, paid: boolean): { heading: string; words: string } {
+  switch (stand) {
+    case 'waiting':
+      return paid
+        ? { heading: 'On its way', words: 'Your USDC is sent. The naira go to the bank next.' }
+        : { heading: 'Pay this now', words: 'Waiting for your USDC to come in.' };
+    case 'bank':
+      return { heading: 'On its way', words: 'Your USDC is there. The naira go to the bank now.' };
+    case 'sent':
+      return { heading: 'On its way to the bank', words: 'The bank was told to pay. Veil does not know yet that the naira are in the account.' };
+    case 'returning':
+      return { heading: 'On its way back', words: 'Your USDC is being sent back.' };
+    case 'cancelling':
+      return { heading: 'Being cancelled', words: paid ? 'The order is being cancelled. Your USDC is not back yet.' : 'The order is being cancelled. Do not pay it any more.' };
+    case 'failed':
+      return { heading: 'The payout failed', words: paid ? UNKNOWN_END : NOT_FROM_HERE };
+    case 'cancelled':
+    case 'expired':
+      return { heading: 'It was not paid out', words: paid ? UNKNOWN_END : NOT_FROM_HERE };
+    case 'unknown':
+      return { heading: 'Not clear yet', words: paid ? 'Your USDC was sent. Veil does not understand how the order stands, and keeps asking.' : 'Veil does not understand how this order stands, so it offers no payment. It keeps asking.' };
+    default:
+      return { heading: 'On its way', words: 'It is under way.' };
+  }
+}
+const UNKNOWN_END = 'Your USDC was sent. Veil does not know yet what became of it, and keeps asking.';
+const NOT_FROM_HERE = 'No USDC left this wallet for it.';
+
+/** What there is to do while one waits. No time is promised, because nobody gives one. */
+function meanwhile(stand: CashOutStand): string[] {
+  if (stand === 'returning' || stand === 'cancelling') {
+    return ['You can close the app. Activity shows how it stands, under “In naira”, and the USDC when it is back.', 'Do not pay this order again.'];
+  }
+  if (!ON_THE_WAY.includes(stand)) return ['You can close the app. Activity shows how it stands, under “In naira”. Look also at the messages of your bank.'];
+  return ['You can close the app. It goes on by itself, and Activity shows how it stands, under “In naira”.', 'If it takes long, look first at the messages of your bank. Do not pay this order again.'];
 }
 
 /**
@@ -104,9 +139,9 @@ const CASH_OUT_COIN: OfframpCoin = 'usdc';
 
 export default function CashOutScreen() {
   const router = useRouter();
-  const { small } = useMeasures();
+  const body = useRef<ScrollView>(null);
 
-  // Linq's Stellar leg is mainnet only. Their deposit wallets are mainnet
+  // Mainnet only: the deposit wallets are mainnet
   // accounts and the asset they credit is Circle's mainnet USDC
   // (GA5ZSEJY...), so a testnet wallet has nothing that can reach them: the
   // refund address does not exist on the chain they check, and testnet USDC
@@ -174,10 +209,31 @@ export default function CashOutScreen() {
    */
   const [asking, setAsking] = useState<null | 'lost' | 'resumed'>(null);
 
+  /** USDC went into this order, or may have: a payment is out, or the server said that it came in. */
+  const moneyIn = useRef(false);
+  /** The Veil fee that was signed with the payment, in USDC. */
+  const [feePaid, setFeePaid] = useState<number | null>(null);
+  /** When the end was read, and whether this screen was asking when it came. */
+  const [ended, setEnded] = useState<{ at: number; seen: boolean } | null>(null);
+  const [bankKnown, setBankKnown] = useState<string | null>(null);
+  const [nameKnown, setNameKnown] = useState<string | null>(null);
+  /** When the server last answered about the order. */
+  const answeredAt = useRef(0);
+  /** What was sent, when the wallet held a little less than the order. */
+  const [sent, setSent] = useState<number | null>(null);
+  /**
+   * There is an order from before, and nobody has said yet how it stands. No blank form
+   * is shown in its place: that would look as if it were gone.
+   */
+  const [earlier, setEarlier] = useState<null | 'asking' | 'silent' | 'in-doubt'>(null);
+  const earlierId = useRef<string | null>(null);
+
   /** Saves the paid state beside the order, so leaving the screen, or closing the app, cannot offer Pay for the same deposit a second time. */
-  const notePaid = useCallback(async (paid: OfframpOrder, hash: string) => {
+  const notePaid = useCallback(async (paid: OfframpOrder, hash: string, fee?: string) => {
+    moneyIn.current = true;
     setPayHash(hash);
     setAsking(null);
+    if (fee) setFeePaid(Number(fee));
     void saveNairaOrder({
       kind: 'cashout',
       orderId: paid.id,
@@ -186,6 +242,7 @@ export default function CashOutScreen() {
       asset: (paid.coin || 'usdc').toLowerCase(),
       status: paid.status,
       txHash: hash,
+      veilFee: fee ? Number(fee) : undefined,
       readToken: paid.accessToken,
     });
     await rememberActiveOrder(paid.id, paid.accessToken, hash);
@@ -200,13 +257,15 @@ export default function CashOutScreen() {
       try {
         const found = await settleOrder('cashout');
         if (!here) return;
-        if (found.is === 'went-through' && found.orderId === order.id) return void notePaid(order, found.hash);
+        if (found.is === 'went-through' && found.orderId === order.id) return void notePaid(order, found.hash, found.fee);
+        if (found.is === 'not-yet' && found.orderId === order.id) moneyIn.current = true;
         if (found.is !== 'not-yet') {
           // A payment that is not written down here is looked for in the ledger.
           const mine = (await Promise.all([getFeePayerAddress(), getWalletAddress()])).filter((one): one is string => !!one);
           const hash = order.walletAddress ? await paidOnLedger(order.walletAddress, mine, createdAt ?? 0) : null;
           if (!here) return;
           if (hash) return void notePaid(order, hash);
+          if (asking === 'lost') moneyIn.current = false;
           if (asking === 'lost') setError('Your payment did not go through, and nothing left your wallet. You can pay again.');
           return setAsking(null);
         }
@@ -245,9 +304,14 @@ export default function CashOutScreen() {
         amount: String(amountOverride ?? order.amountStableCoin),
         asset: { code: 'USDC', issuer: USDC_MAINNET_ISSUER },
         deploy: wallet.deploy,
+        veilFee: veilFee ?? null,
+        ...(createdAt !== null && { before: createdAt + CASH_OUT_ORDER_TTL_SECONDS * 1000 }),
       });
-      if (paid.is === 'not-yet') setAsking('lost');
-      else await notePaid(order, paid.hash);
+      if (amountOverride !== undefined) setSent(amountOverride);
+      if (paid.is === 'not-yet') {
+        moneyIn.current = true;
+        setAsking('lost');
+      } else await notePaid(order, paid.hash, paid.fee);
     } catch (err) {
       if (isPasskeyCancellation(err)) {
         // Dismissing the passkey leaves the order where it was, unpaid and
@@ -271,18 +335,26 @@ export default function CashOutScreen() {
   };
 
   /**
-   * Walk away from an order that has not been paid.
+   * Begin a new cash-out, away from this order.
    *
-   * The provider has no cancel call, and does not need one: an order nobody
-   * pays expires on its own after 10 minutes, and no money has moved. What
-   * kept users stuck was the app remembering the order and reopening it. A new
-   * idempotency key is minted so the next order is a new one, not a replay.
+   * There is no cancel call, and none is needed: an order nobody pays expires on its
+   * own after 10 minutes, and no money has moved. One that was paid stays in Activity,
+   * where Veil goes on asking about it. A new idempotency key is minted so the next
+   * order is a new one, not a replay.
    */
   const cancelOrder = () => {
     void forgetActiveOrder();
     setOrder(null);
     setStatus('initiated');
     setPayHash(null);
+    moneyIn.current = false;
+    setFeePaid(null);
+    setEnded(null);
+    setBankKnown(null);
+    setNameKnown(null);
+    setSent(null);
+    earlierId.current = null;
+    setEarlier(null);
     setAsking(null);
     setSendableInstead(null);
     setCreatedAt(null);
@@ -290,17 +362,30 @@ export default function CashOutScreen() {
     setStatusReadSucceeded(false);
     setStatusRefreshFailed(false);
     setError(null);
-    idempotencyKey.current = `veil_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    idempotencyKey.current = newKey();
     setStep('amount');
   };
 
+  /** Begins anew while nobody answers about the order from before. Its payment is written down with it first. */
+  const leaveEarlier = async () => {
+    const id = earlierId.current;
+    const last = await settleOrder('cashout').catch(() => null);
+    if (id && last && last.is !== 'nothing' && last.orderId === id) {
+      if (last.is === 'not-yet') return setEarlier('in-doubt');
+      if (last.is === 'went-through') {
+        await updateNairaOrder('cashout', id, { txHash: last.hash });
+        await orderNoted('cashout', last.hash);
+      }
+    }
+    cancelOrder();
+  };
 
   // The idempotency key is generated ONCE per attempt and reused on retry.
   // A fresh key on a retry is how one order becomes two, and the second one
-  // also gets paid for.
-  const idempotencyKey = useRef<string>(
-    `veil_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
-  );
+  // also gets paid for. Another amount or account is another order: the server
+  // refuses a key that it knows for something else.
+  const idempotencyKey = useRef<string>(newKey());
+  const keyIsFor = useRef<string | null>(null);
 
   const loadRate = useCallback(() => {
     setRateState('loading');
@@ -330,34 +415,45 @@ export default function CashOutScreen() {
   // been sent. The id is all that needs remembering; the backend holds the
   // rest, so the status below is authoritative rather than a local guess.
   useEffect(() => {
-    let alive = true;
-    void (async () => {
+    let here = true;
+    let timer: ReturnType<typeof setTimeout>;
+    // Not any more once the person began anew.
+    let id: string | null = null;
+    const left = () => !here || earlierId.current !== id;
+    const resume = async () => {
       const saved = await activeOrder();
-      if (!saved || !alive) return;
+      if (!saved || left()) return;
       // Restore the saved deposit hash even before the status read returns, so
       // a paid order never offers Pay again on return.
-      if (saved.payHash) setPayHash(saved.payHash);
-      else setAsking('resumed');
+      if (id === null) {
+        earlierId.current = id = saved.id;
+        setEarlier('asking');
+        if (saved.payHash) setPayHash(saved.payHash);
+        else setAsking('resumed');
+      }
+      const kept = await getNairaOrder('cashout', saved.id);
+      if (left()) return;
+      moneyIn.current = !!saved.payHash || (kept !== null && wentIn(kept));
+      if (kept?.veilFee) setFeePaid(kept.veilFee);
+      if (kept?.bankName) setBankKnown(kept.bankName);
+      if (kept?.accountName) setNameKnown(kept.accountName);
       try {
         const live = await getOrderStatus(saved.id, saved.token);
-        if (!alive) return;
+        if (left()) return;
+        const word = live.status || kept?.status || '';
+        answeredAt.current = Date.now();
         setStatusReadSucceeded(true);
-        setStatus(live.status);
+        setStatus(word);
         void saveNairaOrder({
           kind: 'cashout',
           orderId: live.id,
           amountNGN: live.amountNGN,
           amountCrypto: live.amountStableCoin,
           asset: 'usdc',
-          status: live.status,
-          // Omitted once the order has ended, so the stored token is dropped.
-          readToken: isTerminal(live.status) ? undefined : saved.token,
+          status: word,
+          // The log drops it when the order is over.
+          readToken: saved.token,
         });
-        if (isTerminal(live.status)) {
-          setStep('done');
-          void forgetActiveOrder();
-          return;
-        }
         setOrder({
           id: live.id,
           walletAddress: live.depositAddress ?? '',
@@ -367,7 +463,7 @@ export default function CashOutScreen() {
           amountStableCoin: live.amountStableCoin,
           amountNGN: live.amountNGN,
           rate: live.rate ?? 0,
-          status: live.status,
+          status: word,
           // The status read does not return the token; it came from storage and
           // the poll below needs it again.
           accessToken: saved.token,
@@ -376,27 +472,46 @@ export default function CashOutScreen() {
         // "₦0 / USDC" and a countdown with no start — a dash where the minutes
         // belong, which reads as an order that has expired when it has not.
         if (live.createdAt) setCreatedAt(new Date(live.createdAt).getTime());
+        const stand = cashOutStand(word);
+        if (hasUsdc(stand)) moneyIn.current = true;
+        // A payment of this order can be out without an answer, from before the app was closed.
+        if (!moneyIn.current && isCashOutOver(stand, false)) {
+          const sent = await settleOrder('cashout').catch(() => null);
+          if (left()) return;
+          moneyIn.current = !!sent && (sent.is === 'not-yet' || sent.is === 'went-through') && sent.orderId === live.id;
+        }
+        if (isCashOutOver(stand, moneyIn.current)) {
+          setEnded({ at: kept?.endedAt ?? Date.now(), seen: false });
+          setStep('done');
+          setEarlier(null);
+          void forgetActiveOrder();
+          return;
+        }
         setStep('deposit');
+        setEarlier(null);
       } catch (err) {
+        if (left()) return;
         if (err instanceof OfframpOrderUnreadable) {
           // The pointer is no good — an order created before this app build
           // kept the token, or one whose token was superseded by a retry. It
           // will still settle; we just cannot follow it here, and keeping the
           // pointer would mean failing this read on every single launch.
           void forgetActiveOrder();
-          if (alive) {
-            setError(
-              'Veil cannot follow an earlier cash-out here any more. It still completes: look at Activity, or at the messages of your bank.',
-            );
-          }
+          setEarlier(null);
+          setPayHash(null);
+          setAsking(null);
+          setError('Veil cannot follow an earlier cash-out on this phone any more. If you paid for it, it goes on all the same: look at the messages of your bank.');
           return;
         }
-        // Unreachable backend: leave the fresh form rather than showing an
-        // order we cannot describe.
+        // Nobody answers: the page says that there is an order, and asks again.
+        setEarlier((one) => (one === 'in-doubt' ? one : 'silent'));
+        timer = setTimeout(() => void resume(), POLL_MS);
       }
-    })();
+    };
+    void resume();
     return () => {
-      alive = false;
+      here = false;
+      clearTimeout(timer);
     };
   }, []);
 
@@ -421,25 +536,27 @@ export default function CashOutScreen() {
   const ngn = Number(amountNGN.replace(/,/g, ''));
   const estimatedUsdc = rate && ngn > 0 ? ngn / rate : null;
 
-  // Disclosed on review, before the passkey. Decided by the same function
-  // `payOrder` uses, so what is shown is what is taken. Null means nothing
-  // will be charged — the usual case, since paying from the Veil smart wallet
-  // is free and only the spending account carries a fee.
-  const [veilFee, setVeilFee] = useState<PlatformFee | null>(null);
+  // Shown on the check and again beside the button that pays. What is shown there is what
+  // is signed: it goes along to `payOrder`, which asks for no other. Null means nothing
+  // will be charged, the usual case, since paying from the Veil smart wallet is free and
+  // only the spending account carries a fee. Undefined: it is being asked for.
+  const [veilFee, setVeilFee] = useState<PlatformFee | null | undefined>(undefined);
+  const toPay = step === 'review' ? estimatedUsdc : step === 'deposit' && order && payHash === null ? (sendableInstead ?? order.amountStableCoin) : null;
   useEffect(() => {
-    if (step !== 'review' || !estimatedUsdc) return;
+    if (!toPay) return;
     let cancelled = false;
+    setVeilFee(undefined);
     void (async () => {
-      const fee = await previewSpendFee({
-        amount: String(estimatedUsdc),
-        asset: { code: 'USDC', issuer: USDC_MAINNET_ISSUER },
-      }).catch(() => null);
+      const fee = await withTimeLimit(
+        previewSpendFee({ amount: String(toPay), asset: { code: 'USDC', issuer: USDC_MAINNET_ISSUER } }),
+        FEE_LIMIT_MS,
+      ).catch(() => null);
       if (!cancelled) setVeilFee(fee);
     })();
     return () => {
       cancelled = true;
     };
-  }, [step, estimatedUsdc]);
+  }, [toPay]);
   // The most naira this balance can produce, floored to whole naira so the
   // suggestion never asks for more USDC than the wallet holds.
   const maxNGN = rate && usdcBalance ? Math.floor(usdcBalance * rate) : null;
@@ -500,6 +617,9 @@ export default function CashOutScreen() {
         throw new Error('This device has no wallet to cash out from.');
       }
       if (!verified) throw new Error('Verify the bank account first.');
+      const what = [ngn, verified.bankCode, verified.accountNumber].join(':');
+      if (keyIsFor.current !== null && keyIsFor.current !== what) idempotencyKey.current = newKey();
+      keyIsFor.current = what;
 
       const created = await createOrder({
         amountNGN: ngn,
@@ -521,13 +641,20 @@ export default function CashOutScreen() {
         }).catch(() => undefined);
         setSaveForNextTime(false);
       }
-      setOrder(created);
-      setStatus(created.status);
-      setCreatedAt(Date.now());
+      const word = created.status || 'initiated';
+      setOrder({ ...created, status: word });
+      setStatus(word);
+      // One that was made at an earlier try has less than ten minutes left: the first answer says since when.
+      setCreatedAt(created.replayed ? null : Date.now());
+      answeredAt.current = Date.now();
       setPayHash(null);
+      moneyIn.current = false;
+      setFeePaid(null);
+      setEnded(null);
       setAsking(null);
       setSendableInstead(null);
-      setStatusReadSucceeded(true);
+      setSent(null);
+      setStatusReadSucceeded(!created.replayed);
       setStatusRefreshFailed(false);
       void saveNairaOrder({
         kind: 'cashout',
@@ -535,12 +662,13 @@ export default function CashOutScreen() {
         amountNGN: created.amountNGN,
         amountCrypto: created.amountStableCoin,
         asset: (created.coin || 'usdc').toLowerCase(),
-        status: created.status,
+        status: word,
         bankName: verified.bankName || bankName(verified.bankCode),
+        accountName: verified.accountName,
         readToken: created.accessToken,
       });
       void rememberActiveOrder(created.id, created.accessToken);
-      // So the activity feed can call this "Cashed out" rather than a transfer
+      // So the activity feed can say "Sent to cash out" rather than a transfer
       // to an unknown address.
       void rememberDepositAddress(created.walletAddress);
       setStep('deposit');
@@ -549,10 +677,9 @@ export default function CashOutScreen() {
         err instanceof OfframpUnavailable
           ? 'Cash out is unavailable right now. Try again shortly.'
           : err instanceof OfframpTimeout
-            ? // Both the request and its automatic repeat ran out of time, so we
-              // genuinely do not know whether the order exists. Say that, rather
-              // than inviting a tap that might create a second one.
-              'This takes longer than usual. Your cash-out may have been made all the same, so look at Activity before you start another.'
+            ? // Nobody knows whether the order exists. The same key goes along again,
+              // so another press makes no second one.
+              'This takes longer than usual. Nothing is paid. Press the button again: it goes on with the same order.'
             : errorMessage(err),
       );
     } finally {
@@ -577,7 +704,11 @@ export default function CashOutScreen() {
         consecutiveErrors = 0;
         setStatusReadSucceeded(true);
         setStatusRefreshFailed(false);
-        setStatus(s.status);
+        if (s.status) setStatus(s.status);
+        const since = s.createdAt ? new Date(s.createdAt).getTime() : NaN;
+        if (Number.isFinite(since)) setCreatedAt((one) => one ?? since);
+        const lastAsked = answeredAt.current;
+        answeredAt.current = Date.now();
         // The settled figures replace the quote as soon as the provider has
         // them: a payout follows what arrived, at the rate when it settled, so
         // the two differ by a few naira either way. The receipt has to be the
@@ -592,9 +723,13 @@ export default function CashOutScreen() {
           amountNGN: s.amountNGN,
           amountCrypto: s.amountStableCoin,
           asset: 'usdc',
-          status: s.status,
+          ...(s.status && { status: s.status }),
         });
-        if (isTerminal(s.status)) {
+        if (!s.status) return;
+        const stand = cashOutStand(s.status);
+        if (hasUsdc(stand)) moneyIn.current = true;
+        if (isCashOutOver(stand, moneyIn.current)) {
+          setEnded({ at: Date.now(), seen: Date.now() - lastAsked < JUST_NOW_MS });
           setStep('done');
           void forgetActiveOrder();
         }
@@ -608,7 +743,7 @@ export default function CashOutScreen() {
           if (timer) clearInterval(timer);
           if (alive) {
             setError(
-              'Veil cannot follow this cash-out on this phone any more. It still completes: the message of your bank is the receipt.',
+              'Veil cannot follow this cash-out on this phone any more. If you paid for it, it goes on all the same: look at the messages of your bank.',
             );
           }
           return;
@@ -642,30 +777,33 @@ export default function CashOutScreen() {
   const query = bankQuery.trim().toLowerCase();
   const searching = query !== '';
 
+  const stand = cashOutStand(status);
   // A deposit sent from another wallet, or by an older app version, has no hash
-  // here, but the provider's status shows that it arrived.
-  const paidRef =
-    payHash ?? (/bank queue|disbursed|settled/i.test(status) ? 'deposit-seen' : null);
+  // here, but the server's word shows that nobody waits for it any more.
+  const paidRef = payHash ?? (isPaidFor(stand) ? 'deposit-seen' : null);
   const unknown = asking !== null && paidRef === null;
-  const expired = !unknown && isOrderExpired(secondsLeft, paidRef);
+  // While the passkey is asked for, a payment may be about to leave.
+  const expired = !busy && !unknown && isOrderExpired(secondsLeft, paidRef);
   const payDisabled = unknown && !busy ? 'checking' : payDisabledReason({
     busy,
     payHash: paidRef,
     secondsLeft,
     statusReadSucceeded,
   });
-  const statusText = unknown
-    ? asking === 'lost'
-      ? 'Your payment was sent, and nobody has confirmed it yet. Do not pay again: Veil keeps asking.'
-      : 'Veil is looking whether this order was paid already. If you have sent the USDC, it still completes.'
-    : expired
-    ? 'No USDC came in time, so the order is over.'
-    : payHash !== null &&
-        (status === 'initiated' ||
-          status.toLowerCase().includes('wallet worker') ||
-          isFailure(status))
-      ? 'Your USDC is sent. The naira goes to the bank next.'
-      : describeStatus(status);
+  const told = unknown
+    ? {
+        heading: 'Not known yet',
+        words:
+          asking === 'lost'
+            ? 'Your payment was sent, and nobody has confirmed it yet. Do not pay again: Veil keeps asking.'
+            : 'Veil is looking whether this order was paid already. If you have sent the USDC, do not send it again.',
+      }
+    : tell(stand, payHash !== null || moneyIn.current || hasUsdc(stand));
+  // What comes in the place of "Pay this now" begins at its top too.
+  const { heading } = told;
+  useEffect(() => {
+    if (step === 'deposit') body.current?.scrollTo?.({ y: 0, animated: false });
+  }, [step, heading]);
   // Matched on the short name too, so typing "kuda" finds "Kuda Microfinance
   // Bank" and "gt" finds GTBank.
   const found = searching
@@ -682,6 +820,8 @@ export default function CashOutScreen() {
   const before = step === 'bank' ? toAmount : step === 'review' && !busy ? toBank : null;
   useBack(before);
   const [elsewhere, setElsewhere] = useState(false);
+  const whom = verified?.accountName ?? nameKnown;
+  const bank = verified ? verified.bankName || bankName(verified.bankCode) : bankKnown;
   const rateWords = (per: number) => `${naira(per)} for 1 USDC`;
 
   if (mainnetOnly) {
@@ -692,9 +832,37 @@ export default function CashOutScreen() {
     );
   }
 
+  if (earlier && step === 'amount') {
+    return (
+      <State
+        key="earlier"
+        title="Cash out"
+        onBack={leave}
+        testID="cash-out-earlier"
+        shout="Asking how it stands"
+        words={
+          earlier === 'asking'
+            ? 'You have a cash-out that was not over when you left.'
+            : earlier === 'in-doubt'
+              ? 'You have a cash-out that was not over when you left. A payment for it was sent, and nobody has confirmed it yet. Wait until Veil knows.'
+              : 'You have a cash-out that was not over when you left. Veil cannot ask how it stands just now, and keeps trying.'
+        }
+        foot={
+          <>
+            <Button label="Back to Home" onPress={leave} testID="cash-out-home" />
+            {earlier === 'asking' ? null : <Button outline label="Start a new cash-out" onPress={() => void leaveEarlier()} testID="cash-out-new" />}
+          </>
+        }
+      >
+        {earlier === 'asking' ? null : <Words as="detail" muted>Do not pay it again. Activity keeps it, under “In naira”.</Words>}
+      </State>
+    );
+  }
+
   if (step === 'bank') {
     return (
       <Screen
+        key="bank"
         testID="cash-out-bank"
         keyboard
         head={<Head title="Cash out" onBack={toAmount} />}
@@ -707,7 +875,9 @@ export default function CashOutScreen() {
         }
       >
         <Block on="sand">
-          <Words as="heading">Which account?</Words>
+          <View style={styles.top}>
+            <Words as="heading" style={styles.grow}>Which account?</Words>
+          </View>
           <SavedRecipients
             choices={savedBanks.recipients.map((item) => ({ key: `${item.bankCode}:${item.accountNumber}`, label: item.bankName, detail: item.accountNumber }))}
             onPick={(key) => {
@@ -728,8 +898,11 @@ export default function CashOutScreen() {
             placeholder="Account number"
             value={accountNumber}
             onChange={(t) => {
-              setAccountNumber(t.replace(/[^0-9]/g, ''));
+              const digits = t.replace(/[^0-9]/g, '');
+              setAccountNumber(digits);
               clearVerification();
+              // All ten are there: the banks under the keyboard are what is needed next.
+              if (digits.length === 10) Keyboard.dismiss();
             }}
             input={{ keyboardType: 'number-pad', maxLength: 10 }}
             after={<Words as="detail" muted num style={styles.counter}>{`${accountNumber.length} of 10`}</Words>}
@@ -748,6 +921,7 @@ export default function CashOutScreen() {
                   setBankQuery('');
                   clearVerification();
                 }}
+                style={styles.middle}
                 testID="cash-out-change-bank"
               />
             </View>
@@ -787,6 +961,7 @@ export default function CashOutScreen() {
   if (step === 'review' && verified) {
     return (
       <Screen
+        key="review"
         testID="cash-out-review"
         head={<Head title="Cash out" onBack={busy ? leave : toBank} />}
         footOn="sand"
@@ -798,16 +973,18 @@ export default function CashOutScreen() {
         }
       >
         <Block on="sand">
-          <Words as="heading">They get</Words>
-          <Figure size={small ? 84 : 120} testID="cash-out-gets">{naira(ngn)}</Figure>
+          <View style={styles.top}>
+            <Words as="heading" style={styles.grow}>Into the bank, about</Words>
+          </View>
+          <StepFigure testID="cash-out-gets">{naira(ngn)}</StepFigure>
           <View style={styles.above}>
+            {estimatedUsdc !== null ? <Line name="You send, about" value={`${coins(estimatedUsdc, 'usdc')} USDC`} /> : null}
+            {veilFee ? <Line name="Veil fee" value={feeWords(veilFee.amount, veilFee.assetCode)} testID="cash-out-fee" /> : null}
+            <Line name="Network fee" value="Under 0.01 XLM" />
             <Line name="To" value={verified.accountName} />
             <Line name="Bank" value={verified.bankName || bankName(verified.bankCode)} />
             <Line name="Account" value={verified.accountNumber} />
-            {estimatedUsdc !== null ? <Line name="You send, about" value={`${coins(estimatedUsdc, 'usdc')} USDC`} /> : null}
-            {rate ? <Line name="Rate" value={rateWords(order?.rate || rate)} /> : null}
-            <Line name="Network fee" value="Under 0.01 XLM" />
-            {veilFee ? <Line name="Veil fee" value={`${veilFee.amount} ${veilFee.assetCode}`} /> : null}
+            {rate ? <Line name="Rate" value={rateWords(rate)} /> : null}
           </View>
           <Hairline />
           <SaveRecipientSwitch value={saveForNextTime} onChange={setSaveForNextTime} />
@@ -822,11 +999,12 @@ export default function CashOutScreen() {
     if (expired) {
       return (
         <State
+          key="over"
           title="Cash out"
           onBack={leave}
           testID="cash-out-expired"
-          shout="This order is over"
-          words="No USDC came in time. Nothing left this wallet."
+          shout="The ten minutes are over"
+          words="Nothing left this wallet. If you paid from another wallet, wait: Veil keeps asking."
           foot={
             <>
               <Button label="Start a new cash-out" disabled={busy} onPress={cancelOrder} testID="cash-out-new" />
@@ -836,50 +1014,59 @@ export default function CashOutScreen() {
         />
       );
     }
+    // It may have no other end, or take long, so nobody has to wait for it here.
+    const canLeaveIt = paid && (['sent', 'returning', 'cancelling', 'failed', 'cancelled', 'expired', 'unknown'].includes(stand) || secondsLeft === 0);
     return (
       <Screen
+        key="deposit"
+        bodyRef={body as never}
         testID="cash-out-deposit"
         head={<Head title="Cash out" onBack={leave} />}
         footOn="sand"
         foot={
           <View style={styles.foot}>
             {error ? <Note tone="bad" testID="cash-out-error">{error}</Note> : null}
-            {paid ? (
-              <Button label="Back to Home" onPress={leave} testID="cash-out-home" />
+            {paid || unknown ? (
+              <>
+                <Button label="Back to Home" onPress={leave} testID="cash-out-home" />
+                {canLeaveIt ? <Button outline label="Start a new cash-out" onPress={cancelOrder} testID="cash-out-new" /> : null}
+              </>
             ) : (
               <>
-                {sendableInstead !== null ? (
-                  <Button label={busy ? 'Waiting for your passkey' : `Send all ${sendableInstead} USDC`} busy={busy} onPress={() => void payFromWallet(sendableInstead)} testID="cash-out-send-all" />
-                ) : (
-                  <Button
-                    label={busy ? 'Waiting for your passkey' : payDisabled === 'checking' ? 'Asking how it stands' : `Pay ${order.amountStableCoin} USDC`}
-                    busy={busy}
-                    disabled={!busy && payDisabled !== null}
-                    onPress={() => void payFromWallet()}
-                    testID="cash-out-pay"
-                  />
-                )}
-                {busy || unknown ? null : <Button outline label="Cancel the order" onPress={cancelOrder} testID="cash-out-cancel" />}
+                <Button
+                  label={busy ? 'Waiting for your passkey' : payDisabled === 'checking' ? 'Asking how it stands' : veilFee === undefined ? 'Asking for the fee' : sendableInstead !== null ? `Send all ${sendableInstead} USDC` : `Pay ${order.amountStableCoin} USDC`}
+                  busy={busy}
+                  // The fee is seen before it is signed.
+                  disabled={!busy && (payDisabled !== null || veilFee === undefined)}
+                  onPress={() => void payFromWallet(sendableInstead ?? undefined)}
+                  testID={sendableInstead !== null ? 'cash-out-send-all' : 'cash-out-pay'}
+                />
+                {busy ? null : <Button outline label="Cancel the order" onPress={cancelOrder} testID="cash-out-cancel" />}
               </>
             )}
           </View>
         }
       >
         <Block on="sand">
-          <View style={styles.bank}>
-            <Words as="heading" style={styles.grow}>{paid ? 'On its way' : unknown ? 'Not known yet' : 'Pay this now'}</Words>
+          <View style={styles.top}>
+            <Words as="heading" style={styles.grow} testID="cash-out-heading">{told.heading}</Words>
             {paid || unknown || secondsLeft === null ? null : <Words as="label" num testID="cash-out-left">{`${clock(secondsLeft)} left`}</Words>}
           </View>
-          <Figure size={small ? 84 : 120} unit="USDC" testID="cash-out-amount">{String(order.amountStableCoin)}</Figure>
+          <StepFigure unit="USDC" testID="cash-out-amount">{String((paid && sent) || order.amountStableCoin)}</StepFigure>
           <View style={styles.above}>
-            <Line name="They get, about" value={naira(order.amountNGN)} />
+            <Line name={ON_THE_WAY.includes(stand) ? 'Into the bank, about' : 'The order was for'} value={naira(order.amountNGN)} />
+            {paid || unknown ? null : veilFee === undefined ? <Line name="Veil fee" value="Asking" /> : veilFee ? <Line name="Veil fee" value={feeWords(veilFee.amount, veilFee.assetCode)} testID="cash-out-fee" /> : null}
+            {(paid || unknown) && whom ? <Line name="To" value={whom} /> : null}
+            {(paid || unknown) && bank ? <Line name="Bank" value={bank} /> : null}
             {order.rate ? <Line name="Rate" value={rateWords(order.rate)} /> : null}
           </View>
-          <Words live style={styles.above} testID="cash-out-status">{statusText}</Words>
+          <Words live style={styles.above} testID="cash-out-status">{told.words}</Words>
           {statusRefreshFailed ? <Words as="detail" muted live>Veil cannot ask how it stands just now. It keeps trying.</Words> : null}
           {paid ? (
-            <Words as="detail" muted>You can close the app. It goes on by itself.</Words>
-          ) : unknown ? null : (
+            meanwhile(stand).map((line) => <Words key={line} as="detail" muted style={styles.above}>{line}</Words>)
+          ) : unknown ? (
+            <Words as="detail" muted style={styles.above}>You can close the app. Veil asks again when you come back.</Words>
+          ) : (
             <>
               <Words as="detail" muted>If less arrives, the naira are as much less.</Words>
               <TextLink label="Pay it from another wallet" onPress={() => setElsewhere(true)} testID="cash-out-elsewhere" />
@@ -896,68 +1083,77 @@ export default function CashOutScreen() {
   }
 
   if (step === 'done') {
-    const refunded = status.toLowerCase().includes('refund');
-    const failed = isFailure(status);
-    // It was paid and the provider says "failed": what became of the money is not known here.
-    const unsure = failed && !refunded && payHash !== null;
+    const facts = (
+      <>
+        {stand === 'paid' && whom ? <Line name="To" value={whom} /> : null}
+        {stand === 'paid' && bank ? <Line name="Bank" value={bank} /> : null}
+        {stand === 'paid' && verified ? <Line name="Account" value={verified.accountNumber} /> : null}
+        {order && payHash !== null ? <Line name="You sent" value={`${sent ?? order.amountStableCoin} USDC`} /> : null}
+        {payHash !== null && feePaid ? <Line name="Veil fee" value={feeWords(feePaid, 'usdc')} testID="cash-out-fee" /> : null}
+        {order?.rate && stand === 'paid' ? <Line name="Rate" value={rateWords(order.rate)} /> : null}
+        {/* Nobody says when it happened. Seen from here it is the moment; otherwise it is when Veil read it. */}
+        {ended ? <Line name={ended.seen ? 'When' : 'Known since'} value={when(ended.at)} testID="cash-out-when" /> : null}
+      </>
+    );
+    if (stand === 'paid') {
+      return (
+        <Screen key="done" head={<Head title="Cash out" onBack={leave} />} footOn="teal" foot={<Button label="Done" onPress={leave} testID="cash-out-home" />}>
+          <Block on="teal" testID="cash-out-done">
+            <View style={styles.top}>
+              <Words as="heading" live style={[styles.done, styles.grow]}>It is paid out</Words>
+            </View>
+            {order ? <StepFigure testID="cash-out-got">{naira(order.amountNGN)}</StepFigure> : null}
+            <Words style={styles.above}>The naira are in the account.</Words>
+            <View style={styles.above}>{facts}</View>
+          </Block>
+        </Screen>
+      );
+    }
+    const back = stand === 'returned';
     return (
       <State
+        key="done"
         title="Cash out"
-        on={failed ? 'sand' : 'teal'}
         onBack={leave}
         testID="cash-out-done"
-        shout={!failed ? 'It is paid out' : refunded ? 'It came back' : unsure ? 'It is looked into' : 'It did not work out'}
-        words={unsure ? 'Your USDC was sent, and the payout is being checked. Look at Activity, or at the messages of your bank.' : describeStatus(status)}
+        shout={back ? 'It came back' : stand === 'expired' ? 'This order is over' : stand === 'cancelled' ? 'It was cancelled' : 'It did not work out'}
+        words={back ? 'Your USDC was sent back to your spending account.' : stand === 'expired' ? 'No USDC came in time, so no naira were paid.' : 'No naira were paid.'}
         foot={<Button label="Done" onPress={leave} testID="cash-out-home" />}
       >
-        {!failed && order ? <Figure size={small ? 84 : 120}>{naira(order.amountNGN)}</Figure> : null}
-        <View>
-          {verified ? (
-            <>
-              <Line name="To" value={verified.accountName} />
-              <Line name="Bank" value={verified.bankName || bankName(verified.bankCode)} />
-              <Line name="Account" value={verified.accountNumber} />
-            </>
-          ) : null}
-          {order && payHash !== null ? <Line name="You sent" value={`${order.amountStableCoin} USDC`} /> : null}
-          {order?.rate ? <Line name="Rate" value={rateWords(order.rate)} /> : null}
-        </View>
-        {failed && !refunded ? <Words as="detail" muted>USDC that came in is sent back to your spending account.</Words> : null}
+        <View>{facts}</View>
+        {back ? null : <Words as="detail" muted>USDC that came in all the same is sent back to your spending account.</Words>}
       </State>
     );
   }
 
   return (
     <Screen
+      key="amount"
       testID="cash-out-form"
-      keyboard
       head={<Head title="Cash out" />}
       footOn="sand"
+      keys={<Keypad value={amountNGN} onChange={setAmountNGN} decimals={2} />}
       foot={
         <View style={styles.foot}>
           {error ? <Note tone="bad" testID="cash-out-error">{error}</Note> : null}
-          <Button label={ngn > 0 ? 'Go on' : 'Type an amount'} disabled={!(ngn > 0) || overBalance} onPress={() => setStep('bank')} testID="cash-out-continue" />
+          <Button label={overBalance && maxNGN !== null ? `The most is ${naira(maxNGN)}` : ngn > 0 ? 'Go on' : 'Type an amount'} disabled={!(ngn > 0) || overBalance} onPress={() => setStep('bank')} testID="cash-out-continue" />
         </View>
       }
     >
       <Block on="sand">
-        <Words as="heading">They get</Words>
-        <TypedNaira
-          value={amountNGN}
-          onChange={(t) => setAmountNGN(t.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'))}
-          input={{ keyboardType: 'decimal-pad' }}
-          label="Amount in naira"
-          testID="cash-out-typed"
-        />
-        {overBalance && maxNGN !== null ? (
-          <Note tone="bad" testID="cash-out-too-much">{`That is more than this wallet holds. The most is ${naira(maxNGN)}.`}</Note>
-        ) : null}
-        {maxNGN !== null && maxNGN > 0 ? <SmallButton outline label={`All of it, ${naira(maxNGN)}`} onPress={() => setAmountNGN(String(maxNGN))} style={styles.start} testID="cash-out-max" /> : null}
+        <View style={styles.top}>
+          <Words as="heading" style={styles.grow}>Into the bank</Words>
+          {maxNGN !== null && maxNGN > 0 ? <TextLink label="All of it" hint={`Types ${naira(maxNGN)}`} onPress={() => setAmountNGN(String(maxNGN))} style={styles.middle} testID="cash-out-max" /> : null}
+        </View>
+        <KeyedNaira value={amountNGN} testID="cash-out-typed" />
         <View style={styles.above}>
+          {estimatedUsdc !== null ? <Line name="You send, about" value={`${coins(estimatedUsdc, 'usdc')} USDC`} testID="cash-out-costs" /> : null}
+          {overBalance && maxNGN !== null ? (
+            <Note tone="bad" testID="cash-out-too-much">That is more than this wallet holds.</Note>
+          ) : null}
           {/* Not read: no figure, and no line that pretends to one. */}
           {usdcBalance === null ? null : <Line name="In this wallet" value={`${coins(usdcBalance, 'usdc')} USDC`} testID="cash-out-has" />}
           <Rate state={rateState} words={rate ? rateWords(rate) : ''} again={loadRate} />
-          {estimatedUsdc !== null ? <Line name="You send, about" value={`${coins(estimatedUsdc, 'usdc')} USDC`} testID="cash-out-costs" /> : null}
         </View>
         <Words as="detail" muted style={styles.above}>The rate is fixed when the order is made, not before.</Words>
       </Block>
@@ -965,13 +1161,19 @@ export default function CashOutScreen() {
   );
 }
 
+/** While one of these holds, the naira are still meant for the bank. */
+const ON_THE_WAY: CashOutStand[] = ['waiting', 'bank', 'sent', 'moving'];
+
 const styles = StyleSheet.create({
   foot: { gap: 12 },
   above: { marginTop: 8 },
   field: { marginTop: 8, marginBottom: 12 },
   counter: { marginRight: 8 },
   bank: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56 },
+  // The same on every step, so that the figure under it does not move.
+  top: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56 },
+  middle: { alignSelf: 'center' },
+  done: { fontSize: 28, lineHeight: 34 },
   grow: { flex: 1 },
-  start: { alignSelf: 'flex-start', marginTop: 8 },
   address: { marginVertical: 16 },
 });

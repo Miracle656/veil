@@ -17,6 +17,7 @@ jest.mock('../../lib/fetchPrice', () => ({ fetchPrices: async () => ({}) }))
 jest.mock('../../lib/offramp', () => ({
   ...jest.requireActual('../../lib/offramp'), isOfframpAvailable: async () => true, lastKnownAvailability: () => true, getOfframpRate: async () => ({ rate: 1500 }),
 }))
+jest.mock('../../lib/ngn', () => ({ ...jest.requireActual('../../lib/ngn'), isNairaNetwork: () => true }))
 let mockSetup = 'android-app'
 let mockHeld = true
 jest.mock('../../lib/walletDeployment', () => ({ ...jest.requireActual('../../lib/walletDeployment'), getWalletSetup: async () => mockSetup }))

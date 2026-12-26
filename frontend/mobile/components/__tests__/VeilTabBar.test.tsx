@@ -4,7 +4,7 @@ import { VeilTabBar } from '../VeilTabBar';
 
 jest.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
 jest.mock('../../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 jest.mock('../../hooks/useNetwork', () => ({ useNetwork: () => ({ networkName: mockNetwork }) }));
 jest.mock('../../hooks/useTheme', () => ({ useTheme: () => ({ isDark: true }) }));

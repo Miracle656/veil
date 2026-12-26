@@ -1,14 +1,13 @@
 // Copied from frontend/wallet/lib/depositsPaid.ts by scripts/copy-shared.mjs. Change it there, then run the script.
 import { localStorage, window } from './onPhone'
 /**
- * The payments to deposit addresses (W…) and to addresses with a number on an
- * account (M…) that this browser's Send made a moment ago, until it is known what
- * became of them.
+ * The payments that this browser's Send made a moment ago, to any kind of address,
+ * until it is known what became of them.
  *
  * A payment whose answer got lost may still go through until its time is over.
  * Send and the pay page forget it when somebody goes from one to the other, so
  * without this both would offer the same payment again, and it would be paid
- * twice. lib/muxedPayment.ts and lib/spendingPayment.ts write here just before they send,
+ * twice. Send, lib/muxedPayment.ts and lib/spendingPayment.ts write here just before they send,
  * whatever happens to the page after that. What became of it stays for an hour: the page that
  * shows what came in can be some seconds behind.
  */
@@ -17,10 +16,10 @@ import { ask } from './rpcAsk'
 
 export interface PaidDeposit {
   network: VeilNetworkName
-  /** The address that was paid, W… or M…. */
+  /** The address that was paid. */
   address: string
   hash: string
-  /** Its code. A W… address takes three of them, and an M… address any that its account can hold. */
+  /** Its code. A W… address takes three of them, and any other address what it can hold. */
   asset: string
   /** In smallest units. */
   amount: bigint

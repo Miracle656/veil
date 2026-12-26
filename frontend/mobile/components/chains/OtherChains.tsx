@@ -4,13 +4,15 @@ import { StyleSheet, View } from 'react-native';
 
 import type { VeilNetworkName } from '../../lib/network';
 import type { Doing } from '../../services/act';
-import { bringIn, forgetTransfer, ofOneUsdc, readRoutes, transactionIn, turnUsdcOn, type Bringing, type Route, type Routes, type Unfinished } from '../../services/crossChain';
+import { accountIn, bringIn, findSent, forgetTransfer, ofOneUsdc, readRoutes, transactionIn, turnUsdcOn, type Bringing, type Route, type Routes, type SentBefore, type Unfinished } from '../../services/crossChain';
 import { closed } from '../../services/open';
 import { OnNetwork } from '../../services/OnNetwork';
+import { say } from '../../services/say';
 import { useDoing } from '../../services/useDoing';
 import { useRead } from '../../services/useRead';
 import {
   ActionButton,
+  Address,
   Button,
   Field,
   Figure,
@@ -22,6 +24,7 @@ import {
   Press,
   Reading,
   sayBriefly,
+  Row,
   Screen,
   Shape,
   Sheet,
@@ -35,6 +38,7 @@ import {
   Words,
 } from '../kit';
 import { Choice } from '../kit/Choice';
+import { whenInWords } from '../money/words';
 import { Stops } from './Stops';
 
 const SITE = 'app.useveilapp.xyz';
@@ -159,6 +163,13 @@ function Bring({ network }: { network: VeilNetworkName }) {
   );
 }
 
+/** What stands in the way of the spending account, besides USDC being off. */
+const NEEDS = {
+  'no-account': 'Your spending account is not on Stellar yet. Send it about 2 XLM first, then turn USDC on, so the dollars can land there.',
+  'usdc-blocked': 'Your spending account may not receive USDC now: Circle, which issues it, has not authorised it.',
+  'usdc-full': 'Your spending account has no room for 100 more USDC under the limit set on it. Move some out first.',
+};
+
 function WhatItTakes({ now, again }: { now: Routes; again: () => void }) {
   const one = ofOneUsdc(now.routes);
   const { doing, told } = useDoing<Doing>();
@@ -173,9 +184,18 @@ function WhatItTakes({ now, again }: { now: Routes; again: () => void }) {
     <>
       <Line name="From" value={fromWords(now.routes)} testID="chains-from" />
       {one ? <Line name="For 1 USDC you get" value={`${one.get} or more`} /> : null}
+      {now.limits ? <Line name="At a time" value={`${now.limits.least} to ${now.limits.most} USDC`} testID="chains-limits" /> : null}
       <Line name="Time" value="Usually under a minute" />
       {one ? <Line name="Circle’s fee" value={`Up to ${one.fee} USDC`} /> : null}
-      {now.lands?.needs ? (
+      {now.limits && now.lands?.kind === 'spending' ? (
+        <View style={styles.lands} testID="chains-lands">
+          <Words as="detail" muted>It is real money. Before you send, see that the computer shows this address:</Words>
+          <Address label="Your spending account">{now.lands.address}</Address>
+        </View>
+      ) : null}
+      {now.lands?.needs && now.lands.needs !== 'usdc-off' ? (
+        <Note testID="lands-needs" style={styles.needs}>{NEEDS[now.lands.needs]}</Note>
+      ) : now.lands?.needs ? (
         <Note
           testID="lands-needs"
           style={styles.needs}
@@ -229,13 +249,33 @@ function OnItsWay({ transfer, name, how, onStop, onLook, onPutAway }: { transfer
   );
 }
 
-/** Which chain, and the transaction: typed, pasted, or in a link to it. */
+/** How one that was found stands, in a few words. */
+const saidOf = (is: Bringing | undefined): string | null =>
+  is?.is === 'asking' ? 'Looking for it' : is?.is === 'refused' || is?.is === 'unknown' ? is.message : is?.is === 'waiting' ? 'On its way' : null;
+
+/** Which chain, and the transaction: typed, pasted, or in a link to it. Or the account it was sent from, and then Veil finds it. */
 function Which({ routes, how, onFind }: { routes: Route[]; how: Record<string, { is: Bringing }>; onFind: (transfer: Unfinished) => void }) {
   const ground = useGround();
   const [domain, setDomain] = useState(routes[0]?.chain.domain ?? 0);
   const [choosing, setChoosing] = useState(false);
   const [text, setText] = useState('');
   const found = transactionIn(text, routes);
+  const account = found ? null : accountIn(text);
+  const { doing, busy, told, clear } = useDoing<{ is: 'asking' } | { is: 'refused'; message: string }>();
+  /** What the account sent to this wallet, when it was looked up. */
+  const [sent, setSent] = useState<{ of: string; found: SentBefore[]; since: Date | null; all: boolean } | null>(null);
+  const look = async (of: string) => {
+    told({ is: 'asking' });
+    try {
+      const answer = await findSent(domain, of);
+      clear();
+      setSent({ of: `${domain}:${of}`, ...answer });
+      if (answer.found.length === 1) onFind({ domain, hash: answer.found[0].hash });
+    } catch (error) {
+      told({ is: 'refused', message: say(error) });
+    }
+  };
+  const list = account && sent?.of === `${domain}:${account}` ? sent : null;
   const mine = found ? how[found.hash]?.is : undefined;
   const type = (next: string) => {
     setText(next);
@@ -243,10 +283,10 @@ function Which({ routes, how, onFind }: { routes: Route[]; how: Record<string, {
     if (at !== undefined && at !== null) setDomain(at);
   };
   const chain = routes.find((route) => route.chain.domain === domain)?.chain;
-  const trouble = text.trim() !== '' && !found && (text.length >= 66 || !/^\s*0?x?[0-9a-f]*\s*$/i.test(text)) ? 'That is not a transaction. It starts with 0x and has 64 letters and digits after it.' : null;
+  const trouble = text.trim() !== '' && !found && !account && (text.length >= 66 || !/^\s*0?x?[0-9a-f]*\s*$/i.test(text)) ? 'That is not a transaction. It starts with 0x and has 64 letters and digits after it.' : null;
   return (
     <View style={styles.sheet}>
-      <Words>Copy it from the wallet you sent from. It starts with 0x.</Words>
+      <Words>Copy it from the wallet you sent from. It starts with 0x. The account you sent from does too, and Veil looks for what it sent you.</Words>
       <Press label={`Sent from ${chain?.name ?? 'which chain'}. Choose another chain`} state={{ expanded: choosing }} onPress={() => setChoosing(!choosing)} style={[styles.from, { borderColor: ground.outline, backgroundColor: ground.dark ? ground.field : '#FFFFFF' }]} testID="sent-from">
         <Words muted style={styles.grow}>Sent from</Words>
         <Words as="label" style={styles.chain} align="right">{chain?.name ?? ''}</Words>
@@ -260,7 +300,7 @@ function Which({ routes, how, onFind }: { routes: Route[]; how: Record<string, {
         </View>
       ) : null}
       <Field
-        label="The transaction"
+        label="The transaction, or the account you sent from"
         value={text}
         onChange={type}
         placeholder="0x…"
@@ -273,12 +313,23 @@ function Which({ routes, how, onFind }: { routes: Route[]; how: Record<string, {
         }
         testID="transaction"
       />
+      {list && list.found.length !== 1 ? (
+        <View testID="found-list" accessibilityLiveRegion="polite">
+          {list.found.length ? (
+            list.found.map((one, i) => (
+              <Row key={one.hash} first={!i} name={`${one.usdc} USDC`} detail={[one.leftAt ? `Sent ${whenInWords(one.leftAt.getTime())}` : null, saidOf(how[one.hash]?.is)].filter(Boolean).join('. ')} onPress={() => onFind({ domain, hash: one.hash })} testID={`found-${i}`} />
+            ))
+          ) : (
+            <Words>{`That account sent nothing to this wallet${list.since ? ` since ${list.since.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}` : ''}. One that went through a bridge app may not show: paste its transaction instead.`}</Words>
+          )}
+        </View>
+      ) : null}
       {mine?.is === 'unknown' ? <Note testID="find-unknown">{mine.message}</Note> : null}
       <ActionButton
         label="Find it"
-        doing={mine?.is === 'refused' ? { ...mine, message: `${mine.message}${mine.again ? ` You can ask again after ${clock(mine.again)}.` : ''}` } : mine?.is === 'asking' ? mine : null}
-        disabled={!found}
-        onPress={() => found && onFind({ domain, hash: found.hash })}
+        doing={account ? doing : mine?.is === 'refused' ? { ...mine, message: `${mine.message}${mine.again ? ` You can ask again after ${clock(mine.again)}.` : ''}` } : mine?.is === 'asking' ? mine : null}
+        disabled={(!found && !account) || busy}
+        onPress={() => (found ? onFind({ domain, hash: found.hash }) : account ? void look(account) : undefined)}
         testID="find"
       />
     </View>
@@ -313,6 +364,7 @@ const styles = StyleSheet.create({
   site: { minHeight: 60, justifyContent: 'center' },
   how: { fontSize: 16, lineHeight: 24, marginTop: 6, marginBottom: 16 },
   needs: { marginTop: 14 },
+  lands: { gap: 4, paddingTop: 12 },
   turnOn: { paddingTop: 12 },
   way: { gap: 12, marginBottom: 28 },
   one: { borderRadius: 22, padding: 16, gap: 12 },

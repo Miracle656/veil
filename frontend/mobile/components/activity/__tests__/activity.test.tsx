@@ -7,8 +7,9 @@ import { act, byId, draw, press, wordsOf } from '../../kit/testing';
 import { Keypair } from '@stellar/stellar-sdk';
 
 import Transactions from '../../../app/transactions';
-import { hydrateActivityFeed, movementKey, type TxRecord } from '../../../lib/activityFeed';
+import { hydrateActivityFeed, movementKey, withVeilFees, type TxRecord } from '../../../lib/activityFeed';
 import type { Names } from '../../../lib/activityWords';
+import { VEIL_FEE_ACCOUNT } from '../../../lib/platformFee';
 import { rememberNotifiedEvent } from '../../../lib/notifiedEvents';
 import { BLEND_LENDING_POOLS_TESTNET } from '../../../shared/lib/yield/testnet';
 import { Activity } from '../Activity';
@@ -22,18 +23,22 @@ jest.mock('expo-router', () => {
 });
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
 jest.mock('../../../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 let mockNetwork = 'testnet';
 jest.mock('../../../hooks/useNetwork', () => ({ useNetwork: () => ({ networkName: mockNetwork }) }));
+jest.mock('../../../lib/network', () => ({ ...jest.requireActual('../../../lib/network'), getNetworkName: () => mockNetwork }));
 jest.mock('../../../hooks/useTheme', () => ({ useTheme: () => ({ isDark: true }) }));
 let mockHidden = false;
 jest.mock('../../../hooks/useHiddenAmounts', () => ({ useHiddenAmounts: () => ({ hidden: mockHidden }) }));
 jest.mock('../../../hooks/useReverseName', () => ({ useReverseName: () => ({ name: null, loading: false }) }));
 jest.mock('../../NairaOrderHistory', () => ({ NairaOrderHistory: () => null }));
 let mockOrders: unknown[] = [];
-jest.mock('../../../lib/nairaOrders', () => ({ getNairaOrders: async () => mockOrders }));
-jest.mock('../../../lib/billOrders', () => ({ getBillOrders: async () => [] }));
+const mockAsk = jest.fn();
+let mockNow: unknown = null;
+jest.mock('../../../lib/nairaOrders', () => ({ ...jest.requireActual('../../../lib/nairaOrders'), getNairaOrders: async () => mockOrders, isNairaOrderAsked: ({ status }: { status: string }) => status !== 'settled', recheckPendingNairaOrders: () => mockAsk(), getNairaOrder: async () => mockNow }));
+jest.mock('../../../lib/billOrders', () => ({ getBillOrders: async () => [], isBillOrderAsked: () => false }));
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => true) }));
 const mockMe = Keypair.random().publicKey();
 jest.mock('../../../lib/walletStore', () => ({ getWalletAddress: async () => mockMe }));
 const mockPage = jest.fn();
@@ -64,7 +69,7 @@ beforeEach(() => {
   mockNetwork = 'testnet';
   mockHidden = false;
   mockOrders = [];
-  mockNames = { numbered: new Map([['7', 'Kemi']]), people: new Map([[ada, 'Ada']]), own: { wallet: null, account: mockMe }, cashedOutTo: new Set() };
+  mockNames = { numbered: new Map([['7', 'Kemi']]), people: new Map([[ada, 'Ada']]), own: { wallet: null, account: mockMe }, cashedOutTo: new Set(), orders: new Map(), links: { made: new Set(), taken: new Set() } };
   mockPage.mockResolvedValue({ records: ALL, nextCursor: null });
   act(() => hydrateActivityFeed([]));
 });
@@ -141,6 +146,72 @@ it('goes on with the older ones, and keeps what is there when they do not come',
   act(() => tree.unmount());
 });
 
+describe('a payment of an order in naira', () => {
+  const order = { kind: 'cashout' as const, orderId: 'order-1', amountNGN: 1900, asset: 'usdc', status: 'settled', time: 1, bankName: 'Test Bank', accountName: 'Sample One', txHash: 'hc' };
+  const PAID = [
+    record('f', { type: 'sent', amount: '0.02', asset: 'USDC', counterparty: VEIL_FEE_ACCOUNT, hash: 'hc' }),
+    record('c', { type: 'sent', amount: '1.35', asset: 'USDC', counterparty: Keypair.random().publicKey() }),
+  ];
+  const given = (more: object = {}) => {
+    mockNetwork = 'mainnet';
+    mockNames = { ...mockNames, orders: new Map([['hc', { ...order, ...more }]]) };
+    mockPage.mockResolvedValue({ records: withVeilFees(PAID), nextCursor: null });
+  };
+
+  it('has the fee as Veil’s, with what it was for, in the list and opened', async () => {
+    given();
+    const tree = await open();
+    expect(wordsOf(tree)).toEqual(expect.arrayContaining(['Veil’s fee', '−0.02', 'Sent to cash out', '−1.35']));
+    expect(wordsOf(tree).join(' ')).toContain('For the cash-out');
+    press(tree, 'payment-f');
+    const words = wordsOf(tree);
+    expect(words).toEqual(expect.arrayContaining(['What', 'For the cash-out']));
+    expect(words.join('')).not.toContain(VEIL_FEE_ACCOUNT);
+    act(() => tree.unmount());
+  });
+
+  it('opens a cash-out with the naira, the bank, the name, the fee and how it stands', async () => {
+    given();
+    const tree = await open();
+    press(tree, 'payment-c');
+    expect(wordsOf(tree)).toEqual(expect.arrayContaining(['How it stands', 'Completed', 'Naira', '₦1,900', 'Bank', 'Test Bank', 'Name', 'Sample One', 'Veil’s fee', '0.02 USDC', 'Reference']));
+    // It is over: nobody is asked.
+    expect(mockAsk).not.toHaveBeenCalled();
+    act(() => tree.unmount());
+  });
+
+  it('asks how an open one stands, and says what it hears', async () => {
+    given({ status: 'processing' });
+    mockNow = { ...order, status: 'settled' };
+    mockAsk.mockResolvedValue([]);
+    const tree = await open();
+    press(tree, 'payment-c');
+    expect(wordsOf(tree)).toContain('Pending');
+    await act(async () => new Promise((ok) => setTimeout(ok, 5)));
+    expect(mockAsk).toHaveBeenCalledTimes(1);
+    expect(wordsOf(tree)).toContain('Completed');
+    act(() => tree.unmount());
+  });
+
+  it('covers the naira and the fee with the eye closed', async () => {
+    mockHidden = true;
+    given();
+    const tree = await open();
+    press(tree, 'payment-c');
+    expect(wordsOf(tree).join(' ')).not.toMatch(/1,900|0\.02|1\.35/);
+    act(() => tree.unmount());
+  });
+
+  it('says of airtime the number and the network', async () => {
+    given();
+    mockNames = { ...mockNames, orders: new Map([['hc', { orderId: 'a', customerRef: 'r', category: 'airtime' as const, provider: 'AIRTEL', identifier: '08020000000', amount: 200, asset: 'usdc', status: 'Settled in treasury', time: 1, txHash: 'hc' }]]) };
+    const tree = await open();
+    press(tree, 'payment-c');
+    expect(wordsOf(tree)).toEqual(expect.arrayContaining(['Airtime', '₦200', 'Completed', 'Number', '0802 000 0000', 'Network', 'Airtel']));
+    act(() => tree.unmount());
+  });
+});
+
 describe('from a notification', () => {
   const sheet = (tree: ReturnType<typeof draw>) => byId(tree, 'payment');
 
@@ -188,4 +259,17 @@ it('leads to the orders in naira only with real money, and only when there are a
   expect(await has()).toBe(true);
   mockOrders = [];
   expect(await has()).toBe(false);
+});
+
+it('shows the payments of the spending account while the rest is still read', async () => {
+  let whole: (page: unknown) => void = () => undefined;
+  mockPage.mockImplementation((...asked: unknown[]) => {
+    (asked[3] as { onPayments: (records: TxRecord[]) => void }).onPayments([ALL[1]]);
+    return new Promise((ok) => (whole = ok));
+  });
+  const tree = await open();
+  expect(names(wordsOf(tree))).toEqual(['Sent to Ada']);
+  await act(async () => whole({ records: ALL, nextCursor: null }));
+  expect(names(wordsOf(tree))).toHaveLength(4);
+  act(() => tree.unmount());
 });

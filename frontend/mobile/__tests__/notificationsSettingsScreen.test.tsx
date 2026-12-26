@@ -11,6 +11,7 @@
  *  - sync failures are surfaced visibly instead of being discarded.
  */
 
+import { Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import NotificationsSettingsScreen from '../app/settings/notifications';
@@ -46,8 +47,11 @@ jest.mock('../hooks/useTheme', () => ({
   useTheme: () => ({ isDark: true, colors: new Proxy({}, { get: () => '#000000' }) }),
 }));
 
+let mockLets = true;
+const mockRequest = jest.fn(async () => true);
 jest.mock('../lib/notifications', () => ({
-  requestNotificationPermissions: jest.fn(async () => true),
+  requestNotificationPermissions: () => mockRequest(),
+  phoneLetsNotify: async () => mockLets,
 }));
 
 type Instance = { props: Record<string, unknown>; children: (Instance | string)[] };
@@ -117,6 +121,24 @@ describe('NotificationsSettingsScreen (#1287)', () => {
     expect(root.findAllByProps({ testID: 'notif-switch-security' })).toHaveLength(0);
     const securityRow = root.findByProps({ testID: 'notif-category-security' });
     expect(securityRow.props.accessibilityState).toEqual({ disabled: true, checked: true });
+  });
+
+  it('says that nothing comes while the phone refuses, and leads to where that is changed', async () => {
+    const settings = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
+    mockLets = false;
+    mockRequest.mockResolvedValue(false);
+    const { root } = await render();
+    expect(text(root.findAllByProps({ testID: 'notif-phone-refuses' }).pop()!)).toContain('Your phone does not let Veil notify you');
+    await renderer.act(async () => (root.findByProps({ testID: 'notif-phone-allow' }).props.onPress as () => void)());
+    expect(settings).toHaveBeenCalledTimes(1);
+
+    // Allowed, the sentence goes.
+    mockLets = true;
+    mockRequest.mockResolvedValue(true);
+    await renderer.act(async () => (root.findByProps({ testID: 'notif-phone-allow' }).props.onPress as () => void)());
+    expect(settings).toHaveBeenCalledTimes(1);
+    expect(root.findAllByProps({ testID: 'notif-phone-refuses' })).toHaveLength(0);
+    settings.mockRestore();
   });
 
   it('states honestly what this app sends and never sends when remote push is off by default', async () => {

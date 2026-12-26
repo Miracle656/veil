@@ -103,8 +103,7 @@ export interface WebAuthnProvider {
          * Credential ids already registered for this wallet (e.g. its existing
          * platform passkey and/or portable signer). Forwarded to
          * `excludeCredentials` so an authenticator that already holds one of
-         * these refuses the request instead of silently replacing the
-         * existing resident credential (same rp.id + user.id).
+         * these makes no second one.
          */
         excludeCredentials?: { id: string; transports?: string[] }[];
     }): Promise<WebAuthnCreateResult>;

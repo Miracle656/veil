@@ -10,6 +10,9 @@ export function sums(totals: Partial<Record<string, bigint>>): string {
   return each.length < 2 ? each.join('') : `${each.slice(0, -1).join(', ')} and ${each[each.length - 1]}`;
 }
 
+/** "1" for the ledger's "1.0000000". */
+export const plain = (amount: string): string => (amount.includes('.') ? amount.replace(/\.?0+$/, '') : amount);
+
 const clock = (at: Date) => at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 const day = (at: Date) => at.toDateString();
 

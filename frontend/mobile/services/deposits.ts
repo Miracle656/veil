@@ -27,7 +27,7 @@ import {
 import { DEPOSIT_NETWORKS, tooMuchAtOnce } from '../shared/lib/depositNetworks';
 import { CANNOT_PAY, looksUpPayee, payeeOn } from '../shared/lib/depositPayee';
 import { depositsPaidIn, depositsPaidText, inDoubt, settlePaid, type PaidDeposit } from '../shared/lib/depositsPaid';
-import { asDepositAsset, behindAddress, readDeposit, toPay, type DepositRequest } from '../shared/lib/depositToPay';
+import { asDepositAsset, behindAddress, readDeposit, readDepositLink, toPay, type DepositRequest } from '../shared/lib/depositToPay';
 import {
   allDepositsSeen,
   cameInFor,
@@ -45,7 +45,7 @@ import { VEIL_SERVER } from '../shared/lib/onPhone';
 import { requirePasskey } from '../shared/lib/passkeyAuth';
 import { getFeePayerKeypair } from '../shared/lib/passkeySigner';
 import { accountToPay, cannotTake, paySpendingAddress, type PaidAsset } from '../shared/lib/spendingPayment';
-import { readCanTake, takes, takesNow } from '../shared/lib/spendingReady';
+import { readCanTake, takes, takesNow, type CanTake } from '../shared/lib/spendingReady';
 import { formatUnits, parseUnits } from '../shared/lib/yield/units';
 import { act, type Ended, type Ticket, type Told } from './act';
 import { closed, mustBeOpen } from './open';
@@ -53,7 +53,7 @@ import { reading, readingAndKeeping, ready, spendingAccount } from './read';
 import { whatBecame } from './unconfirmed';
 
 export { DEPOSIT_ASSETS, depositsPaidIn, formatUnits, toPay };
-export type { CameIn, DepositAddress, DepositAsset, DepositRequest, MuxedDeposit, PaidAsset, PaidDeposit };
+export type { CameIn, DepositAddress, DepositAsset, MuxedDeposit, PaidAsset, PaidDeposit };
 
 // ── The list ─────────────────────────────────────────────────────────────────────
 
@@ -90,9 +90,6 @@ const nowOf = (network: Ticket['network'], account: string, list: DepositAddress
 /** The accounts of `list`, and the one that is here now. The wallet's contract is not looked at: the app makes no address on it. */
 const placesOf = (account: string, list: DepositAddress[]) => [...new Set([account, ...list.map((entry) => entry.on)])];
 
-/** Why deposit addresses cannot be used on the network the app is on, or null. */
-export const depositsClosed = async (): Promise<string | null> => closed('deposits', (await ready()).name);
-
 /** The list as this phone knows it: at once, without the network. Null when there is no wallet on this phone for this network. */
 export async function keptDeposits(): Promise<DepositsNow | null> {
   const { name } = await ready();
@@ -118,12 +115,19 @@ export const looksEvery = async (): Promise<number> => DEPOSIT_NETWORKS[(await r
 
 export type MadeAddress = { ok: true; made: DepositAddress; link: string; kept: boolean } | { ok: false; why: string; field?: RefusedField };
 
-/** What the spending account can be paid in now, for the form. Throws when the network does not answer. */
-export const readPayableIn = (): Promise<{ can: DepositAsset[]; not: DepositAsset[] }> =>
+/** Whether the spending account is on Stellar, and what it can be paid in now, for the form. Throws when the network does not answer. */
+export const readPayableIn = (): Promise<{ open: boolean; can: DepositAsset[]; not: DepositAsset[] }> =>
   reading(async ({ name }) => {
     const account = await spendingAccount();
-    return account ? takesNow(await readCanTake(name, account), name) : { can: [], not: [...DEPOSIT_ASSETS] };
+    const can: CanTake = account ? await readCanTake(name, account) : { open: false, room: {} };
+    return { open: can.open, ...takesNow(can, name) };
   });
+
+/** Said in place of the form while nobody could pay an address on this account. */
+export const notOpenYet = (network: Ticket['network']): string =>
+  network === 'mainnet'
+    ? 'Money that comes in here lands in your spending account, and Stellar opens that with its first XLM. Send it about 2 XLM. Up to 1.5 of that is locked there once you add USDC: still yours, but you cannot spend it.'
+    : 'Money that comes in here lands in your spending account, and Stellar opens that with its first test XLM. Add a little to it first.';
 
 const LEDGER_WAIT_MS = 6_000;
 const ACCOUNT_WAIT_MS = 12_000;
@@ -142,8 +146,8 @@ export async function makeAddress(wanted: { name: string; asset?: DepositAsset |
         readCanTake(name, account, AbortSignal.timeout(ACCOUNT_WAIT_MS)).catch(() => null),
       ]);
       if (!can) return { ok: false, why: 'Stellar did not say whether your spending account can be paid just now. Nothing was made. Try again in a moment.' };
-      if (!can.open) return { ok: false, why: 'Your spending account is not on Stellar yet, so nobody could pay this address. Add a little XLM to it first.' };
-      if (!takes(can, asset)) return { ok: false, why: `Your spending account cannot hold ${asset} yet, so nobody could pay this address. Turn ${asset} on first.` };
+      if (!can.open) return { ok: false, why: `Your spending account is not open yet. ${notOpenYet(name)}` };
+      if (!takes(can, asset)) return { ok: false, why: `Your spending account cannot hold ${asset} yet, so Stellar would refuse the payment. Add ${asset} in Coins first.` };
       const made = makeDepositAddress(await listOf(account), { ...wanted, amount: asset ? wanted.amount : '', fromLedger, account });
       return made.ok ? { ok: true, made: made.made, link: payLink(made.made, VEIL_SERVER), kept: made.kept } : { ok: false, why: made.reason, field: made.field };
     });
@@ -152,8 +156,38 @@ export async function makeAddress(wanted: { name: string; asset?: DepositAsset |
   }
 }
 
-/** Say it once, before the first address: true when the spending account's key is only on this phone, so that it is lost with it. */
-export const keyOnlyHere = async (): Promise<boolean> => (await getFeePayerInfo())?.source === 'random';
+/**
+ * What to say of the spending account's key before an address on it is given away, or
+ * null when the passkey finds that very key again on any phone. An account with
+ * addresses given out does not move to another key by itself, so it is said before.
+ */
+export async function keyMayBeLost(): Promise<string | null> {
+  const { name } = await ready();
+  const source = (await getFeePayerInfo())?.source;
+  if (source === 'random') return 'The key of your spending account is on this phone alone, and that is where the money lands. If you lose the phone or remove Veil, the money is lost. Secure it before you give an address away.';
+  if (source === 'unknown' && DEPOSIT_NETWORKS[name].realMoney) return 'Veil does not know whether your spending account would survive losing this phone, and that is where the money lands. Check it before you give an address away.';
+  return null;
+}
+
+/** What to know before an address is given away. The website says the same beside the list. */
+export const factsToKnow = (network: Ticket['network']): string[] => {
+  const { mostAtOnce: most, realMoney } = DEPOSIT_NETWORKS[network];
+  return [
+    ...(realMoney ? [`This is new with real money, so begin with a small amount. Veil itself pays a deposit address at most ${most} XLM, USDC or EURC at a time.`] : []),
+    'Each address is your own spending address with a number added. The money lands in your spending account, and you can use it at once. Nobody holds it in between.',
+    'Some wallets and exchanges may leave the number out. The money still reaches you, but without a name: look for it in Activity.',
+    'Anybody can read your spending address from a deposit address, and see on Stellar what came in.',
+    'Anybody can pay any amount to any of them. Veil shows what came in, not why.',
+    'The names are on this phone and nowhere else. If you lose it, the names are gone, and the money does not depend on them. Save the list to a file to keep them.',
+  ];
+};
+
+/** For the one who asks for more than Veil pays at a time, or null. */
+export function paidInParts(network: Ticket['network'], asset: DepositAsset, typed: string): string | null {
+  const units = parseUnits(typed);
+  if (units === null || !tooMuchAtOnce(network, asset, units)) return null;
+  return `For now Veil’s own Send pays at most ${DEPOSIT_NETWORKS[network].mostAtOnce} ${asset} at a time, so somebody with a Veil wallet pays this in parts. Other wallets can pay it at once.`;
+}
 
 const change = <T>(work: (list: string) => T): Promise<T> =>
   readingAndKeeping(async () => {
@@ -175,8 +209,23 @@ export const dismissMissed = (): Promise<void> => change(dismissForgotten);
 
 // ── Paying one ───────────────────────────────────────────────────────────────────
 
+/** An address to pay, and all that its link says beside it. */
+export interface Payable extends DepositRequest {
+  /** It came in a pay link, so it is one of Veil's own. A bare M… can be anybody's: an exchange gives them too. */
+  byLink?: true;
+}
+
+/** Whether it is one of Veil's deposit addresses: every W… is, and an M… that came in a pay link. */
+const isDeposit = (request: Payable): boolean => !!request.byLink || behindAddress(request.address)?.kind === 'contract';
+
+/** The most that is paid at a time to one of Veil's deposit addresses, or null when there is no limit. */
+export function mostAtOnce(request: Payable): bigint | null {
+  const { mostAtOnce: most } = DEPOSIT_NETWORKS[request.network];
+  return most === null || !isDeposit(request) ? null : BigInt(most) * 10_000_000n;
+}
+
 export type ToPay =
-  | { ok: true; request: DepositRequest; /** Whom it pays: G… or C…. */ behind: string; kind: 'account' | 'contract' }
+  | { ok: true; request: Payable; /** Whom it pays: G… or C…. */ behind: string; kind: 'account' | 'contract' }
   | { ok: false; why: string };
 
 /** Reads an address (M…, or W… on testnet) or a pay link, typed, pasted or scanned. Null when it is neither. Asks no network. */
@@ -188,24 +237,27 @@ export async function readPayable(text: string): Promise<ToPay | null> {
   if (read.network !== name) {
     return { ok: false, why: `This link is for ${read.network === 'mainnet' ? 'mainnet' : 'the test network'}, and the app is on ${name === 'mainnet' ? 'mainnet' : 'the test network'} now.` };
   }
-  const shut = closed('pay-numbered', name);
-  if (shut) return { ok: false, why: shut };
   const behind = behindAddress(read.address);
-  return behind ? { ok: true, request: read, behind: behind.is, kind: behind.kind } : { ok: false, why: 'This address is not right. Copy the whole of it again.' };
+  const request: Payable = readDepositLink(text) ? { ...read, byLink: true } : read;
+  return behind ? { ok: true, request, behind: behind.is, kind: behind.kind } : { ok: false, why: 'This address is not right. Copy the whole of it again.' };
 }
 
 /** What came in already for a link that asks for an amount. 'unknown' when the network did not say; null when it asks for no amount. */
-export function readAlreadyPaid(request: DepositRequest, stop?: AbortSignal): Promise<CameIn | 'unknown' | null> {
+export function readAlreadyPaid(request: Payable, stop?: AbortSignal): Promise<CameIn | 'unknown' | null> {
   if (request.amount === null) return Promise.resolve(null);
-  return reading(async () => {
+  const read = reading(async () => {
     const { deposits, end } = await readDeposits({ network: request.network, contract: request.contract, firstLedger: request.fromLedger, signal: stop });
     const is = cameInFor(request, deposits);
     return end === 'all' || is.state !== 'waiting' ? is : 'unknown';
   });
+  const { waitToKnowMs } = DEPOSIT_NETWORKS[request.network];
+  if (waitToKnowMs === null) return read;
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([read, new Promise<'unknown'>((done) => { timer = setTimeout(() => done('unknown'), waitToKnowMs); })]).finally(() => clearTimeout(timer));
 }
 
 export interface PayQuote extends Ticket {
-  request: DepositRequest;
+  request: Payable;
   asset: PaidAsset;
   amount: bigint;
   /** Veil's own fee as it is shown, or null. Only for M…. */
@@ -215,12 +267,12 @@ export interface PayQuote extends Ticket {
 }
 
 /** Looks whether the address can take this, before the review. Asks the network. */
-export function quotePay(args: { request: DepositRequest; asset: PaidAsset; typed: string; veilFee?: PlatformFee | null }): Promise<{ ok: true; quote: PayQuote } | { ok: false; why: string }> {
+export function quotePay(args: { request: Payable; asset: PaidAsset; typed: string; veilFee?: PlatformFee | null }): Promise<{ ok: true; quote: PayQuote } | { ok: false; why: string }> {
   const { request, asset, typed, veilFee = null } = args;
   const no = (why: string) => ({ ok: false as const, why });
   return reading(async ({ name }) => {
     if (request.network !== name) return no('This is for the other network, so nothing can be paid here.');
-    const shut = closed('pay-numbered', name);
+    const shut = isDeposit(request) ? closed('deposits', name) : null;
     if (shut) return no(shut);
     const account = await spendingAccount();
     if (!account) return no('Open or make a wallet first.');
@@ -229,14 +281,16 @@ export function quotePay(args: { request: DepositRequest; asset: PaidAsset; type
     if ((await settlePayment(request.address)) === 'not-yet') return no('You sent a payment to this address a moment ago, and it is not confirmed yet. Wait until Veil knows what became of it.');
     const behind = behindAddress(request.address);
     if (!behind) return no('This address is not right. Copy the whole of it again.');
-    if (behind.kind === 'account') {
-      const why = cannotTake(name, await accountToPay(name, behind.is), asset, amount);
-      if (why) return no(why);
-    } else {
+    if (isDeposit(request)) {
       const known = asDepositAsset(asset, name);
       if (!known) return no('A deposit address can be paid in XLM, USDC or EURC only.');
       const tooMuch = tooMuchAtOnce(name, known, amount);
       if (tooMuch) return no(tooMuch);
+    }
+    if (behind.kind === 'account') {
+      const why = cannotTake(name, await accountToPay(name, behind.is), asset, amount);
+      if (why) return no(why);
+    } else {
       const payee = looksUpPayee(name, behind.is) ? await payeeOn(name, behind.is) : 'ready';
       if (payee !== 'ready') return no(CANNOT_PAY[payee]);
     }
@@ -249,7 +303,7 @@ export function quotePay(args: { request: DepositRequest; asset: PaidAsset; type
 export function pay(quote: PayQuote, told: Told): Promise<Ended> {
   const { request, asset, amount, network, veilFee, known } = quote;
   return act({ network, account: quote.account }, told, async () => {
-    mustBeOpen('pay-numbered', network);
+    if (isDeposit(request)) mustBeOpen('deposits', network);
     await requirePasskey();
     const key = getFeePayerKeypair();
     const onSending = () => {};

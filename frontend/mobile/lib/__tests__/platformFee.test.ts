@@ -10,10 +10,15 @@
  * before reaching any logic — and since nearly every assertion here expects
  * null, the suite passed while testing nothing at all.
  */
+import { Keypair } from '@stellar/stellar-sdk';
+
+let mockNetwork: 'mainnet' | 'testnet' = 'mainnet';
+jest.mock('../network', () => ({ ...jest.requireActual('../network'), getNetworkName: () => mockNetwork }));
+
 type FetchPlatformFee = typeof import('../platformFee').fetchPlatformFee;
 
-const DEST = 'G' + 'A'.repeat(55);
-const ISSUER = 'G' + 'B'.repeat(55);
+const DEST = 'GB3JS2AJZ3FKIGVOOPXDEYYR3XOHQA474WGCYAMNFSGX6OW5HGWCKUZW';
+const ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 
 function loadWithBaseUrl(url: string | undefined): FetchPlatformFee {
   jest.resetModules();
@@ -30,6 +35,7 @@ describe('fetchPlatformFee', () => {
   let fetchPlatformFee: FetchPlatformFee;
   beforeEach(() => {
     global.fetch = jest.fn();
+    mockNetwork = 'mainnet';
     fetchPlatformFee = loadWithBaseUrl('https://wraith.test');
   });
   afterAll(() => {
@@ -40,10 +46,10 @@ describe('fetchPlatformFee', () => {
 
   it('returns the fee for the asset being sent', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
-      enabled({ USDC: { amount: '0.1', assetCode: 'USDC', assetIssuer: ISSUER, destination: DEST } }),
+      enabled({ USDC: { amount: '0.02', assetCode: 'USDC', assetIssuer: ISSUER, destination: DEST } }),
     );
     await expect(fetchPlatformFee('USDC')).resolves.toEqual({
-      amount: '0.1',
+      amount: '0.02',
       assetCode: 'USDC',
       assetIssuer: ISSUER,
       destination: DEST,
@@ -52,16 +58,16 @@ describe('fetchPlatformFee', () => {
 
   it('accepts native XLM, which has no issuer', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
-      enabled({ XLM: { amount: '0.5', assetCode: 'XLM', assetIssuer: null, destination: DEST } }),
+      enabled({ XLM: { amount: '0.15', assetCode: 'XLM', assetIssuer: null, destination: DEST } }),
     );
     const fee = await fetchPlatformFee('XLM');
-    expect(fee?.amount).toBe('0.5');
+    expect(fee?.amount).toBe('0.15');
     expect(fee?.assetIssuer).toBeNull();
   });
 
   it('charges nothing for an asset with no entry', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
-      enabled({ USDC: { amount: '0.1', assetCode: 'USDC', assetIssuer: ISSUER, destination: DEST } }),
+      enabled({ USDC: { amount: '0.02', assetCode: 'USDC', assetIssuer: ISSUER, destination: DEST } }),
     );
     await expect(fetchPlatformFee('XLM')).resolves.toBeNull();
   });
@@ -88,11 +94,11 @@ describe('fetchPlatformFee', () => {
     ['a zero amount', { amount: '0', assetCode: 'USDC', assetIssuer: ISSUER, destination: DEST }],
     ['a non-numeric amount', { amount: 'free', assetCode: 'USDC', assetIssuer: ISSUER, destination: DEST }],
     ['more than 7 decimals', { amount: '0.123456789', assetCode: 'USDC', assetIssuer: ISSUER, destination: DEST }],
-    ['a missing destination', { amount: '0.1', assetCode: 'USDC', assetIssuer: ISSUER }],
-    ['a contract destination', { amount: '0.1', assetCode: 'USDC', assetIssuer: ISSUER, destination: 'C' + 'A'.repeat(55) }],
-    ['a malformed destination', { amount: '0.1', assetCode: 'USDC', assetIssuer: ISSUER, destination: 'not-an-address' }],
-    ['an issued asset with no issuer', { amount: '0.1', assetCode: 'USDC', assetIssuer: null, destination: DEST }],
-    ['a malformed issuer', { amount: '0.1', assetCode: 'USDC', assetIssuer: 'nope', destination: DEST }],
+    ['a missing destination', { amount: '0.02', assetCode: 'USDC', assetIssuer: ISSUER }],
+    ['a contract destination', { amount: '0.02', assetCode: 'USDC', assetIssuer: ISSUER, destination: 'C' + 'A'.repeat(55) }],
+    ['a malformed destination', { amount: '0.02', assetCode: 'USDC', assetIssuer: ISSUER, destination: 'not-an-address' }],
+    ['an issued asset with no issuer', { amount: '0.02', assetCode: 'USDC', assetIssuer: null, destination: DEST }],
+    ['a malformed issuer', { amount: '0.02', assetCode: 'USDC', assetIssuer: 'nope', destination: DEST }],
   ])('charges nothing on %s', async (_label, entry) => {
     (global.fetch as jest.Mock).mockResolvedValue(enabled({ USDC: entry }));
     await expect(fetchPlatformFee('USDC')).resolves.toBeNull();
@@ -102,7 +108,7 @@ describe('fetchPlatformFee', () => {
   // confused, and a confused fee is not one to charge.
   it('charges nothing when the asset does not match what was asked for', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
-      enabled({ USDC: { amount: '0.1', assetCode: 'EURC', assetIssuer: ISSUER, destination: DEST } }),
+      enabled({ USDC: { amount: '0.02', assetCode: 'EURC', assetIssuer: ISSUER, destination: DEST } }),
     );
     await expect(fetchPlatformFee('USDC')).resolves.toBeNull();
   });
@@ -113,5 +119,43 @@ describe('fetchPlatformFee', () => {
     const unconfigured = loadWithBaseUrl(undefined);
     await expect(unconfigured('USDC')).resolves.toBeNull();
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('charges nothing for test money, and does not ask', async () => {
+    mockNetwork = 'testnet';
+    (global.fetch as jest.Mock).mockResolvedValue(enabled({ XLM: { amount: '0.15', assetCode: 'XLM', assetIssuer: null, destination: DEST } }));
+    await expect(fetchPlatformFee('XLM', 100)).resolves.toBeNull();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  describe('the fee Veil says it charges is the most it charges', () => {
+    const other = Keypair.random().publicKey();
+    const xlm = (amount: string, change = {}) => ({ XLM: { amount, assetCode: 'XLM', assetIssuer: null, destination: DEST, ...change } });
+    const usdc = (amount: string, change = {}) => ({ USDC: { amount, assetCode: 'USDC', assetIssuer: ISSUER, destination: DEST, ...change } });
+
+    it.each([
+      ['the least', 'XLM', 10, xlm('0.15')],
+      ['half a percent', 'XLM', 123.4567, xlm('0.6172835')],
+      ['the most', 'XLM', 1_000_000, xlm('35')],
+      ['the least, in USDC', 'USDC', 1, usdc('0.02')],
+      ['the most, in USDC', 'USDC', 1_000_000, usdc('5')],
+      ['less than that', 'XLM', 10, xlm('0.01')],
+    ])('%s is taken as it is', async (_label, code, amount, fees) => {
+      (global.fetch as jest.Mock).mockResolvedValue(enabled(fees));
+      expect(await fetchPlatformFee(code, amount)).toMatchObject({ assetCode: code, destination: DEST });
+    });
+
+    it.each([
+      ['more than half a percent', 'XLM', 1_000, xlm('5.1')],
+      ['more than the least, for a small amount', 'XLM', 10, xlm('0.16')],
+      ['more than the most', 'XLM', 1_000_000, xlm('35.0000001')],
+      ['more than the most, in USDC', 'USDC', 1_000_000, usdc('5.0000001')],
+      ['more than the least, when no amount was said', 'XLM', undefined, xlm('0.5')],
+      ['another account than Veil’s', 'XLM', 10, xlm('0.15', { destination: other })],
+      ['another USDC', 'USDC', 10, usdc('0.02', { assetIssuer: other })],
+    ])('%s: no fee at all', async (_label, code, amount, fees) => {
+      (global.fetch as jest.Mock).mockResolvedValue(enabled(fees));
+      expect(await fetchPlatformFee(code, amount)).toBeNull();
+    });
   });
 });

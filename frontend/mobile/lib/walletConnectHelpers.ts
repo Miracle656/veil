@@ -44,12 +44,13 @@ export type WalletConnectRequest = {
 export const WALLET_CONNECT_METHODS = [
   'stellar_signXDR',
   'stellar_signAndSubmitXDR',
-  'stellar_signAuthEntry',
-  'stellar_signMessage',
   'stellar_getAccount',
   'stellar_getAddress',
   'stellar_getNetwork',
 ];
+
+/** Those that ask for a signature. The others ask for the wallet's address or its network. */
+export const signsSomething = (method: string): boolean => method === 'stellar_signXDR' || method === 'stellar_signAndSubmitXDR';
 
 export const WALLET_CONNECT_EVENTS = ['accountsChanged', 'chainChanged'];
 

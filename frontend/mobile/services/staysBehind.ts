@@ -24,7 +24,7 @@ export async function whatStaysBehind(): Promise<StaysBehind | null> {
       readYield(),
       readLentBefore(),
       closed('perps', name) ? null : readTrader(),
-      closed('deposits', name) ? null : keptDeposits(),
+      keptDeposits(),
       account ? holdsSoroswapShares(account) : false,
     ]);
     if (lending.places.some(({ held }) => (held ?? 0n) > 0n) || lending.half || before.lent.some(({ owner }) => !owner)) return 'lent-out';

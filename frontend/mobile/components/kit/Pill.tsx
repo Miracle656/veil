@@ -32,7 +32,8 @@ export function Pill<T extends string>({
   testID,
 }: {
   options: readonly T[];
-  value: T;
+  /** Null: nothing is chosen yet, and no thumb lies on a word. */
+  value: T | null;
   onChange: (next: T) => void;
   /** What is chosen here, for TalkBack: "Long or short". */
   label?: string;
@@ -49,7 +50,7 @@ export function Pill<T extends string>({
 }) {
   const ground = useGround();
   const calm = useReduceMotion();
-  const index = Math.max(0, options.indexOf(value));
+  const index = value === null ? 0 : Math.max(0, options.indexOf(value));
   const found = useRef<Place[]>([]);
   const [places, setPlaces] = useState<Place[] | null>(null);
   const own = useSharedValue(index);
@@ -96,7 +97,7 @@ export function Pill<T extends string>({
           </Press>
         </View>
       ))}
-      {places ? <Thumb places={places} at={thumbAt} options={options} /> : null}
+      {places && value !== null ? <Thumb places={places} at={thumbAt} options={options} /> : null}
     </View>
   );
 }

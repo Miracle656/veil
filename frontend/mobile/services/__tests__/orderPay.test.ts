@@ -9,10 +9,11 @@ jest.mock('../../lib/passkey', () => ({ requirePasskey: async () => {}, assertWi
 import { hydrateNetwork } from '../../lib/network';
 import { deviceStore } from '../../shared/lib/deviceStore';
 import * as orders from '../orderPay';
+import { keepTrade, sentTrade } from '../unconfirmed';
 import { catchAll } from '../testing/http';
 
 const to = Keypair.random().publicKey();
-const order = (orderId: string, kind: orders.OrderKind = 'airtime') => ({ kind, orderId, network: 'testnet' as const, to, amount: '25', deploy: jest.fn() as never, noVeilFee: true });
+const order = (orderId: string, kind: orders.OrderKind = 'airtime') => ({ kind, orderId, network: 'testnet' as const, to, amount: '25', deploy: jest.fn() as never, veilFee: null });
 const seconds = () => Math.floor(Date.now() / 1000);
 
 let posted: Transaction[];
@@ -75,6 +76,29 @@ it('one that never went in may be paid again, and a no of the network keeps noth
   expect(deviceStore.keys()).toEqual([]);
 });
 
+it('signs the fee that was shown and no other, and still knows it when the answer got lost', async () => {
+  const fee = { amount: '0.0924112', assetCode: 'XLM', assetIssuer: null, destination: Keypair.random().publicKey() };
+  const pay = { ...order('one', 'cashout') };
+  const hash = () => posted[posted.length - 1].hash().toString('hex');
+  expect(await orders.payOrder({ ...pay, veilFee: fee })).toEqual({ is: 'went-through', hash: hash(), fee: '0.0924112' });
+  expect(posted[0].operations).toMatchObject([{ amount: '25.0000000', destination: to }, { amount: '0.0924112', destination: fee.destination }]);
+  await orders.orderNoted('cashout', hash());
+  // Shown none: none is signed.
+  expect(await orders.payOrder({ ...pay, veilFee: null })).toEqual({ is: 'went-through', hash: hash() });
+  expect(posted[1].operations).toHaveLength(1);
+  await orders.orderNoted('cashout', hash());
+  [answer, node] = [504, 'SUCCESS'];
+  await orders.payOrder({ ...pay, veilFee: fee });
+  expect(await orders.settleOrder('cashout')).toMatchObject({ is: 'went-through', orderId: 'one', fee: '0.0924112' });
+});
+
+it('sends nothing for an order whose time ran out while the passkey was asked for', async () => {
+  await expect(orders.payOrder({ ...order('one', 'cashout'), before: Date.now() - 1 })).rejects.toThrow(orders.TOO_LATE);
+  expect(posted).toHaveLength(0);
+  expect(await orders.settleOrder('cashout')).toEqual({ is: 'nothing' });
+  expect(await orders.payOrder({ ...order('one', 'cashout'), before: Date.now() + 60_000 })).toMatchObject({ is: 'went-through' });
+});
+
 it('looks in the ledger for the payment of an order that has none written down', async () => {
   const me = mockKey.publicKey();
   const at = (ago: number) => new Date(Date.now() - ago).toISOString();
@@ -89,4 +113,12 @@ it('looks in the ledger for the payment of an order that has none written down',
   expect(await orders.paidOnLedger(to, [me, 'CWALLET'], since)).toBe('bb');
   payments = null;
   await expect(orders.paidOnLedger(to, [me], since)).rejects.toBeDefined();
+});
+
+it('one that names no last moment is asked about for an hour', () => {
+  const start = Date.now();
+  keepTrade('testnet', 'G', { hash: 'a'.repeat(64), until: null, what: 'one' }, 'swap');
+  const { until } = sentTrade('testnet', 'G', 'swap')!;
+  expect(until! - start / 1000).toBeGreaterThan(3_590);
+  expect(until! - start / 1000).toBeLessThan(3_610);
 });

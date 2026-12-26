@@ -573,6 +573,24 @@ use, takes from that address first when it covers the amount. What it needs:
   passkey. The wallet answers only to the Android app, so an iPhone cannot spend
   from it.
 
+### Bringing one in from the Android app
+
+The app has no EVM wallet, so a transfer is started on a computer, and the card
+"Other chains" in the app brings it in (`frontend/mobile/services/crossChain.ts`).
+It asks the same route, on both networks, and offers the chains that the route
+lists. With real money it shows the limits, and the whole address of the spending
+account, to be compared with what the computer shows before anything is sent.
+
+The person gives the transaction, or the account they sent from. With the account,
+the app reads the same events as "Find my transfer", through a public node of the
+chain, for the last seven days or as far back as that node goes. It lists what was
+sent to this wallet and asks for the one that is chosen.
+
+A transfer is asked about without naming the wallet first. When the route answers
+that it is for this wallet's own spending account, the app asks once more with the
+wallet and its passkey's public key, as mainnet wants it. One that the account
+cannot take yet is kept on the list, with the reason.
+
 ### Circle's contracts and the chains
 
 | | Mainnet |

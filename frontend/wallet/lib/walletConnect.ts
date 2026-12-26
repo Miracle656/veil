@@ -18,6 +18,7 @@ import {
   BASE_FEE,
   Operation,
   FeeBumpTransaction,
+  Transaction,
 } from '@stellar/stellar-sdk'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { assembleCall, signCall } from '@veil/testnet-fees'
@@ -59,11 +60,15 @@ async function getWalletNonce(
   }
 }
 import {
+  AuthEntryRejected,
+  assertEntryAuthorized,
   createSep43Wallet,
-  signSorobanAuthEntry,
+  hostFunctionCalls,
   signMessage as sdkSignMessage,
   type Sep43Wallet,
 } from '@veil/sdk'
+import { readAuthEntries, showScVal, type Approval, type Movement } from './connectInvoke'
+import { knownTokens } from './connectInvokeRun'
 import { getNetwork } from './network'
 import { buildSignAuthEntry } from './passkeySigner'
 import { WalletNotActivatedError, getUsableDeployment } from './walletDeployment'
@@ -73,7 +78,6 @@ const SESSION_STORAGE_KEY = 'veil_walletconnect_sessions'
 const METHODS = [
   'stellar_signXDR',
   'stellar_signAndSubmitXDR',
-  'stellar_signAuthEntry',
   'stellar_signMessage',
   'stellar_getAccount',
   'stellar_getAddress',
@@ -228,6 +232,12 @@ function getRequestXdr(params: any): string {
   throw new WalletConnectRefusal(MALFORMED_REQUEST, 'Missing XDR payload in WalletConnect request.')
 }
 
+function getRequestMessage(params: any): string {
+  const message = typeof params === 'string' ? params : params?.message ?? (Array.isArray(params) ? params[0] : null)
+  if (typeof message !== 'string') throw new WalletConnectRefusal(MALFORMED_REQUEST, 'The request holds no text to sign.')
+  return message
+}
+
 /**
  * The session a request arrived on, checked before anything is parsed or
  * signed. Returns the wallet address that session was granted, which is the
@@ -302,7 +312,10 @@ function parseRequestTransaction(xdrString: string, networkPassphrase: string) {
 function checkAuthEntries(
   authEntries: xdr.SorobanAuthorizationEntry[],
   walletAddress: string,
-): void {
+  tx: Transaction,
+): Reading {
+  // What this transaction calls. Only an entry for one of these is signed.
+  const allowed = hostFunctionCalls(tx)
   let forWallet = 0
   for (const entry of authEntries) {
     const cred = entry.credentials()
@@ -319,6 +332,12 @@ function checkAuthEntries(
         `The request asks for authorization from ${address}, which is not the connected wallet ${walletAddress}.`,
       )
     }
+    try {
+      assertEntryAuthorized(entry, { walletAddress, allowed })
+    } catch (err) {
+      if (err instanceof AuthEntryRejected) throw new WalletConnectRefusal(MALFORMED_REQUEST, err.message)
+      throw err
+    }
     forWallet++
   }
   // With nothing for the passkey to sign, the fee payer would sign and pay for
@@ -329,22 +348,76 @@ function checkAuthEntries(
       'The request needs no authorization from this wallet, so there is nothing for it to sign.',
     )
   }
+  // The same rules as Veil Connect (lib/connectInvoke.ts): what it may do, in words.
+  const reading = readAuthEntries(authEntries, { wallet: walletAddress, spending: '', knownTokens: knownTokens() })
+  if (!reading.ok) throw new WalletConnectRefusal(MALFORMED_REQUEST, reading.reason)
+  return reading
+}
+
+/** What the wallet approves with a request: the calls, the money that leaves, and `digest`, which is another as soon as one of them is. */
+interface Reading {
+  approvals: Approval[]
+  movements: Movement[]
+  digest: string
+}
+
+/** What a request asks for, for the person to read before the passkey is asked for. */
+export type RequestReading =
+  | ({ is: 'call'; contract: string; method: string; args: string[] } & Reading)
+  | { is: 'message'; text: string }
+  /** The wallet's address or network: nothing is signed. */
+  | { is: 'question' }
+
+const TRANSACTION_METHODS = ['stellar_signXDR', 'stellar_signAndSubmitXDR']
+
+/** Reads a request as the network says it is now. Signs nothing. Throws, in words, what this wallet does not sign. */
+export async function readRequest(event: any): Promise<RequestReading> {
+  const method = event.params?.request?.method
+  const requestParams = event.params?.request?.params
+  if (method === 'stellar_signMessage') return { is: 'message', text: getRequestMessage(requestParams) }
+  if (['stellar_getAccount', 'stellar_getAddress', 'stellar_getNetwork'].includes(method)) return { is: 'question' }
+  if (!TRANSACTION_METHODS.includes(method)) throw new WalletConnectRefusal(UNSUPPORTED_METHOD, `Veil does not sign this kind of request: ${String(method)}`)
+  if (!_client) throw new Error('WalletConnect client not initialized.')
+  const walletAddress = checkRequestSession(_client, event)
+  const tx = parseRequestTransaction(getRequestXdr(requestParams), getNetwork().networkPassphrase)
+  const [call] = hostFunctionCalls(tx)
+  if (!call) throw new WalletConnectRefusal(MALFORMED_REQUEST, 'The request must be a single contract call (one invokeHostFunction operation).')
+  const { approvals, movements, digest } = checkAuthEntries(await neededAuth(getRpcServer(), tx), walletAddress, tx)
+  return {
+    is: 'call',
+    contract: Address.fromScAddress(call.contractAddress()).toString(),
+    method: call.functionName().toString(),
+    args: call.args().map(showScVal),
+    approvals,
+    movements,
+    digest,
+  }
+}
+
+/** The approvals that the network says a transaction needs. */
+async function neededAuth(rpc: SorobanRpc.Server, tx: Transaction): Promise<xdr.SorobanAuthorizationEntry[]> {
+  // Small CPU leeway for host-function ECDSA verification not modeled by
+  // recording-mode simulation.
+  const sim = await rpc.simulateTransaction(tx, { cpuInstructions: 5_000_000 } as any)
+  if (SorobanRpc.Api.isSimulationError(sim)) throw notSent(sim.error)
+  return (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result?.auth ?? []
 }
 
 async function signXdrPayload(
   xdrString: string,
   walletAddress: string,
+  /** The digest of what was on the screen (readRequest). */
+  shown?: string,
 ): Promise<string> {
   const network = getNetwork()
   const tx = parseRequestTransaction(xdrString, network.networkPassphrase)
   const rpc = getRpcServer()
   const feePayerKeypair = getFeePayerKeypair()
 
-  // Small CPU leeway for host-function ECDSA verification not modeled by
-  // recording-mode simulation.
-  const sim = await rpc.simulateTransaction(tx, { cpuInstructions: 5_000_000 } as any)
-  if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw notSent(sim.error)
+  const authEntries = await neededAuth(rpc, tx)
+  const { digest } = checkAuthEntries(authEntries, walletAddress, tx)
+  if (shown !== undefined && digest !== shown) {
+    throw new WalletConnectRefusal(MALFORMED_REQUEST, 'What this call would do changed while you were reading it, so nothing was signed. Start again from the app.')
   }
 
   // Recording-mode simulation returns auth entries with
@@ -353,10 +426,6 @@ async function signXdrPayload(
   // the signed preimage and the credential we attach.
   const latestLedger = await rpc.getLatestLedger()
   const validUntilLedger = latestLedger.sequence + 100
-
-  const successSim = sim as SorobanRpc.Api.SimulateTransactionSuccessResponse
-  const authEntries = successSim.result?.auth ?? []
-  checkAuthEntries(authEntries, walletAddress)
 
   // A dApp can only be answered by a contract that exists: `__check_auth`
   // runs on chain. Wallets are deployed on first use now, so stop here with
@@ -454,9 +523,10 @@ async function signXdrPayload(
 async function handleSignAndSubmitXdrRequest(
   xdrString: string,
   walletAddress: string,
+  shown?: string,
 ): Promise<string> {
   const rpc = getRpcServer()
-  const signedXDR = await signXdrPayload(xdrString, walletAddress)
+  const signedXDR = await signXdrPayload(xdrString, walletAddress, shown)
   const network = getNetwork()
   const signedTx = TransactionBuilder.fromXDR(signedXDR, network.networkPassphrase)
   const sendResult = await rpc.sendTransaction(signedTx)
@@ -483,28 +553,9 @@ export function getWalletConnectSep43Wallet(): Sep43Wallet {
       if (!walletAddress) throw new Error('No wallet registered')
       return signXdrPayload(xdrString, walletAddress)
     },
-    signAuthEntry: async (authEntryXdr, opts) => {
-      const walletAddress = walletLocal.getItem('invisible_wallet_address')
-      if (!walletAddress) throw new Error('No wallet registered')
-      const network = getNetwork()
-      const rpc = getRpcServer()
-      const latestLedger = await rpc.getLatestLedger()
-      return signSorobanAuthEntry(authEntryXdr, {
-        signerAddress: walletAddress,
-        networkPassphrase: opts?.networkPassphrase ?? network.networkPassphrase,
-        signPayload: signAuthEntry,
-        validUntilLedger: latestLedger.sequence + 100,
-        getNonce: async (contractAddress) => getWalletNonce(rpc, contractAddress, network.networkPassphrase),
-      })
-    },
     signMessage: async (message) => {
-      const keyId = walletLocal.getItem('invisible_wallet_key_id')
-      if (!keyId) throw new Error('No passkey registered')
-      const signed = await sdkSignMessage(
-        new TextEncoder().encode(message),
-        signAuthEntry,
-        keyId
-      )
+      if (!walletLocal.getItem('invisible_wallet_key_id')) throw new Error('No passkey registered')
+      const signed = await sdkSignMessage(new TextEncoder().encode(message), signAuthEntry)
       return JSON.stringify(signed)
     },
     submitTransaction: async (signedXdr) => {
@@ -530,8 +581,10 @@ function dispatchWalletConnectRequest(event: any): void {
  * `WalletConnectApprovalModal`. Signing additionally needs the passkey: every
  * auth entry is signed by `signAuthEntry`, and a request with no entry for the
  * passkey to sign is refused, so the fee-payer key never signs on its own.
+ * `shown` is the digest of what was on the screen (readRequest): a call that is
+ * another by now is not signed.
  */
-export async function handleSignXdrRequest(event: any): Promise<void> {
+export async function handleSignXdrRequest(event: any, shown?: string): Promise<void> {
   const client = _client
   if (!client) throw new Error('WalletConnect client not initialized.')
 
@@ -564,7 +617,7 @@ export async function handleSignXdrRequest(event: any): Promise<void> {
     if (method === 'stellar_signXDR') {
       const requestParams = event.params?.request?.params
       const xdrString = getRequestXdr(requestParams)
-      const signedXDR = await signXdrPayload(xdrString, walletAddress)
+      const signedXDR = await signXdrPayload(xdrString, walletAddress, shown)
       rememberApprovals(xdrString)
       await client.respondSessionRequest({
         topic,
@@ -576,7 +629,7 @@ export async function handleSignXdrRequest(event: any): Promise<void> {
     if (method === 'stellar_signAndSubmitXDR') {
       const requestParams = event.params?.request?.params
       const xdrString = getRequestXdr(requestParams)
-      const txHash = await handleSignAndSubmitXdrRequest(xdrString, walletAddress)
+      const txHash = await handleSignAndSubmitXdrRequest(xdrString, walletAddress, shown)
       rememberApprovals(xdrString)
       await client.respondSessionRequest({
         topic,
@@ -585,26 +638,9 @@ export async function handleSignXdrRequest(event: any): Promise<void> {
       return
     }
 
-    if (method === 'stellar_signAuthEntry') {
-      const requestParams = event.params?.request?.params
-      const authEntryXdr = typeof requestParams === 'string'
-        ? requestParams
-        : requestParams?.authEntry ?? requestParams?.entry ?? (Array.isArray(requestParams) ? requestParams[0] : '')
-      const result = await sep43Wallet.signAuthEntry(authEntryXdr)
-      if (result.error) throw new Error(result.error.message)
-      await client.respondSessionRequest({
-        topic,
-        response: buildWcResult(requestId, { signedAuthEntry: result.signedAuthEntry, signerAddress: result.signerAddress }),
-      })
-      return
-    }
-
     if (method === 'stellar_signMessage') {
       const requestParams = event.params?.request?.params
-      const message = typeof requestParams === 'string'
-        ? requestParams
-        : requestParams?.message ?? (Array.isArray(requestParams) ? requestParams[0] : '')
-      const result = await sep43Wallet.signMessage(message)
+      const result = await sep43Wallet.signMessage(getRequestMessage(requestParams))
       if (result.error) throw new Error(result.error.message)
       await client.respondSessionRequest({
         topic,

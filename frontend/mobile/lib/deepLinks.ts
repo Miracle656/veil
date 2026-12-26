@@ -19,6 +19,11 @@
  * query parameters, falling back to the home route for anything unrecognised.
  */
 
+import { sha256 } from '@noble/hashes/sha2.js';
+import { StrKey } from '@stellar/stellar-sdk';
+import { Buffer } from 'buffer';
+
+import { readLink, seedOf } from '../shared/lib/linkCode';
 import { notHereRoute } from './notInApp';
 
 /** Custom URL scheme registered by the app (kept in sync with `app.config.ts`). */
@@ -55,9 +60,9 @@ const LINKABLE_ROUTES: Record<string, readonly string[]> = {
   // The link the Veil Discord bot gives. The code only fills in a field: the
   // screen looks it up and the user still reads a name and approves.
   '/link-discord': ['code'],
-  // Claim links carry the balance id in the path (`/claim/<id>`), folded into
-  // `id` by `resolveInAppPath`, plus optional `network` and plain-text `note`.
-  // The `#s=` bearer secret stays strictly in process memory — never in a query string.
+  // An older money link: `/claim/<balance id>?network=…&note=…#s=S…`. `resolveInAppPath`
+  // makes `id` of the path. What stands after the # is kept in memory, and the route only
+  // says where (`k`). A money link of now, `/m#<code>`, never gets here: see `moneyLinkRoute`.
   '/claim': ['id', 'network', 'note'],
   // Read-only destinations for launcher shortcuts (`lib/voice/actions.ts`).
   // `tool` opens one of the DeFi cards on Home. Home opens only a name it knows,
@@ -84,54 +89,51 @@ const CARDS: Record<string, string> = {
   '/pools': '/dashboard?tool=pools',
 };
 
-const MAX_EPHEMERAL_SECRETS_IN_MEMORY = 16;
+/** What stands after the # of a money link. */
+export interface InLink {
+  /** The secret key of the link's account, S…. */
+  secret: string;
+  note: string | null;
+}
+const MOST_LINKS_IN_MEMORY = 16;
+/**
+ * The keys of the money links that were opened, until the app is closed. In memory only:
+ * never on the disk, and never in a route. One whose money was taken opens nothing more.
+ */
+const linksInMemory = new Map<string, InLink>();
+let linksOpened = 0;
+
+/** Keeps it, and gives the name it is asked for by. */
+function rememberInLink(link: InLink): string {
+  linksOpened += 1;
+  const name = `link-${linksOpened}`;
+  linksInMemory.set(name, link);
+  for (const oldest of linksInMemory.keys()) {
+    if (linksInMemory.size <= MOST_LINKS_IN_MEMORY) break;
+    linksInMemory.delete(oldest);
+  }
+  return name;
+}
+export const inLink = (name: string): InLink | null => linksInMemory.get(name) ?? null;
+/** The key after the # of an older link, or null without one. */
+function keyAfterHash(url: string): string | null {
+  const hash = url.indexOf('#');
+  if (hash === -1) return null;
+  return parseQuery(url.slice(hash + 1)).find(([key, value]) => key === 's' && value.trim())?.[1].trim() ?? null;
+}
 
 /**
- * Process-local, in-memory-only map holding `#s=` bearer secrets extracted from
- * inbound `/claim/<id>#s=...` deep links until the claim screen consumes or
- * dismisses them. Never written to `AsyncStorage` or echoed into a URL query.
+ * The route of `/m#<code>` and `/mt#<code>`, or null when it is another page. The code is
+ * read here and goes no further: the route has the network, and where the key is in memory
+ * or what is wrong with the code. A code that is not whole has neither.
  */
-const ephemeralClaimSecrets = new Map<string, string>();
-
-function stashClaimLinkSecret(balanceId: string, secret: string): void {
-  const cleanId = balanceId.trim();
-  const cleanSecret = secret.trim();
-  if (!cleanId || !cleanSecret) return;
-  if (ephemeralClaimSecrets.has(cleanId)) {
-    ephemeralClaimSecrets.delete(cleanId);
-  } else if (ephemeralClaimSecrets.size >= MAX_EPHEMERAL_SECRETS_IN_MEMORY) {
-    const oldest = ephemeralClaimSecrets.keys().next().value;
-    if (oldest !== undefined) ephemeralClaimSecrets.delete(oldest);
-  }
-  ephemeralClaimSecrets.set(cleanId, cleanSecret);
-}
-
-/** Read an in-memory bearer secret previously extracted for `balanceId`, if any. */
-export function peekClaimLinkSecret(balanceId: string): string | null {
-  return ephemeralClaimSecrets.get(balanceId.trim()) ?? null;
-}
-
-/** Wipe one or all in-memory claim secrets (on claim completion, dismiss, or tests). */
-export function clearClaimLinkSecret(balanceId?: string): void {
-  if (balanceId !== undefined) {
-    ephemeralClaimSecrets.delete(balanceId.trim());
-    return;
-  }
-  ephemeralClaimSecrets.clear();
-}
-
-/** Extract the `#s=` bearer secret from a raw URL's fragment without touching query params. */
-export function extractSecretFromUrlFragment(url: string | null | undefined): string | null {
-  if (typeof url !== 'string') return null;
-  const hashIndex = url.indexOf('#');
-  if (hashIndex === -1) return null;
-  const fragment = url.slice(hashIndex + 1);
-  for (const [key, value] of parseQuery(fragment)) {
-    if (key === 's' && value.trim()) {
-      return value.trim();
-    }
-  }
-  return null;
+function moneyLinkRoute(pathAndQuery: string): string | null {
+  const link = readLink(pathAndQuery, sha256);
+  if (!link) return null;
+  const route = `/claim?n=${link.network}`;
+  if (!link.ok) return link.why === 'missing' || link.why === 'cut' ? route : `${route}&wrong=${link.why}`;
+  const secret = StrKey.encodeEd25519SecretSeed(Buffer.from(seedOf(link.secret, link.network, sha256)));
+  return `${route}&k=${rememberInLink({ secret, note: link.note || null })}`;
 }
 
 /**
@@ -319,21 +321,17 @@ export function resolveDeepLink(url: string, _context: DeepLinkContext = {}): st
 }
 
 function resolveInAppPath(pathAndQuery: string): string {
-  const secret = extractSecretFromUrlFragment(pathAndQuery);
+  const moneyLink = moneyLinkRoute(pathAndQuery);
+  if (moneyLink) return moneyLink;
   const { path, query } = splitPathAndQuery(pathAndQuery);
   const normalized = normalizePath(path);
   // `/claim/<balanceId>`: the id is case-sensitive, so take it from the raw path.
   const claimMatch = /^\/claim\/([^/]+)$/i.exec(`/${decodeURIComponent(path.trim()).replace(/^\/+/, '').replace(/\/+$/, '')}`);
-  if (claimMatch?.[1]) {
-    const id = claimMatch[1];
-    if (secret) stashClaimLinkSecret(id, secret);
-    const merged = query ? `id=${encodeURIComponent(id)}&${query}` : `id=${encodeURIComponent(id)}`;
-    return buildTarget('/claim', merged);
-  }
-  if (normalized === '/claim' && secret) {
-    for (const [k, v] of parseQuery(query)) {
-      if (k === 'id' && v.trim()) stashClaimLinkSecret(v.trim(), secret);
-    }
+  if (claimMatch?.[1] || normalized === '/claim') {
+    const id = claimMatch?.[1];
+    const target = buildTarget('/claim', [id && `id=${encodeURIComponent(id)}`, query].filter(Boolean).join('&'));
+    const secret = id ? keyAfterHash(pathAndQuery) : null;
+    return secret ? `${target}&k=${rememberInLink({ secret, note: null })}` : target;
   }
   const payLink = /^\/pay\/([a-z0-9]{1,120})\/?$/i.exec(path.trim());
   if (payLink) {

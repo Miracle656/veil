@@ -21,6 +21,7 @@ import { whereImPaid } from '../services/read';
 import { say } from '../services/say';
 import { parseUnits } from '../services/send';
 import { useRead } from '../services/useRead';
+import { NETWORKS } from '../shared/lib/network';
 
 const one = (value: string | string[] | undefined): string => (Array.isArray(value) ? value[0] : value) ?? '';
 
@@ -48,7 +49,7 @@ function Receive({ network }: { network: 'mainnet' | 'testnet' }) {
   const known = code || one(params.issuer) ? resolveRequestedAsset(code, one(params.issuer) || undefined, network) : { ok: true as const, asset: null };
   const amount = parseUnits(one(params.amount)) === null ? '' : one(params.amount);
   const asks = known.ok && (amount || known.asset) ? `${amount ? `${amount} ` : ''}${known.asset?.code ?? 'XLM'}` : null;
-  const uri = address && !bare && asks && known.ok ? buildSep7PayUri({ destination: address, ...(amount && { amount }), ...(known.asset && { assetCode: known.asset.code, assetIssuer: known.asset.issuer }) }) : address;
+  const uri = address && !bare && asks && known.ok ? buildSep7PayUri({ destination: address, ...(amount && { amount }), ...(known.asset && { assetCode: known.asset.code, assetIssuer: known.asset.issuer }), ...(network === 'testnet' && { networkPassphrase: NETWORKS.testnet.networkPassphrase }) }) : address;
 
   const body = <Body address={address} network={network} code={uri} asks={asks} trouble={mine.is === 'failed' ? mine : undefined} none={mine.is === 'ready' && !paid} bare={bare} card={open} />;
   if (!open) return body;

@@ -170,6 +170,8 @@ export function buildSep7PayUri(opts: {
   assetIssuer?: string
   memo?: string
   memoType?: Sep7MemoType | string
+  /** A request that names no network is for mainnet, so one for test money says so. */
+  networkPassphrase?: string
 }): string {
   const params = new URLSearchParams()
   params.set('destination', opts.destination)
@@ -178,6 +180,7 @@ export function buildSep7PayUri(opts: {
   if (opts.assetIssuer) params.set('asset_issuer', opts.assetIssuer)
   if (opts.memo) params.set('memo', opts.memo)
   if (opts.memoType) params.set('memo_type', opts.memoType)
+  if (opts.networkPassphrase) params.set('network_passphrase', opts.networkPassphrase)
 
   return `${WEB_STELLAR_SCHEME}pay?${params.toString()}`
 }
@@ -205,7 +208,7 @@ export function buildStellarMemo(memo: string, memoType?: string | null): Memo |
     case 'text': {
       const bytes = new TextEncoder().encode(trimmed)
       if (bytes.length > 28) {
-        throw new Error(`Text memo exceeds 28 bytes limit (${bytes.length} bytes).`)
+        throw new Error('The memo is too long. A memo can have 28 letters at most.')
       }
       return Memo.text(trimmed)
     }

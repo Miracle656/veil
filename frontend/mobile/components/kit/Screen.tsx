@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, type ReactElement, type ReactNode, type Ref } from 'react';
 import { AccessibilityInfo, StyleSheet, View, type RefreshControlProps, type StyleProp, type Text, type ViewStyle } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
-import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
@@ -12,7 +11,8 @@ import { TYPE } from '../../theme/type';
 import { IconButton } from './Button';
 import { useDeckCard } from './deck/card';
 import { On, useGround, useRolesOf, type GroundName } from './ground';
-import { LAYER, useLowest } from './lowest';
+import { useKeyboardRoom } from './keyboard';
+import { LAYER, useClockHeld, useLowest } from './lowest';
 import { part, useInFront } from './motion';
 import { Said } from './Note';
 import { useMeasures, type Measures } from './useMeasures';
@@ -21,7 +21,8 @@ import { fitAnton, Tag, typeOf, Words } from './Words';
 /** The clock and the battery, readable on `on`. Only the screen in front says so. */
 export function Bars({ on }: { on: GroundName }) {
   const { dark } = useRolesOf(on);
-  return useInFront() ? <StatusBar style={dark ? 'light' : 'dark'} /> : null;
+  const front = useInFront();
+  return !useClockHeld() && front ? <StatusBar style={dark ? 'light' : 'dark'} /> : null;
 }
 
 type ScreenProps = {
@@ -139,10 +140,7 @@ export function Screen({ on = 'page', head, headOn = on, children, foot, keys, f
 
 /** As high as the keyboard, without what the foot already leaves for Android. */
 function AboveKeyboard({ on }: { on: string }) {
-  const { bottom } = useMeasures();
-  const { height } = useReanimatedKeyboardAnimation();
-  const style = useAnimatedStyle(() => ({ height: Math.max(0, -height.value - bottom) }));
-  return <Animated.View style={[{ backgroundColor: on }, style]} />;
+  return <View style={{ backgroundColor: on, height: useKeyboardRoom() }} testID="above-keyboard" />;
 }
 
 /** Where the title of a screen stands, and how large it can be. The deck brings its name here. */

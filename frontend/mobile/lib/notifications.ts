@@ -27,7 +27,7 @@ import { Platform } from 'react-native';
 import { whilePhoneAsks } from './cover';
 import { cardRoute } from './deepLinks';
 import { notHereRoute } from './notInApp';
-import { getNotifIncoming, getNotifOutgoing, hydrateNotifPrefs } from './notificationPrefs';
+import { getNotificationCategory, getNotifIncoming, getNotifOutgoing, hydrateNotifPrefs } from './notificationPrefs';
 
 // ── Permission handling ──────────────────────────────────────────────────────
 
@@ -50,6 +50,16 @@ export async function requestNotificationPermissions(): Promise<boolean> {
 
   const result = (await whilePhoneAsks(() => Notifications.requestPermissionsAsync())) as { granted?: boolean };
   return !!result.granted;
+}
+
+/** Whether the phone lets Veil notify at all. It only looks, and asks nobody. Null when it cannot be read. */
+export async function phoneLetsNotify(): Promise<boolean | null> {
+  if (Platform.OS === 'web') return null;
+  try {
+    return !!((await Notifications.getPermissionsAsync()) as { granted?: boolean }).granted;
+  } catch {
+    return null;
+  }
 }
 
 /** Set once the app has asked by itself. */
@@ -149,6 +159,14 @@ const SAFE_NOTIFICATION_BODIES = new Set([
   'A payment arrived.',
   'A payment was sent.',
   'A transaction was confirmed.',
+  'The bank was told to pay. Look at the messages of your bank.',
+  'The naira are in the account.',
+  'Your USDC is being sent back.',
+  'Your USDC was sent back.',
+  'It did not go through. Look how it stands.',
+  'It is sent to the phone.',
+  'It did not go through. Your payment is being sent back.',
+  'It did not go through. Your payment was sent back.',
 ]);
 
 export function assertSafePushBody(body: string): string {
@@ -240,19 +258,56 @@ export async function fireTransferNotification(params: {
         eventId: params.eventId,
       },
     },
-    // Android carries the channel on the TRIGGER, not the content, and a null
-    // trigger cannot name one — so it would land on the default channel at
-    // DEFAULT importance and never appear as a banner. A one-second interval is
-    // the shortest trigger that can name a channel; iOS ignores channelId and
-    // treats a null trigger as immediate.
-    trigger:
-      Platform.OS === 'android'
-        ? {
-            type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-            seconds: 1,
-            channelId: 'transfers',
-          }
-        : null,
+    trigger: atOnce(),
+  });
+}
+
+/**
+ * Android carries the channel on the TRIGGER, not the content, and a null
+ * trigger cannot name one — so it would land on the default channel at
+ * DEFAULT importance and never appear as a banner. A one-second interval is
+ * the shortest trigger that can name a channel; iOS ignores channelId and
+ * treats a null trigger as immediate.
+ */
+const atOnce = (): Notifications.NotificationTriggerInput =>
+  Platform.OS === 'android' ? { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, channelId: 'transfers' } : null;
+
+/** What a notification says about a cash-out: no amount, no name, no bank. */
+export type CashOutNews = 'sent' | 'paid' | 'returning' | 'returned' | 'failed';
+const CASH_OUT_NEWS: Record<CashOutNews, string> = {
+  sent: 'The bank was told to pay. Look at the messages of your bank.',
+  paid: 'The naira are in the account.',
+  returning: 'Your USDC is being sent back.',
+  returned: 'Your USDC was sent back.',
+  failed: 'It did not go through. Look how it stands.',
+};
+
+/** Tells how a cash-out went on while the app was closed. `route`: where it can be seen. No-op when the person switched Money off. */
+export async function fireCashOutNotification(news: CashOutNews, route: '/cash-out' | typeof NOTIFICATION_ROUTE): Promise<void> {
+  await hydrateNotifPrefs();
+  if (!getNotificationCategory('activity')) return;
+  await Notifications.scheduleNotificationAsync({
+    content: { title: 'Your cash-out', body: assertSafePushBody(CASH_OUT_NEWS[news]), sound: false, data: { route } },
+    trigger: atOnce(),
+  });
+}
+
+/** What a notification says about airtime: no amount, no number. */
+export type TopUpNews = 'done' | 'returning' | 'returned' | 'failed';
+const TOP_UP_NEWS: Record<TopUpNews, string> = {
+  done: 'It is sent to the phone.',
+  returning: 'It did not go through. Your payment is being sent back.',
+  returned: 'It did not go through. Your payment was sent back.',
+  failed: 'It did not go through. Look how it stands.',
+};
+
+/** Tells how a top-up went on while the app was closed. No-op when the person switched Money off. */
+export async function fireTopUpNotification(news: TopUpNews): Promise<void> {
+  await hydrateNotifPrefs();
+  if (!getNotificationCategory('activity')) return;
+  await Notifications.scheduleNotificationAsync({
+    content: { title: 'Your airtime', body: assertSafePushBody(TOP_UP_NEWS[news]), sound: false, data: { route: NOTIFICATION_ROUTE } },
+    trigger: atOnce(),
   });
 }
 

@@ -61,9 +61,10 @@ it('what did not answer is not nothing', async () => {
   expect(await whatStaysBehind()).toBe('not-read');
 });
 
-it('on mainnet, where perps and deposit addresses are closed, those are not asked', async () => {
+it('on mainnet, where perps are closed, those are not asked, and deposit addresses keep the account as anywhere', async () => {
   mockName = 'mainnet';
   expect(await whatStaysBehind()).toBeNull();
   expect(mockTrader).not.toHaveBeenCalled();
-  expect(mockDeposits).not.toHaveBeenCalled();
+  mockDeposits.mockResolvedValue({ addresses: [{}] });
+  expect(await whatStaysBehind()).toBe('deposit-addresses');
 });

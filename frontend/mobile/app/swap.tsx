@@ -201,7 +201,7 @@ function Swap({ network, params }: { network: 'mainnet' | 'testnet'; params: { f
                 <Line name="Price" value={`1 ${from.code} is ${rateOf(shown)} ${to.code}`} />
                 {shown.costs === null ? null : <Line name="Lost to the price gap" value={`${shown.costs.toFixed(2)}%`} />}
                 <Line name="Coin you get" value={swapAssetLabel(to, network)} />
-                {shown.veilFee ? <Line name="Veil’s fee" value={shown.veilFee} /> : null}
+                {shown.veilFee ? <Line name="Veil’s fee" value={`${shown.veilFee.amount} ${shown.veilFee.assetCode}`} /> : null}
                 <Line name="Network fee" value={shown.fee} />
                 {shown.costs === null && shown.unmeasured ? <Words as="detail" muted style={styles.said}>{shown.unmeasured}</Words> : null}
                 {holds ? null : <Words as="detail" style={styles.said}>{`You hold ${to.code} for the first time. Stellar keeps 0.5 XLM of yours aside for it, and gives it back when you stop.`}</Words>}

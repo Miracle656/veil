@@ -20,7 +20,7 @@ import { MAX_MUXED_ID, decodeMuxedContract, encodeMuxedContract } from '@veil/mu
 import { EURC_TESTNET_ISSUER, getAssetIssuer } from './assets'
 import { contractAddressesWork, type AddressKind } from './depositKind'
 import { keep, putAside, readKept } from './depositsKept'
-import { DEPOSITS_ON_MAINNET, depositsTriedHere } from './depositsOpen'
+import { DEPOSITS_ON_MAINNET } from './depositsOpen'
 import { NETWORKS, getNetworkName, type VeilNetworkName } from './network'
 import { decodeSpendingAddress, encodeSpendingAddress } from './spendingAddress'
 import { formatUnits, parseUnits } from './yield/units'
@@ -57,9 +57,9 @@ export function depositAssets(network: VeilNetworkName): readonly KnownAsset[] {
 const isDepositAsset = (code: unknown, network: VeilNetworkName): code is DepositAsset =>
   depositAssets(network).some((asset) => asset.code === code)
 
-/** Whether deposit addresses are made and paid on `network`, in this browser. The one answer for the owner's page, the pay page and Send. */
+/** Whether deposit addresses are made and paid on `network`. The one answer for the owner's page, the pay page and Send. */
 export const depositsAreOpen = (network: VeilNetworkName = getNetworkName(), onMainnet: boolean = DEPOSITS_ON_MAINNET): boolean =>
-  network !== 'mainnet' || onMainnet || depositsTriedHere()
+  network !== 'mainnet' || onMainnet
 
 // ── One address ────────────────────────────────────────────────────────────
 
@@ -356,8 +356,9 @@ export function readPayLink(address: string, query: URLSearchParams | string): P
   const network = params.get('n')
   if (network === null) return refuse('This link does not say which network it is for. Ask for it again.')
   if (network !== 'testnet' && network !== 'mainnet') return refuse('This link is for a network that Veil does not know.')
-  if (!depositsAreOpen(network) || (!account && !contractAddressesWork(network))) {
-    return refuse('Deposit addresses work on the test network for now, and this link is for mainnet. Do not pay it.')
+  if (!depositsAreOpen(network)) return refuse('Deposit addresses work on the test network for now, and this link is for mainnet. Do not pay it.')
+  if (!account && !contractAddressesWork(network)) {
+    return refuse('A deposit address that starts with W works on the test network only, and this link is for mainnet. Do not pay it. Ask for a new link.')
   }
 
   const asset = params.get('asset')

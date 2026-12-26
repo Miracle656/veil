@@ -10,6 +10,7 @@ import {
   rpc as SorobanRpc,
   xdr,
 } from '@stellar/stellar-sdk';
+import { defaultPasskeyLabel } from '@veil/sdk';
 import { Buffer } from 'buffer';
 import * as Crypto from 'expo-crypto';
 // react-native-passkeys is a native module absent in Expo Go; load it lazily so
@@ -17,6 +18,7 @@ import * as Crypto from 'expo-crypto';
 // ceremony throws a clear error only when actually invoked.
 import type * as PasskeysModule from 'react-native-passkeys';
 import { getNetwork, type VeilNetwork, type VeilNetworkName } from './network';
+import { getRelyingPartyId } from './relyingParty';
 import { setPasskeyCredential, setWalletAddress } from './walletStore';
 import { askingOverTheApp } from './cover';
 import { base64UrlToUint8Array, uint8ArrayToBase64Url } from './webauthn';
@@ -372,10 +374,6 @@ export type NewSigner = {
   publicKeyHex: string;
 };
 
-function getRelyingPartyId(): string | undefined {
-  return process.env['EXPO_PUBLIC_PASSKEY_RP_ID']?.trim() || undefined;
-}
-
 /**
  * Create a passkey on this device to serve as the wallet's new signer.
  *
@@ -384,18 +382,20 @@ function getRelyingPartyId(): string | undefined {
  * the key only becomes this device's credential once the on-chain rotation has
  * actually completed.
  */
-export async function createRecoverySigner(walletAddress: string): Promise<NewSigner | null> {
+export async function createRecoverySigner(): Promise<NewSigner | null> {
   if (!passkeys().isSupported()) {
     throw new Error('Passkeys are not supported on this device.');
   }
 
+  const userId = Crypto.getRandomBytes(16);
+  const label = defaultPasskeyLabel(userId);
   const created = await passkeys().create({
     challenge: uint8ArrayToBase64Url(Crypto.getRandomBytes(32)),
     rp: { id: getRelyingPartyId(), name: 'Veil' },
     user: {
-      id: uint8ArrayToBase64Url(Crypto.getRandomBytes(32)),
-      name: walletAddress,
-      displayName: 'Veil wallet',
+      id: uint8ArrayToBase64Url(userId),
+      name: label,
+      displayName: label,
     },
     pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
     authenticatorSelection: {

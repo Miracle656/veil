@@ -37,6 +37,8 @@ const BUNDLE_IDENTIFIER = 'xyz.veil.wallet';
  * marketing site and docs must keep working as web pages.
  */
 const LINKED_PATHS = ['pay', 'send', 'receive', 'create-wallet', 'link-discord', 'claim'];
+/** The pages of a money link. The whole path, and not its beginning: /manifest.json begins with /m too. */
+const LINKED_PAGES = ['m', 'mt'];
 
 /**
  * A build that is given to people, as opposed to one for development or tests.
@@ -121,9 +123,10 @@ const config: ExpoConfig = {
         action: 'VIEW',
         autoVerify: true,
         category: ['BROWSABLE', 'DEFAULT'],
-        data: ASSOCIATED_DOMAINS.flatMap((host) =>
-          LINKED_PATHS.map((path) => ({ scheme: 'https', host, pathPrefix: `/${path}` })),
-        ),
+        data: ASSOCIATED_DOMAINS.flatMap((host) => [
+          ...LINKED_PATHS.map((path) => ({ scheme: 'https', host, pathPrefix: `/${path}` })),
+          ...LINKED_PAGES.map((page) => ({ scheme: 'https', host, path: `/${page}` })),
+        ]),
       },
     ],
   },

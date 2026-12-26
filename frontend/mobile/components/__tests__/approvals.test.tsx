@@ -5,15 +5,17 @@ import type { PermissionRequest } from '../../lib/dappBridge';
 import { DappApprovalModal } from '../DappApprovalModal';
 import { WalletConnectApprovalModal } from '../WalletConnectApprovalModal';
 
-const mockApprove = jest.fn(async (_request: unknown) => undefined);
+const mockApprove = jest.fn(async (_request: unknown, _digest?: string) => undefined);
+const mockRead = jest.fn(async (_request: unknown): Promise<object> => CALL);
+const CALL = { is: 'call', digest: 'what-was-read', details: { operationType: 'contract', contractAddress: 'C', functionName: 'deposit', unexplained: true, calls: [{ depth: 0, contract: 'C', method: 'deposit', args: [] }, { depth: 1, contract: 'CTOKEN', method: 'transfer', args: ['5'] }], moves: [{ does: 'move', amount: '2.5 XLM', to: 'CSHOP' }] } };
 const mockReject = jest.fn(async (_request: unknown) => undefined);
 let mockPending: object[] = [];
 const TO = `G${'B'.repeat(55)}`;
-jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardEvents: { addListener: () => ({ remove: () => undefined }) }, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
 jest.mock('../../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 jest.mock('../../lib/passkey', () => ({ registerPasskeySigner: () => () => undefined }));
 jest.mock('../../hooks/useWalletConnect', () => ({ useWalletConnect: () => ({ pendingRequests: mockPending, sessions: [{ topic: 't', peer: { name: 'A shop', url: 'https://shop.example' } }] }) }));
-jest.mock('../../lib/walletConnect', () => ({ approveWalletConnectRequest: (r: unknown) => mockApprove(r), rejectWalletConnectRequest: (r: unknown) => mockReject(r) }));
+jest.mock('../../lib/walletConnect', () => ({ approveWalletConnectRequest: (...a: [unknown, string]) => mockApprove(...a), readWalletConnectRequest: (r: unknown) => mockRead(r), rejectWalletConnectRequest: (r: unknown) => mockReject(r) }));
 
 let now = 1_000_000;
 beforeEach(() => {
@@ -21,6 +23,7 @@ beforeEach(() => {
   mockPending = [];
   mockApprove.mockClear();
   mockReject.mockClear();
+  mockRead.mockReset().mockResolvedValue(CALL);
 });
 afterEach(() => jest.restoreAllMocks());
 const settle = () => act(async () => new Promise((ok) => setTimeout(ok, 10)));
@@ -81,13 +84,48 @@ it('says the same of a connected app, and tells it a yes or a no', async () => {
   await settle();
   expect(wordsOf(tree)).toContain('https://shop.example');
   expect(wordsOf(tree).join(' ')).toContain('1 more request waits after this one.');
-  expect(byId(tree, 'asked-not-read')).toBeDefined();
+  // The call, the one inside it, and the money.
+  expect(wordsOf(tree)).toEqual(expect.arrayContaining(['deposit', 'And one more call that you approve with it', 'transfer', '2.5 XLM']));
+  expect(byId(tree, 'asked-unexplained')).toBeDefined();
   now += 2_000;
   press(tree, 'walletconnect-approve');
   await settle();
-  expect(mockApprove).toHaveBeenCalledWith(mockPending[0]);
+  expect(mockApprove).toHaveBeenCalledWith(mockPending[0], 'what-was-read');
   press(tree, 'walletconnect-reject');
   await settle();
   expect(mockReject).toHaveBeenCalledWith(mockPending[0]);
+  act(() => tree.unmount());
+});
+
+it('reads a connected app’s request before it offers a yes, and says why Veil does not sign one', async () => {
+  let refuse = (_: Error) => {};
+  mockRead.mockReturnValue(new Promise((_, no) => (refuse = no)));
+  mockPending = [{ id: 3, topic: 't', method: 'stellar_signXDR', params: {} }];
+  const tree = draw(<WalletConnectApprovalModal />);
+  await settle();
+  now += 2_000;
+  press(tree, 'walletconnect-approve');
+  await settle();
+  expect(mockApprove).not.toHaveBeenCalled();
+  await act(async () => refuse(new Error('This call would change your wallet itself.')));
+  expect(wordsOf(tree)).toEqual(expect.arrayContaining(['Veil does not sign this', 'This call would change your wallet itself.']));
+  expect(byId(tree, 'walletconnect-approve')).toBeUndefined();
+  press(tree, 'walletconnect-reject');
+  await settle();
+  expect(mockReject).toHaveBeenCalledWith(mockPending[0]);
+  act(() => tree.unmount());
+});
+
+it('says of a question that nothing is signed', async () => {
+  mockRead.mockResolvedValue({ is: 'question' });
+  mockPending = [{ id: 4, topic: 't', method: 'stellar_getAddress', params: {} }];
+  const tree = draw(<WalletConnectApprovalModal />);
+  await settle();
+  expect(wordsOf(tree)).toContain('Show it your address?');
+  expect(wordsOf(tree).join(' ')).toContain('It cannot move anything.');
+  now += 2_000;
+  press(tree, 'walletconnect-approve');
+  await settle();
+  expect(mockApprove).toHaveBeenCalledWith(mockPending[0], undefined);
   act(() => tree.unmount());
 });

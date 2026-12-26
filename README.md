@@ -72,7 +72,7 @@ screen, a tour of all the tools starts by itself. The switch is merged for the w
 | [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation, and for the perps markets | `contracts-defi/scripts/verify.sh` |
 | [Agent wallet with real limits](#agent-wallet-with-real-limits) | Medium | Done over x402 (not MPP), on testnet | `/agent-limits` |
 | [Yield router](docs/YIELD_ROUTER.md) | Medium | Built on testnet: test USDC in two Blend pools and a DeFindex vault, side by side, each label with its read. A move is two transactions, approved with the passkey once. Built for mainnet too, lending 1 to 100 USDC a deposit through Blend's Fixed v2.1 pool, on Yield and on Earn, and closed to the public there for now. Taking money out is always open. Tried with real money on 22 December 2026 with 1 USDC, in and out again; not tried: a part taken out, a move, a deposit from Earn, or a larger amount | `/yield` |
-| [One contract, a million deposit addresses](#deposit-addresses) | Spicy | Done on testnet: a wallet hands out an address for each customer or invoice, and says which one was paid. The one contract is the person's own wallet, so Veil holds nobody's money. Closed to the public on mainnet for now | `/receive/addresses` |
+| [One contract, a million deposit addresses](#deposit-addresses) | Spicy | Done, with test money and with real money: a wallet hands out an address for each customer or invoice, and says which one was paid. The one contract is the person's own wallet, so Veil holds nobody's money. With real money the addresses stand on the wallet's spending account | `/receive/addresses` |
 | [A market Stellar lacks](#a-market-stellar-lacks-perps) | Wild | Built as perps on XLM, BTC and ETH, on testnet. Perps already run on Stellar mainnet | `/perps` |
 | [Quantum-safe account](#quantum-safe-account-not-entered) | Spicy | Not entered: Veil had it before 14 December | |
 | [The other seven](#not-started) | | Not started | |
@@ -454,9 +454,13 @@ wallet is a contract. So the "one contract" here is **the person's own wallet**:
 money lands in it, and nothing is deployed. One shared Veil contract would make
 Veil hold other people's money, so we did not build that.
 
-**A wallet that the Android app set up** gets the same thing on its spending account (M…,
-CAP-27), because this website cannot move money out of that wallet's contract. The page
-decides which kind it is, and what an M address is paid can be used at once.
+**With real money, and for a wallet that the Android app set up**, the addresses stand on the
+wallet's spending account (M…, CAP-27). More wallets can pay those, and what they are paid
+can be used at once. The page decides which kind it is.
+
+**On mainnet** it is open to everybody since 26 December 2026, and was tried with 1 USDC of real money. The spending
+account has to be on Stellar first, with about 2 XLM, and USDC turned on in Assets to be paid
+in it. Veil's own Send pays a link at most 10 XLM, USDC or EURC at a time while this is new.
 
 **No wallet?** Open [this pay page](https://app.useveilapp.xyz/pay/WBHAKQDDK3FBOHL7BUK7QNGCUOOASQBZZVT25AAI642TP6GPZAE62QS563TXEHXCMODGK?n=testnet&asset=XLM&for=A+try+from+the+README&from=6397499)
 and press **Pay with test money**. It takes about 15 seconds. It asks for no set
@@ -512,12 +516,13 @@ is built this way: [ADR 0014](docs/adr/0014-deposit-addresses.md).
 **Pull requests.** [#1715](https://github.com/Miracle656/veil/pull/1715), and
 [#1726](https://github.com/Miracle656/veil/pull/1726) for paying one from Veil's own Send.
 
-**Not done.** Mainnet. Few wallets can pay a W address yet. Veil's own Send does, on the
-test network. A match is a label: anybody can pay any address any amount. To spend what
-came in, the owner first moves it to the spending account on Home, with the passkey.
-Veil reads which address was paid from Stellar's RPC, which keeps it for about 7 days,
-so the wallet has to be opened once a week. The names are kept in one browser, and can
-be saved to a file.
+**Not done.** W addresses on mainnet: few wallets can pay one yet. Veil's own Send does, on
+the test network. To spend what came in to one, the owner first moves it to the spending
+account on Home, with the passkey, and Stellar's RPC keeps which one was paid for about 7
+days, so the wallet has to be opened once a week. None of that holds for M addresses. Some
+wallets and exchanges cannot pay an M address, or may leave its number out: then the money
+arrives without a name. A match is a label: anybody can pay any address any amount. The names
+are kept in one browser, and can be saved to a file.
 
 ### A market Stellar lacks: perps
 
@@ -764,10 +769,10 @@ the Android branch (#1600 and #1601).
 ### Live on Stellar mainnet
 
 Veil's v1 contracts are deployed and transacting on mainnet, and the price
-guard and the [deposits from Base](docs/CCTP_DEPOSIT.md#mainnet) built for Full
-Orbit run there too. [Yield](docs/YIELD_ROUTER.md#mainnet) is built for mainnet
-and closed to the public there for now. Neither Yield nor the deposits add a
-contract of Veil's.
+guard, the [deposits from Base](docs/CCTP_DEPOSIT.md#mainnet) and the
+[deposit addresses](docs/DEPOSIT_ADDRESSES.md#on-mainnet) built for Full Orbit run there too. [Yield](docs/YIELD_ROUTER.md#mainnet) is built for mainnet
+and closed to the public there for now. Yield, the deposits and the deposit
+addresses add no contract of Veil's.
 
 | | |
 | --- | --- |

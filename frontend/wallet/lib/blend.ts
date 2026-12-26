@@ -332,12 +332,16 @@ export async function buildBlendWithdrawAllXdr(params: WithdrawAllParams): Promi
   })
 }
 
-/** A pool, read as Blend v2 and else as v1. */
+/** What blend-sdk says of a pool's settings when a field of v2 is missing: `supply_cap` or `enabled`. */
+const FIELDS_MISSING = /ReserveConfig\w* scvMap value malformed/
+
+/** A pool, read as Blend v2, and as v1 when its settings are those of v1. That it did not answer says nothing of its kind. */
 export async function loadPool(poolId: string): Promise<PoolV1 | PoolV2> {
   const network = blendNetwork()
   try {
     return await PoolV2.load(network, poolId)
-  } catch {
+  } catch (error) {
+    if (!(error instanceof Error && FIELDS_MISSING.test(error.message))) throw error
     return PoolV1.load(network, poolId)
   }
 }

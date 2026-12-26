@@ -1,13 +1,19 @@
 /**
  * Dollars from another chain, for the screens. The phone has no EVM wallet, so the
  * transfer is started elsewhere (Veil in a computer's browser, or Circle's own app),
- * and brought in here by its transaction. Testnet only.
+ * and brought in here by its transaction, or found by the account it was sent from.
+ * Veil's server delivers it on Stellar and pays for that (docs/CCTP_DEPOSIT.md). With
+ * real money it says which chains are open, and delivers to a Veil wallet and to the
+ * spending account that goes with one.
  */
-import { getWalletAddress } from '../lib/walletStore';
-import { fastMaxFee, formatStellarUsdc, type SourceChain } from '../shared/lib/cctp';
+import { getPasskeyPublicKey, getWalletAddress } from '../lib/walletStore';
+import { MAINNET_MAX_DEPOSIT, MAINNET_MIN_DEPOSIT, fastMaxFee, formatStellarUsdc, isAccountNeed, type SourceChain } from '../shared/lib/cctp';
 import { sourceChains } from '../shared/lib/cctpChains';
 import { DeliveryRefused, askDelivery, depositRecipient, fetchDeliveryInfo, waitForDelivery, type Delivered, type Recipient } from '../shared/lib/cctpDeposit';
+import type { Eip1193 } from '../shared/lib/evmWallets';
+import { findTransfers } from '../shared/lib/findTransfers';
 import { getUsdcIssuer } from '../shared/lib/network';
+import { fetch } from '../shared/lib/onPhone';
 import { forgetUnfinished, isEvmHash, keepUnfinished, unfinishedTransfers, type Unfinished } from '../shared/lib/unfinishedTransfers';
 import { enableUsdc } from '../lib/enableUsdc';
 import { requirePasskey } from '../shared/lib/passkeyAuth';
@@ -35,6 +41,8 @@ export interface Routes {
    * wallet's contract, and for a test wallet that is only a key it cannot land.
    */
   lands: Recipient | null;
+  /** How much one transfer may be, in USDC, with real money. Null: no limit of Veil's. */
+  limits: { least: string; most: string } | null;
   /** Transfers this phone knows of that have not arrived. */
   unfinished: Unfinished[];
 }
@@ -46,14 +54,16 @@ async function whereItLands(network: VeilNetwork, spending: string | null, walle
   if (!fallback) return null;
   const lands = await depositRecipient({ spending, wallet: fallback, horizonUrl: network.horizonUrl, usdcIssuer: getUsdcIssuer(), network: network.name });
   if (lands.kind === 'spending') return lands;
-  return { address: fallback, kind: contract ? 'wallet' : 'spending', needs: lands.needs ?? 'usdc-off' };
+  // With real money the reason is looked up, and none is given when the ledger did not say.
+  const needs = lands.needs ?? (network.name === 'testnet' ? 'usdc-off' : undefined);
+  return { address: fallback, kind: contract ? 'wallet' : 'spending', ...(needs && { needs }) };
 }
 
 /** The chains, and where the money lands. */
 export function readRoutes(): Promise<Routes> {
   return reading(async (network) => {
     const shut = closed('other-chain', network.name);
-    if (shut) return { routes: [], why: shut, lands: null, unfinished: [] };
+    if (shut) return { routes: [], why: shut, lands: null, limits: null, unfinished: [] };
     const [info, spending, wallet] = await Promise.all([fetchDeliveryInfo(network.name), spendingAccount(), getWalletAddress()]);
     const lands = await whereItLands(network, spending, wallet);
     const routes = info
@@ -66,6 +76,7 @@ export function readRoutes(): Promise<Routes> {
       routes,
       why: routes.length > 0 ? null : 'Veil is not bringing transfers in just now. Try again later: a transfer already sent is not lost.',
       lands,
+      limits: network.name === 'mainnet' ? { least: formatStellarUsdc(MAINNET_MIN_DEPOSIT * 10n), most: formatStellarUsdc(MAINNET_MAX_DEPOSIT * 10n) } : null,
       unfinished: wallet ? unfinishedTransfers(wallet) : [],
     };
   });
@@ -82,12 +93,59 @@ export function ofOneUsdc(routes: Route[]): { fee: string; get: string } | null 
   return { fee: formatStellarUsdc(most * 10n), get: formatStellarUsdc((ONE - most) * 10n) };
 }
 
+/** The names of the chains Veil brings dollars in from now. Null when none is open. */
+export const readOpenChains = (): Promise<string[] | null> =>
+  reading(async ({ name }) => {
+    const info = await fetchDeliveryInfo(name);
+    const open = info ? sourceChains(name).filter(({ domain }) => info.sources.some((source) => source.domain === domain)) : [];
+    return open.length > 0 ? open.map((chain) => chain.name) : null;
+  });
+
 /** The transaction in what was pasted: by itself, or in a link of a chain's explorer, which says the chain too. */
 export function transactionIn(text: string, routes: Route[]): { hash: string; domain: number | null } | null {
   const hash = /0x[0-9a-fA-F]{64}(?![0-9a-fA-F])/.exec(text)?.[0];
   if (!hash) return null;
   const route = routes.find(({ chain }) => text.toLowerCase().includes(`${chain.explorer.toLowerCase()}/`));
   return { hash, domain: route?.chain.domain ?? null };
+}
+
+/** An account on another chain in what was pasted: 0x and 40 letters and digits. */
+export const accountIn = (text: string): string | null => /^\s*(0x[0-9a-fA-F]{40})\s*$/.exec(text)?.[1] ?? null;
+
+/** One transfer to this wallet that an account on another chain sent. */
+export interface SentBefore extends Unfinished {
+  /** "5", before Circle's fee. */
+  usdc: string;
+  leftAt: Date | null;
+}
+
+/** Public nodes that look through 50,000 blocks at once. A chain's own often looks through none for everybody. */
+const LOOKS_BACK: Record<string, string> = { Base: 'https://base-rpc.publicnode.com', 'Base Sepolia': 'https://base-sepolia-rpc.publicnode.com' };
+/** A public node of the chain, where the website asks the person's EVM wallet. It reads, and never signs. */
+const nodeOf = (chain: SourceChain, account: string): Eip1193 => ({
+  request: async ({ method, params }) => {
+    if (method === 'eth_accounts') return [account];
+    const response = await fetch(LOOKS_BACK[chain.name] ?? chain.rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: params ?? [] }) });
+    const { result, error } = (await response.json()) as { result?: unknown; error?: { code?: number; message?: string } };
+    if (!response.ok || error) throw Object.assign(new Error(error?.message ?? 'No answer.'), { code: error?.code });
+    return result;
+  },
+});
+
+/** What `account` sent to this wallet from the chain `domain` in the last days: the newest five. `all` is false when it could not look all the way back. */
+export function findSent(domain: number, account: string, stop?: AbortSignal): Promise<{ found: SentBefore[]; since: Date | null; all: boolean }> {
+  return reading(async ({ name }) => {
+    mustBeOpen('other-chain', name);
+    const chain = sourceChains(name).find((one) => one.domain === domain);
+    if (!chain) throw new Error('Veil does not know this chain.');
+    const mine = (await Promise.all([spendingAccount(), getWalletAddress()])).filter((one): one is string => !!one);
+    try {
+      const { burns, since, ended } = await findTransfers({ provider: nodeOf(chain, account), chain, account, recipients: mine, network: name, signal: stop });
+      return { found: burns.map(({ hash, amount, leftAt }) => ({ domain, hash, usdc: formatStellarUsdc(amount * 10n), leftAt })), since, all: ended === 'all' || ended === 'enough' };
+    } catch {
+      throw new Error(`${chain.name} did not answer just now. Try again in a moment, or paste the transaction instead.`);
+    }
+  });
 }
 
 /** Lets the spending account hold USDC, so that what comes in can land there. It locks 0.5 XLM. */
@@ -137,16 +195,34 @@ export async function bringIn(transfer: Unfinished, told: (how: Bringing) => voi
       await readingAndKeeping(async ({ name }, signal) => {
         mustBeOpen('other-chain', name);
         const wallet = await getWalletAddress();
-        // Asked once first: only what Veil says is on its way is kept.
-        const first = await askDelivery(transfer.domain, transfer.hash, name);
-        if (first.status !== 'waiting') {
-          if (wallet) forgetUnfinished(wallet, transfer.hash);
-          return arrived(first);
-        }
-        if (wallet) keepUnfinished(wallet, transfer);
-        told({ is: 'waiting', detail: first.detail });
-        const answer = await waitForDelivery(wallet ?? '', transfer, (detail) => told({ is: 'waiting', detail }), { signal, network: name });
-        return answer ? arrived(answer) : ({ is: 'left' } as const);
+        /** `walletKey`: this wallet's own passkey, which with real money has to ask for what goes to its spending account. */
+        const go = async (walletKey: string | null): Promise<Bringing> => {
+          // Asked once first: only what Veil says is on its way is kept.
+          const first = await askDelivery(transfer.domain, transfer.hash, name, undefined, walletKey, wallet ?? undefined);
+          if (first.status !== 'waiting') {
+            if (wallet) forgetUnfinished(wallet, transfer.hash);
+            return arrived(first);
+          }
+          if (wallet) keepUnfinished(wallet, transfer);
+          told({ is: 'waiting', detail: first.detail });
+          const answer = await waitForDelivery(wallet ?? '', transfer, (detail) => told({ is: 'waiting', detail }), { signal, network: name, walletKey });
+          return answer ? arrived(answer) : { is: 'left' };
+        };
+        const refused = async (error: unknown): Promise<never> => {
+          if (error instanceof DeliveryRefused && error.recipient) {
+            const spending = await spendingAccount();
+            // It can be brought in once the account can take it.
+            if (wallet && error.recipient === spending && isAccountNeed(error.code)) keepUnfinished(wallet, transfer);
+            if (error.code === 'recipient-refused' && ![wallet, spending].includes(error.recipient)) {
+              throw new DeliveryRefused(`${error.message} The transfer is for ${error.recipient.slice(0, 4)}…${error.recipient.slice(-4)}, which is not this wallet.`, error.status, error.code, { recipient: error.recipient });
+            }
+          }
+          throw error;
+        };
+        return go(null).catch(async (error: unknown) => {
+          const key = error instanceof DeliveryRefused && error.code === 'recipient-refused' && error.recipient === (await spendingAccount()) ? await getPasskeyPublicKey() : null;
+          return key ? go(key).catch(refused) : refused(error);
+        });
       }, stop),
     );
   } catch (error) {

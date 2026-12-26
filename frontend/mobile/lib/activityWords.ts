@@ -9,7 +9,9 @@ import { BLEND_FIXED_V2, BLEND_FIXED_V21 } from '../shared/lib/yield/mainnet';
 import { BLEND_LENDING_POOLS_TESTNET, DEFINDEX_USDC_VAULT_TESTNET, SOROSWAP_ROUTER_TESTNET } from '../shared/lib/yield/testnet';
 import type { TxRecord } from './activityFeed';
 import { DUST_AMOUNT_LABEL, isDustRecord } from './dust';
+import { BILL_TITLES, feeForWords, isBill, localPhone, nameOfNetwork, type KeptOrder } from './nairaWords';
 import type { VeilNetworkName } from './network';
+import { isVeilFee } from './platformFee';
 
 /** The names a person's own phone knows. */
 export interface Names {
@@ -19,10 +21,14 @@ export interface Names {
   people: ReadonlyMap<string, string>;
   /** The wallet's contract and its spending account: money between them only moved. */
   own: { wallet: string | null; account: string | null };
-  /** Where they paid to cash out. */
+  /** Where they paid to cash out. How the order stands is not known here, so the row says only what was sent. */
   cashedOutTo: ReadonlySet<string>;
+  /** The orders in naira that this phone wrote down, by the payment that belongs to each. */
+  orders: ReadonlyMap<string, KeptOrder>;
+  /** The accounts of the money links that this wallet made, and of those it took. */
+  links: { made: ReadonlySet<string>; taken: ReadonlySet<string> };
 }
-export const NO_NAMES: Names = { numbered: new Map(), people: new Map(), own: { wallet: null, account: null }, cashedOutTo: new Set() };
+export const NO_NAMES: Names = { numbered: new Map(), people: new Map(), own: { wallet: null, account: null }, cashedOutTo: new Set(), orders: new Map(), links: { made: new Set(), taken: new Set() } };
 
 /** The filters of the Activity page. A swap and a move between one's own places are under "All". */
 export type Kind = 'Sent' | 'Received' | 'DeFi' | 'Swap' | 'Moved';
@@ -70,6 +76,22 @@ export function amountWords(amount: string, asset: string): string {
 }
 
 const short = (address: string): string => (address.length > 12 ? `${address.slice(0, 4)}…${address.slice(-4)}` : address);
+
+/** What Veil's fee was for: by the order that was paid with it, else by what the same transaction did. */
+function feeAbout(tx: TxRecord, names: Names, order: KeptOrder | undefined): string {
+  if (order) return feeForWords(order);
+  if (tx.feeFor === 'swap') return 'For the swap';
+  if (!tx.feeFor) return '';
+  return names.cashedOutTo.has(tx.feeFor.to) ? 'For the cash-out' : 'For a payment';
+}
+
+/** Something bought from Services: "Airtime", "MTN, 0803 512 4471". */
+function boughtWords(order: Extract<KeptOrder, { category: unknown }>): Pick<Said, 'name' | 'about'> {
+  const { category, provider, identifier } = order;
+  const phone = category === 'airtime' || category === 'data';
+  return { name: BILL_TITLES[category] ?? 'Bill', about: [provider && nameOfNetwork(provider), phone ? localPhone(identifier) : identifier].filter(Boolean).join(', ') };
+}
+
 const isAddress = (text: string) => /^[GCMW][A-Z2-7]{55,68}$/.test(text);
 
 /**
@@ -113,23 +135,32 @@ export function saysOf(tx: TxRecord, names: Names, network: VeilNetworkName, kno
     return { kind: 'DeFi', name, about: tool.place, ...base };
   }
 
+  const order = tx.hash ? names.orders.get(tx.hash) : undefined;
+  if (isVeilFee(tx)) return { kind: 'Sent', name: 'Veil’s fee', about: feeAbout(tx, names, order), ...base };
+
   const { wallet, account } = names.own;
   if (counterparty === wallet || counterparty === account) {
     return { kind: 'Moved', name: 'Moved', about: counterparty === account ? 'To your spending account' : 'To your wallet’s own address', sum: amount, unit: asset, gain: false };
   }
+  // XLM that went or came with a coin, in the same transaction.
+  const beside = second && { other: { name: 'And', value: `${second.amount} ${second.asset}` } };
+  if (names.links.made.has(counterparty)) return { kind: received ? 'Received' : 'Sent', name: received ? 'Money link taken back' : 'Money link', about: received ? 'It came back to you' : 'To whoever opens it', ...base, ...beside };
+  if (received && names.links.taken.has(counterparty)) return { kind: 'Received', name: 'From a money link', about: 'You opened it', ...base, ...beside };
   const who = isAddress(counterparty) ? { label: received ? ('From' as const) : ('To' as const), address: counterparty } : undefined;
   if (received) {
+    if (order && !isBill(order) && order.kind === 'buy') return { kind: 'Received', name: 'Bought with naira', about: 'By bank transfer', ...base };
     const label = tx.numbered ? names.numbered.get(tx.numbered) : undefined;
     if (label) return { kind: 'Received', name: `${label} paid you`, about: 'Their own deposit address', ...base, who };
     const person = names.people.get(counterparty) ?? known;
     if (person) return { kind: 'Received', name: `${person} paid you`, about: short(counterparty), ...base, who };
     if (network === 'testnet' && counterparty === FAUCET) return { kind: 'Received', name: 'Received', about: 'From the test faucet', ...base };
-    return { kind: 'Received', name: 'Received', about: who ? `From ${short(counterparty)}` : '', ...base, who };
+    return { kind: 'Received', name: 'Received', about: who ? `From ${short(counterparty)}` : '', ...base, ...beside, who };
   }
-  if (names.cashedOutTo.has(counterparty)) return { kind: 'Sent', name: 'Cashed out', about: 'To a bank account', ...base };
+  if (order && isBill(order)) return { kind: 'Sent', ...boughtWords(order), ...base };
+  if (order || names.cashedOutTo.has(counterparty)) return { kind: 'Sent', name: 'Sent to cash out', about: order && !isBill(order) && order.bankName ? `To ${order.bankName}` : 'For a bank account', ...base };
   const person = names.people.get(counterparty) ?? known;
   if (counterparty === SOROSWAP_ROUTER_TESTNET) return { kind: 'Swap', name: 'Swapped', about: asset, ...base };
-  return { kind: 'Sent', name: person ? `Sent to ${person}` : 'Sent', about: who ? `${person ? '' : 'To '}${short(counterparty)}` : '', ...base, who };
+  return { kind: 'Sent', name: person ? `Sent to ${person}` : 'Sent', about: who ? `${person ? '' : 'To '}${short(counterparty)}` : '', ...base, ...beside, who };
 }
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();

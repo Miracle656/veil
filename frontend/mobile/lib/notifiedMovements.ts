@@ -20,10 +20,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /** AsyncStorage key holding the seen-notifications watermark. Wallet-derived: cleared on reset. */
 export const NOTIFIED_MOVEMENTS_KEY = 'veil_notified_movements';
+/** AsyncStorage key holding, for each wallet of each network, the time from which payments are news. */
+export const NOTIFIED_SINCE_KEY = 'veil_notified_since';
 /** Enough to cover any plausible backlog; the feed itself only holds 50. */
 const SEEN_LIMIT = 300;
 
 const seen = new Set<string>();
+const since = new Map<string, number>();
 let diskRead: Promise<boolean> | null = null;
 
 /** The live set. Mutate it, then call {@link saveNotifiedMovements}. */
@@ -31,15 +34,25 @@ export function notifiedMovements(): Set<string> {
   return seen;
 }
 
+/** From when on payments are news, by wallet (lib/newPayments.ts draws the line). Saved with the set. */
+export function notifiedSince(): Map<string, number> {
+  return since;
+}
+
 /**
- * Load the stored set into memory (once per JS context).
+ * Load what is stored into memory (once per JS context).
  *
- * Resolves `true` when there is a baseline to judge new movements against —
- * either a stored set, or one this context has already seeded. `false` means a
- * fresh install: the first snapshot is history, not news.
+ * Resolves `true` when the app has shown payments on this phone before, `false`
+ * on a fresh install.
  */
 export async function loadNotifiedMovements(): Promise<boolean> {
   diskRead ??= (async () => {
+    try {
+      const lines: unknown = JSON.parse((await AsyncStorage.getItem(NOTIFIED_SINCE_KEY)) ?? '{}');
+      for (const [of, at] of Object.entries(lines ?? {})) if (typeof at === 'number') since.set(of, at);
+    } catch {
+      // Unreadable: the next whole page draws the line again.
+    }
     try {
       const raw = await AsyncStorage.getItem(NOTIFIED_MOVEMENTS_KEY);
       if (raw === null) return false;
@@ -58,6 +71,7 @@ export async function loadNotifiedMovements(): Promise<boolean> {
 export async function saveNotifiedMovements(): Promise<void> {
   try {
     await AsyncStorage.setItem(NOTIFIED_MOVEMENTS_KEY, JSON.stringify([...seen].slice(-SEEN_LIMIT)));
+    await AsyncStorage.setItem(NOTIFIED_SINCE_KEY, JSON.stringify(Object.fromEntries(since)));
   } catch {
     /* storage full or unavailable: worst case a notification repeats */
   }
@@ -66,5 +80,6 @@ export async function saveNotifiedMovements(): Promise<void> {
 /** Test-only: forget the in-memory state. */
 export function __resetNotifiedMovementsForTest(): void {
   seen.clear();
+  since.clear();
   diskRead = null;
 }

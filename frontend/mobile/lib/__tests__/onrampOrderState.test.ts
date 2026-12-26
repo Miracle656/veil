@@ -5,6 +5,7 @@
 
 import {
   LATE_CHECK_GRACE_MS,
+  UNPAID_KEPT_MS,
   classifyOnrampStatus,
   isOrderRetentionActive,
   lateCheckSecondsRemaining,
@@ -44,7 +45,7 @@ describe('classifyOnrampStatus', () => {
     },
   );
 
-  it.each(['failed', 'cancelled', 'canceled', 'refunded', 'reversed', 'expired', 'timeout'])(
+  it.each(['failed', 'cancelled', 'canceled', 'refunded', 'reversed', 'expired', 'timeout', 'refund completed', 'failed: account not found'])(
     'classifies %s as failed',
     (status) => {
       expect(classifyOnrampStatus(status)).toBe('failed');
@@ -58,6 +59,7 @@ describe('classifyOnrampStatus', () => {
     'awaiting_payment',
     'in_progress',
     'success_pending',
+    'cancel_requested',
     'settlement_pending',
     'refund_pending',
     'incomplete',
@@ -77,10 +79,10 @@ describe('transitionOnTick', () => {
     });
   });
 
-  it('moves an unpaid order from pay to expired and forgets it at expiresAt', () => {
+  it('moves an unpaid order from pay to expired at expiresAt and keeps it: the transfer may be on its way', () => {
     expect(transitionOnTick('pay', EXPIRES_AT, EXPIRES_MS)).toEqual({
       step: 'expired',
-      forgetOrder: true,
+      forgetOrder: false,
     });
   });
 
@@ -259,12 +261,16 @@ describe('resolveFinalStatusCheck', () => {
 });
 
 describe('isOrderRetentionActive and resolveRestoredOnrampStep', () => {
-  it('retains an unpaid order only before expiresAt and restores it to pay', () => {
+  it('retains an unpaid order and restores it to pay, and for a day after its time as one that is over', () => {
     expect(isOrderRetentionActive(EXPIRES_AT, false, EXPIRES_MS - 1_000)).toBe(true);
     expect(resolveRestoredOnrampStep(EXPIRES_AT, false, EXPIRES_MS - 1_000)).toBe('pay');
 
-    expect(isOrderRetentionActive(EXPIRES_AT, false, EXPIRES_MS)).toBe(false);
-    expect(resolveRestoredOnrampStep(EXPIRES_AT, false, EXPIRES_MS)).toBeNull();
+    for (const after of [0, UNPAID_KEPT_MS - 1_000]) {
+      expect(isOrderRetentionActive(EXPIRES_AT, false, EXPIRES_MS + after)).toBe(true);
+      expect(resolveRestoredOnrampStep(EXPIRES_AT, false, EXPIRES_MS + after)).toBe('expired');
+    }
+    expect(isOrderRetentionActive(EXPIRES_AT, false, EXPIRES_MS + UNPAID_KEPT_MS)).toBe(false);
+    expect(resolveRestoredOnrampStep(EXPIRES_AT, false, EXPIRES_MS + UNPAID_KEPT_MS)).toBeNull();
   });
 
   it('retains a paid-claimed order before, during, and after the bounded grace period so the reference is never lost', () => {

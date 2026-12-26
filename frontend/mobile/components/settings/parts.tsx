@@ -30,24 +30,26 @@ export const Text = ({ children, muted, style, testID }: { children: ReactNode; 
   </Words>
 );
 
-/** One quiet row: a name, what holds now, an arrow. 52 high. The whole row is the button. */
+/** One quiet row: a name, what holds now, an arrow. 52 high. What holds now goes under the name where both do not fit beside each other. The whole row is the button. */
 export function Go({ name, value, detail, first, onPress, testID }: { name: string; value?: string | null; detail?: string; first?: boolean; onPress: () => void; testID?: string }) {
   const { line } = useGround();
   return (
     <Press onPress={onPress} label={[name, value, detail].filter(Boolean).join('. ')} style={[styles.row, !first && { borderTopWidth: 1, borderTopColor: line }]} testID={testID}>
-      <View style={styles.name}>
-        <Words style={styles.medium}>{name}</Words>
-        {detail ? (
-          <Words as="detail" muted>
-            {detail}
+      <View style={[styles.name, styles.wraps]}>
+        <View style={styles.whole}>
+          <Words style={styles.medium}>{name}</Words>
+          {detail ? (
+            <Words as="detail" muted>
+              {detail}
+            </Words>
+          ) : null}
+        </View>
+        {value ? (
+          <Words as="label" muted style={[styles.whole, styles.value]}>
+            {value}
           </Words>
         ) : null}
       </View>
-      {value ? (
-        <Words as="label" muted align="right" style={styles.value}>
-          {value}
-        </Words>
-      ) : null}
       <Icon name="go" size={18} weight={2} />
     </Press>
   );
@@ -92,6 +94,8 @@ const styles = StyleSheet.create({
   choice: { minHeight: 60 },
   name: { flex: 1, minWidth: 0 },
   medium: { fontFamily: FACE.interMedium },
-  value: { fontFamily: FACE.inter, flexShrink: 1, maxWidth: '56%' },
+  wraps: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12 },
+  whole: { flexShrink: 1, maxWidth: '100%' },
+  value: { fontFamily: FACE.inter },
   none: { width: 22 },
 });

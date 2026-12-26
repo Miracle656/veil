@@ -76,8 +76,9 @@ export type PasskeyWalletResult =
  * Create a passkey smart wallet (dev build only — needs the native passkey
  * module + a domain-associated RP):
  *
- *   1. `register()` creates a WebAuthn P-256 credential and computes the
- *      deterministic C-address wallet (via the factory).
+ *   1. `register()` creates a WebAuthn P-256 credential, labelled with its day
+ *      (`Veil 25 Dec 2026 (a3f1)`), and computes the deterministic C-address
+ *      wallet (via the factory).
  *   2. Evaluate PRF to determine whether the platform's manager returns a PRF
  *      output.
  *   3. If PRF is supported, derive fee-payer G-account, fund, write breadcrumbs,
@@ -90,7 +91,7 @@ export async function createPasskeyWallet(
   wallet: Registerable,
   options?: { forceCommit?: boolean }
 ): Promise<PasskeyWalletResult> {
-  const { walletAddress, publicKeyBytes } = await wallet.register('Veil wallet');
+  const { walletAddress, publicKeyBytes } = await wallet.register();
 
   const keyId = await getSdkItem(SDK_KEY_ID);
   let feePayer: Keypair | null = null;

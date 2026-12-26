@@ -32,6 +32,10 @@ const OPT_IN_STORAGE_KEY = 'veil_sentry_opt_in';
 const STELLAR_ADDRESS_RE = /(?<![A-Z0-9])[GCMW][A-Z2-7]{55,}(?![A-Z0-9])/g;
 // A transaction's hash leads to its accounts as surely as an address does.
 const HASH_RE = /\b[0-9a-f]{64,72}\b/gi;
+// What stands after the # of a money link: its code or key, and a note from one person to
+// another. By the page it is on, by the length of a code, or by the older kind's s=.
+const LINK_PAGE_RE = /(\/mt?\/?(?:\?[^\s#"'<>]*)?)(?:#|%23)[^\s"'<>]+/g;
+const LINK_RE = /(?:#|%23)(?:[1-9A-HJ-NP-Za-km-z]{25}|[^\s#"'<>]*\bs(?:=|%3D))[^\s"'<>]*/gi;
 const STELLAR_SECRET_RE = /\bS[A-Z2-7]{55}\b/g;
 // Amounts followed by a known asset code.
 const AMOUNT_RE = /\b\d+(\.\d+)?\s+(XLM|USDC|BTC|ETH|xlm|usdc|btc|eth)\b/g;
@@ -45,6 +49,8 @@ const ELEVEN_DIGIT_RE = /\b\d{11}\b/g;
 /** Rewrite wallet and personal data out of any string headed for Sentry. */
 export function scrubString(value: string): string {
   return value
+    .replace(LINK_PAGE_RE, '$1#[link]')
+    .replace(LINK_RE, '#[link]')
     .replace(STELLAR_SECRET_RE, '[secret]')
     .replace(STELLAR_ADDRESS_RE, '[address]')
     .replace(HASH_RE, '[hash]')

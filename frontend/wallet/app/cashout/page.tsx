@@ -21,10 +21,17 @@ import { Search, X } from 'lucide-react'
 import { PageHeader, Pending } from '@/components/ui/primitives'
 import { BankMark } from '@/components/BankMark'
 import { HeldInWallet } from '@/components/HeldInWallet'
+import { CashOutsUnderWay } from '@/components/NairaOrders'
+import { TxLink } from '@/components/ui/Job'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
+import { useDepositsPaid } from '@/hooks/useDepositsPaid'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { NIGERIAN_BANKS, bankName } from '@/lib/nigerianBanks'
 import { POPULAR_BANKS, bankMark, highlight } from '@/lib/bankMarks'
-import { getNetwork, getUsdcIssuer } from '@/lib/network'
+import { getNetwork, getNetworkName, getUsdcIssuer } from '@/lib/network'
+import { isNairaNetwork } from '@/lib/ngn'
+import { CASH_OUT_ORDER_TTL_SECONDS, cashOutStand, hasUsdc, isCashOutOver, orderSecondsLeft, type CashOutStand } from '@/lib/nairaOrderState'
+import { keepNairaOrder, nairaOrders, wentIn, type NairaOrder } from '@/lib/nairaOrders'
 import { readContractAssetBalances } from '@/lib/contractAssets'
 import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWallet'
 import { moveAssetToSpending } from '@/lib/moveToSpending'
@@ -33,13 +40,12 @@ import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import {
   OfframpUnavailable,
+  activeOrder,
   createOrder,
   forgetActiveOrder,
   getOfframpRate,
   getOrderStatus,
-  isFailure,
   isOfframpAvailable,
-  isTerminal,
   lastKnownAvailability,
   rememberActiveOrder,
   rememberDepositAddress,
@@ -51,8 +57,9 @@ import {
 
 type Step = 'amount' | 'bank' | 'review' | 'deposit' | 'done'
 
-/** Linq expires an unpaid order ten minutes after it is created. */
-const DEPOSIT_WINDOW_MS = 10 * 60 * 1000
+const POLL_MS = 8_000
+/** So many questions without an answer before the page says so. It goes on asking. */
+const SILENT_AFTER = 3
 
 /**
  * The asset this screen cashes out.
@@ -67,21 +74,62 @@ const CASH_OUT_COIN: OfframpCoin = 'usdc'
 const QUICK_AMOUNTS = [20_000, 50_000, 100_000, 250_000]
 
 /**
- * Linq's status strings in the user's terms.
+ * How an order that is open is told: the same words as in the app. What has only begun is
+ * told as begun, and nothing is called paid out here.
  *
- * The raw values are operational vocabulary. "awaiting_deposit" tells someone
- * nothing about whether their money is safe.
+ * `paid`: the USDC went into it, from here or from another wallet.
  */
-function statusLabel(raw: string): string {
-  const s = raw.toLowerCase()
-  if (s.includes('await') || s.includes('initiated')) return 'Waiting for your USDC'
-  if (s.includes('confirm')) return 'USDC received, confirming on Stellar'
-  if (s.includes('bank queue')) return 'Deposit received, sending to the bank'
-  if (s.includes('disbursed') || s.includes('completed')) return 'Naira sent to the bank account'
-  if (s.includes('expired')) return 'The deposit window closed'
-  if (s.includes('refund')) return 'Refunded to your wallet'
-  if (s.includes('failed')) return 'The bank payout failed'
-  return raw
+function tell(stand: CashOutStand, paid: boolean): { heading: string; words: string } {
+  const seen = paid ? 'Your USDC was sent. Veil does not know yet what became of it, and keeps asking.' : 'Veil has seen no USDC for it.'
+  switch (stand) {
+    case 'waiting':
+      return paid
+        ? { heading: 'On its way', words: 'Your USDC is sent. The naira go to the bank next.' }
+        : { heading: 'Pay this now', words: 'Waiting for your USDC to come in.' }
+    case 'bank':
+      return { heading: 'On its way', words: 'Your USDC is there. The naira go to the bank now.' }
+    case 'sent':
+      return { heading: 'On its way to the bank', words: 'The bank was told to pay. Veil does not know yet that the naira are in the account.' }
+    case 'returning':
+      return { heading: 'On its way back', words: 'Your USDC is being sent back.' }
+    case 'cancelling':
+      return { heading: 'Being cancelled', words: paid ? 'The order is being cancelled. Your USDC is not back yet.' : 'The order is being cancelled. Do not pay it any more.' }
+    case 'failed':
+      return { heading: 'The payout failed', words: seen }
+    case 'cancelled':
+    case 'expired':
+      return { heading: 'It was not paid out', words: seen }
+    case 'unknown':
+      return { heading: 'Not clear yet', words: paid ? 'Your USDC was sent. Veil does not understand how the order stands, and keeps asking.' : 'Veil does not understand how this order stands, so it offers no payment. It keeps asking.' }
+    default:
+      return { heading: 'On its way', words: 'It is under way.' }
+  }
+}
+
+/** While one of these holds, the naira are still meant for the bank. */
+const ON_THE_WAY: CashOutStand[] = ['waiting', 'bank', 'sent', 'moving']
+
+/** What there is to do meanwhile. No time is promised, because nobody gives one. */
+function meanwhile(stand: CashOutStand): string {
+  if (stand === 'returning' || stand === 'cancelling') return 'You can close this page. Activity shows how it stands, under “In naira”, and the USDC when it is back. Do not pay this order again.'
+  if (!ON_THE_WAY.includes(stand)) return 'You can close this page. Activity shows how it stands, under “In naira”. Look also at the messages of your bank.'
+  return 'You can close this page. It goes on by itself, and Activity shows how it stands, under “In naira”. If it takes long, look first at the messages of your bank. Do not pay this order again.'
+}
+
+/** How an order ended. */
+function toldAtTheEnd(stand: CashOutStand): { heading: string; words: string } {
+  switch (stand) {
+    case 'paid':
+      return { heading: 'It is paid out', words: 'The naira are in the account.' }
+    case 'returned':
+      return { heading: 'It came back', words: 'Your USDC was sent back to your spending account.' }
+    case 'expired':
+      return { heading: 'This order is over', words: 'No USDC came in time, so no naira were paid.' }
+    case 'cancelled':
+      return { heading: 'It was cancelled', words: 'No naira were paid.' }
+    default:
+      return { heading: 'It did not work out', words: 'No naira were paid.' }
+  }
 }
 
 /** A USDC figure as people read it: two decimals, grouped thousands. */
@@ -96,8 +144,20 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : 'Something went wrong.'
 }
 
-export default function CashOutPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(
+  CashOutPage,
+  <div className="wallet-shell">
+    <main className="wallet-main wallet-main--wide">
+      <PageHeader title="Cash out to bank" />
+    </main>
+  </div>,
+)
+
+function CashOutPage() {
   const router = useRouter()
+
+  const mainnetOnly = !isNairaNetwork()
 
   const [step, setStep] = useState<Step>('amount')
   const [available, setAvailable] = useState<boolean>(lastKnownAvailability())
@@ -123,6 +183,14 @@ export default function CashOutPage() {
   const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null)
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
   const [status, setStatus] = useState('initiated')
+  /** Whether the service has said how this order stands. An earlier one is not offered to pay before that. */
+  const [answered, setAnswered] = useState(false)
+  const [silent, setSilent] = useState(false)
+  /** The USDC came in, as the service said once. */
+  const [arrived, setArrived] = useState(false)
+  const [bankKnown, setBankKnown] = useState<string | null>(null)
+  /** The payment for the order, once it is in a ledger. */
+  const [payHash, setPayHash] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
   const [busy, setBusy] = useState(false)
@@ -142,7 +210,7 @@ export default function CashOutPage() {
   const [balancesNonce, setBalancesNonce] = useState(0)
 
   useEffect(() => {
-    if (!contractAddress) return
+    if (!contractAddress || mainnetOnly) return
     let active = true
     const issuer = getUsdcIssuer()
     readContractAssetBalances(contractAddress, [])
@@ -154,7 +222,7 @@ export default function CashOutPage() {
       })
       .catch(() => { /* a failed read offers nothing; it never invents a balance */ })
     return () => { active = false }
-  }, [contractAddress, balancesNonce])
+  }, [contractAddress, balancesNonce, mainnetOnly])
 
   async function handleMoveFromWallet() {
     if (!walletUsdc || !contractAddress) return
@@ -199,6 +267,7 @@ export default function CashOutPage() {
   }, [router])
 
   useEffect(() => {
+    if (mainnetOnly) return
     let cancelled = false
     void isOfframpAvailable().then((ok) => {
       if (cancelled) return
@@ -212,14 +281,14 @@ export default function CashOutPage() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [mainnetOnly])
 
   // The spendable USDC on the classic account, which is the one that can send
   // to Linq's deposit address. Left null when Horizon cannot be reached: an
   // unknown balance shown as 0.00 tells the user they have nothing, which is a
   // different and much worse claim than saying we could not check.
   useEffect(() => {
-    if (!feePayer) return
+    if (!feePayer || mainnetOnly) return
     let cancelled = false
     const horizon = getNetwork().horizonUrl.replace(/\/+$/, '')
     fetch(`${horizon}/accounts/${encodeURIComponent(feePayer)}`)
@@ -236,7 +305,96 @@ export default function CashOutPage() {
     return () => {
       cancelled = true
     }
-  }, [feePayer, balancesNonce])
+  }, [feePayer, balancesNonce, mainnetOnly])
+
+  // An order that was left is opened again as it stands: it is paid on another page.
+  useEffect(() => {
+    if (!feePayer) return
+    const kept = activeOrder(feePayer)
+    if (!kept) return
+    setOrder(kept.order)
+    setStatus(kept.order.status)
+    setCreatedAt(kept.createdAt)
+    const known = nairaOrders(feePayer).find((one) => one.kind === 'cashout' && one.orderId === kept.order.id)
+    setPayHash(kept.payHash ?? known?.txHash ?? null)
+    setArrived(!!known && wentIn(known))
+    setBankKnown(known?.bankName ?? null)
+    setStep('deposit')
+  }, [feePayer])
+
+  // What Send paid to the order's own address. Nothing more is offered to pay while
+  // that is in doubt, nor once it went through.
+  const paidBefore = useDepositsPaid(order?.walletAddress ?? null, getNetworkName())
+  const doubt = paidBefore.find(({ is }) => is === 'sent') ?? null
+  const landed = paidBefore.find(({ is }) => is === 'landed')?.hash ?? null
+  /** Writes down what is known of the order, so that it stays in sight when this page is left. */
+  const note = useCallback((of: OfframpOrder, madeAt: number, more: Partial<NairaOrder> = {}) => {
+    if (!feePayer) return
+    keepNairaOrder({
+      kind: 'cashout',
+      account: feePayer,
+      orderId: of.id,
+      amountNGN: of.amountNGN,
+      amountCrypto: of.amountStableCoin,
+      asset: CASH_OUT_COIN,
+      time: madeAt,
+      until: madeAt + CASH_OUT_ORDER_TTL_SECONDS * 1000,
+      address: of.walletAddress,
+      readToken: of.accessToken,
+      ...more,
+    })
+  }, [feePayer])
+
+  useEffect(() => {
+    if (!landed || !order || !feePayer || !createdAt || payHash) return
+    setPayHash(landed)
+    rememberActiveOrder({ account: feePayer, order, createdAt, payHash: landed })
+  }, [landed, order, feePayer, createdAt, payHash])
+  useEffect(() => {
+    if (step === 'deposit' && order && createdAt) note(order, createdAt, { txHash: payHash ?? undefined })
+  }, [step, payHash, order, createdAt, note])
+
+  const stand = cashOutStand(status)
+  /** USDC went into it: paid from here, or the service said that they came. */
+  const paid = payHash !== null || landed !== null || arrived || hasUsdc(stand)
+  const waits = stand === 'waiting' && !paid && !doubt
+  /** The address and the buttons are there only while the order waits and has time left. */
+  const canPay = waits && answered && secondsLeft !== null && secondsLeft > 0
+  const asking = waits && !answered
+  const timeIsOver = waits && answered && secondsLeft === 0
+  const told = asking
+    ? {
+        heading: 'Asking how it stands',
+        words: silent
+          ? 'You have a cash-out that was not over when you left. Veil cannot ask how it stands just now, and keeps trying. Do not pay it again.'
+          : 'You have a cash-out that was not over when you left.',
+      }
+    : timeIsOver
+      ? { heading: 'The ten minutes are over', words: 'Veil has seen no USDC for this order. Do not send USDC to its address any more. If you paid from another wallet, wait: Veil keeps asking.' }
+      : tell(stand, paid || doubt !== null)
+
+  // While USDC went into it, or may have, an order that failed is not over.
+  const over = order !== null && isCashOutOver(stand, paid || doubt !== null)
+  useEffect(() => {
+    if (!over || step !== 'deposit') return
+    forgetActiveOrder()
+    setStep('done')
+  }, [over, step])
+
+  function startAnother() {
+    forgetActiveOrder()
+    setOrder(null)
+    setStatus('initiated')
+    setAnswered(false)
+    setSilent(false)
+    setArrived(false)
+    setBankKnown(null)
+    setCreatedAt(null)
+    setSecondsLeft(null)
+    setPayHash(null)
+    setVerified(null)
+    setStep('amount')
+  }
 
   const ngn = Number(amountNGN.replace(/[^0-9.]/g, ''))
   const estimatedUsdc = rate && ngn > 0 ? ngn / rate : null
@@ -305,16 +463,28 @@ export default function CashOutPage() {
         refundAddress: feePayer,
         idempotencyKey: key,
       })
+      const at = Date.now()
       setOrder(created)
-      setStatus(created.status)
-      setCreatedAt(Date.now())
+      setStatus(created.status || 'initiated')
+      // One that was made at an earlier try has less time left: the service says since when it is open.
+      setCreatedAt(created.replayed ? null : at)
+      setAnswered(!created.replayed)
+      setSilent(false)
+      setArrived(false)
+      setBankKnown(verified.bankName || bankName(verified.bankCode))
+      setPayHash(null)
       setIdempotencyKey(null)
-      rememberActiveOrder(created.id)
-      // So activity can call this "Cashed out" instead of "Sent".
+      rememberActiveOrder({ account: feePayer, order: created, createdAt: at })
+      note(created, at, { status: created.status, bankName: verified.bankName || bankName(verified.bankCode) })
+      // So Activity can call this "Sent to cash out" instead of "Sent".
       rememberDepositAddress(created.walletAddress)
       setStep('deposit')
     } catch (err) {
-      setError(errorMessage(err))
+      setError(
+        err instanceof OfframpUnavailable
+          ? 'The service did not answer, so Veil does not know whether the order was made. Nothing is paid. Press the button again: it goes on with the same order.'
+          : errorMessage(err),
+      )
     } finally {
       setBusy(false)
     }
@@ -325,45 +495,49 @@ export default function CashOutPage() {
   // silently.
   useEffect(() => {
     if (step !== 'deposit' || !createdAt) return
-    const tick = () => {
-      const left = Math.max(0, Math.ceil((createdAt + DEPOSIT_WINDOW_MS - Date.now()) / 1000))
-      setSecondsLeft(left)
-    }
+    const tick = () => setSecondsLeft(orderSecondsLeft(createdAt))
     tick()
     const id = setInterval(tick, 1000)
     return () => clearInterval(id)
   }, [step, createdAt])
 
-  // Poll the order until it reaches a state nothing further will change.
+  // Asked until it is known how it ended.
+  const { id: orderId, accessToken, replayed } = order ?? {}
   useEffect(() => {
-    if (step !== 'deposit' || !order) return
+    if (step !== 'deposit' || !orderId || !feePayer) return
     let cancelled = false
+    let unanswered = 0
     const poll = async () => {
       try {
-        const s = await getOrderStatus(order.id)
+        const s = await getOrderStatus(orderId, accessToken)
         if (cancelled) return
+        unanswered = 0
+        setSilent(false)
+        // An answer without a word says nothing: the last one stays.
+        if (!s.status) return
         setStatus(s.status)
+        setAnswered(true)
+        if (hasUsdc(cashOutStand(s.status))) setArrived(true)
+        const since = s.createdAt ? new Date(s.createdAt).getTime() : NaN
+        if (replayed && Number.isFinite(since)) setCreatedAt(since)
         // Settled figures replace the quote: the payout follows what arrived, at
         // the rate when it settled, so a receipt showing the quote can disagree
         // with the recipient's own credit alert by a few naira.
-        setOrder((prev) =>
-          prev ? { ...prev, amountStableCoin: s.amountStableCoin, amountNGN: s.amountNGN } : prev,
-        )
-        if (isTerminal(s.status)) {
-          forgetActiveOrder()
-          if (!isFailure(s.status)) setStep('done')
-        }
+        setOrder((prev) => prev && { ...prev, amountStableCoin: s.amountStableCoin || prev.amountStableCoin, amountNGN: s.amountNGN || prev.amountNGN })
+        keepNairaOrder({ kind: 'cashout', account: feePayer, orderId, status: s.status, amountNGN: s.amountNGN || undefined, amountCrypto: s.amountStableCoin || undefined })
       } catch {
-        /* a failed poll is not a failed order; the next tick tries again */
+        // A question without an answer says nothing about the order.
+        unanswered += 1
+        if (!cancelled && unanswered >= SILENT_AFTER) setSilent(true)
       }
     }
+    const id = setInterval(() => void poll(), POLL_MS)
     void poll()
-    const id = setInterval(() => void poll(), 8000)
     return () => {
       cancelled = true
       clearInterval(id)
     }
-  }, [step, order])
+  }, [step, orderId, accessToken, replayed, feePayer])
 
   async function copyDepositAddress() {
     if (!order) return
@@ -380,12 +554,25 @@ export default function CashOutPage() {
   const shownAmount = amountNGN ? Number(amountNGN).toLocaleString('en-NG') : ''
   const amountSize = shownAmount.length > 11 ? 30 : shownAmount.length > 8 ? 38 : 48
   const searching = bankQuery.trim().length > 0
-  const statusText = (() => {
-    const label = statusLabel(status)
-    return label.charAt(0).toUpperCase() + label.slice(1)
-  })()
+  // An order that is open is still shown with its status. It is paid on mainnet.
+  if (mainnetOnly && !order) {
+    return (
+      <div className="wallet-shell">
+        <main className="wallet-main wallet-main--wide">
+          <PageHeader title="Cash out to bank" />
+          <div className="vw-panel vw-cashout-card" style={{ marginTop: 20, maxWidth: 640 }}>
+            <p className="vw-cashout-strong">Switch to mainnet to cash out</p>
+            <p className="vw-cashout-muted" style={{ marginTop: 6 }}>
+              Cash out turns real USDC into real naira, so this only works on mainnet. There is no
+              test mode. Switch network in Settings, then come back.
+            </p>
+          </div>
+        </main>
+      </div>
+    )
+  }
 
-  if (probed && !available) {
+  if (probed && !available && !order) {
     return (
       <div className="wallet-shell">
         <main className="wallet-main wallet-main--wide">
@@ -393,9 +580,9 @@ export default function CashOutPage() {
           <div className="vw-panel vw-cashout-card" style={{ marginTop: 20, maxWidth: 640 }}>
             <p className="vw-cashout-strong">Cash out is not available right now.</p>
             <p className="vw-cashout-muted" style={{ marginTop: 6 }}>
-              The service that converts USDC to naira is not responding. Nothing has been sent and
-              no order was created. Your balance is untouched.
+              The service that converts USDC to naira is not responding, so no new order can be made.
             </p>
+            <CashOutsUnderWay account={feePayer} on />
           </div>
         </main>
       </div>
@@ -433,6 +620,8 @@ export default function CashOutPage() {
 
               {step === 'amount' && (
                 <>
+                  {/* A paid one stays in sight while another is made. */}
+                  <CashOutsUnderWay account={feePayer} on={!mainnetOnly} />
                   <label className="vw-label" htmlFor="cashout-amount">They receive</label>
                   <div className="vw-cashout-amount">
                     <span className="vw-cashout-amount__cur" aria-hidden="true">₦</span>
@@ -696,14 +885,30 @@ export default function CashOutPage() {
               {step === 'deposit' && order && (
                 <>
                   <div className="vw-cashout-figure">
-                    <span className="vw-label">Send exactly</span>
+                    <span className="vw-label">{payHash ? 'You sent' : canPay ? 'Send exactly' : 'The order was for'}</span>
                     <strong className="vw-cashout-figure__big">{order.amountStableCoin} USDC</strong>
                     <span className="vw-cashout-muted">
-                      to receive about ₦{order.amountNGN.toLocaleString('en-NG')}
+                      {ON_THE_WAY.includes(stand) && !timeIsOver ? 'Into the bank, about' : 'About'} ₦{order.amountNGN.toLocaleString('en-NG')}
                     </span>
                   </div>
 
-                  <div className="vw-cashout-section">
+                  {(payHash || doubt) && (
+                    <div className="vw-cashout-section" role="status">
+                      <span className="vw-label">Your payment</span>
+                      <p className="vw-cashout-strong" style={{ marginTop: 6 }}>
+                        {doubt ? 'Your payment was sent, and nobody has confirmed it yet. Do not pay again: Veil keeps asking.' : 'It is paid.'}
+                      </p>
+                      <p style={{ marginTop: 6 }}><TxLink hash={(doubt?.hash ?? payHash)!} /></p>
+                    </div>
+                  )}
+
+                  {canPay && mainnetOnly && (
+                    <p className="vw-cashout-note">
+                      This order takes real USDC. Switch to mainnet in Settings to pay it.
+                    </p>
+                  )}
+
+                  {canPay && !mainnetOnly && <div className="vw-cashout-section">
                     <span className="vw-label">Deposit address</span>
                     <p className="vw-cashout-address">{order.walletAddress}</p>
                     <div className="vw-cta-row vw-cta-row--stack">
@@ -722,21 +927,31 @@ export default function CashOutPage() {
                         Pay from wallet
                       </button>
                     </div>
-                  </div>
+                  </div>}
 
-                  <div className="vw-cashout-section" role="status" aria-live="polite">
-                    <span className="vw-label">Status</span>
-                    <p className="vw-cashout-strong" style={{ marginTop: 6 }}>{statusText}</p>
-                    {secondsLeft !== null && (
-                      <p className="vw-cashout-muted" style={{ marginTop: 2 }}>
-                        {secondsLeft > 0
-                          ? `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')} left to send`
-                          : 'The deposit window has closed. Any USDC sent now is refunded to your wallet.'}
-                      </p>
-                    )}
-                  </div>
+                  {!(doubt && stand === 'waiting') && (
+                    <div className="vw-cashout-section" role="status" aria-live="polite">
+                      <p className="vw-cashout-strong">{told.heading}</p>
+                      <p className="vw-cashout-muted" style={{ marginTop: 6 }}>{told.words}</p>
+                      {canPay && (
+                        <p className="vw-cashout-muted" style={{ marginTop: 2 }}>
+                          {`${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')} left to send`}
+                        </p>
+                      )}
+                      {silent && !asking && (
+                        <p className="vw-cashout-muted" style={{ marginTop: 6 }}>Veil cannot ask how it stands just now. It keeps trying.</p>
+                      )}
+                    </div>
+                  )}
+                  {(paid || doubt) && <p className="vw-cashout-note">{meanwhile(stand)}</p>}
 
-                  {contractAddress && (
+                  {(doubt ? !ON_THE_WAY.includes(stand) : !asking || silent) && (
+                    <button type="button" className="vw-cta vw-cta--ghost" style={{ marginTop: 22 }} onClick={startAnother}>
+                      {paid ? 'Start another cash out' : canPay ? 'Cancel the order' : 'Start a new cash out'}
+                    </button>
+                  )}
+
+                  {contractAddress && canPay && !mainnetOnly && (
                     <p className="vw-cashout-note">
                       Send from any wallet, not only this one. The address above accepts USDC on Stellar.
                     </p>
@@ -746,19 +961,33 @@ export default function CashOutPage() {
 
               {step === 'done' && order && (
                 <>
-                  <div className="vw-cashout-figure">
-                    <span className="vw-label">Paid out</span>
-                    <strong className="vw-cashout-figure__big">₦{order.amountNGN.toLocaleString('en-NG')}</strong>
+                  <div className="vw-cashout-figure" role="status">
+                    <span className="vw-label">{toldAtTheEnd(stand).heading}</span>
+                    {stand === 'paid' && <strong className="vw-cashout-figure__big">₦{order.amountNGN.toLocaleString('en-NG')}</strong>}
+                    <span className="vw-cashout-muted">{toldAtTheEnd(stand).words}</span>
                   </div>
                   <div className="vw-cashout-section vw-cashout-details">
-                    <DetailRow label="To" value={verified?.accountName.toUpperCase() ?? '—'} />
-                    <DetailRow label="Bank" value={verified ? verified.bankName || bankName(verified.bankCode) : '—'} />
-                    <DetailRow label="Account" value={verified?.accountNumber ?? '—'} />
-                    <DetailRow label="You sent" value={`${order.amountStableCoin} USDC`} />
-                    <DetailRow label="Rate" value={`₦${order.rate.toLocaleString('en-NG')} per USDC`} />
+                    {stand === 'paid' && (
+                      <>
+                        {verified && <DetailRow label="To" value={verified.accountName.toUpperCase()} />}
+                        {bankKnown && <DetailRow label="Bank" value={bankKnown} />}
+                        {verified && <DetailRow label="Account" value={verified.accountNumber} />}
+                        <DetailRow label="Rate" value={`₦${order.rate.toLocaleString('en-NG')} per USDC`} />
+                      </>
+                    )}
+                    <DetailRow label={payHash ? 'You sent' : 'The order was for'} value={`${order.amountStableCoin} USDC`} />
+                    <DetailRow label="Reference" value={order.id} />
                   </div>
+                  {stand !== 'paid' && stand !== 'returned' && (
+                    <p className="vw-cashout-note">
+                      If you sent USDC for it from another wallet, look in Activity within two days. It shows there, under “In naira”, what the service says of this order.
+                    </p>
+                  )}
                   <button type="button" className="vw-cta" style={{ marginTop: 22 }} onClick={() => router.push('/dashboard')}>
                     Done
+                  </button>
+                  <button type="button" className="vw-cta vw-cta--ghost" style={{ marginTop: 10 }} onClick={startAnother}>
+                    Start a new cash out
                   </button>
                 </>
               )}
@@ -772,19 +1001,19 @@ export default function CashOutPage() {
           <aside className="vw-split__side" aria-label="Summary">
             <div className="vw-panel vw-cashout-summary">
               <div className="vw-label">Summary</div>
-              <SummaryRow label="They receive" value={ngn > 0 ? `₦${ngn.toLocaleString('en-NG')}` : '—'} />
-              <SummaryRow label="You send" value={estimatedUsdc ? `${formatUsdc(estimatedUsdc)} USDC` : '—'} />
-              <SummaryRow label="Rate" value={rate ? `₦${rate.toLocaleString('en-NG')} per USDC` : '—'} />
-              <SummaryRow label="Bank" value={verified ? verified.bankName || bankName(verified.bankCode) : '—'} />
+              <SummaryRow label={order && stand !== 'paid' && (!ON_THE_WAY.includes(stand) || timeIsOver) ? 'The order was for' : 'They receive'} value={order ? `₦${order.amountNGN.toLocaleString('en-NG')}` : ngn > 0 ? `₦${ngn.toLocaleString('en-NG')}` : '—'} />
+              <SummaryRow label={payHash ? 'You sent' : order && !canPay ? 'In USDC' : 'You send'} value={order ? `${order.amountStableCoin} USDC` : estimatedUsdc ? `${formatUsdc(estimatedUsdc)} USDC` : '—'} />
+              <SummaryRow label="Rate" value={(order?.rate ?? rate) ? `₦${(order?.rate ?? rate)!.toLocaleString('en-NG')} per USDC` : '—'} />
+              <SummaryRow label="Bank" value={verified ? verified.bankName || bankName(verified.bankCode) : bankKnown ?? '—'} />
               <SummaryRow label="Account name" value={verified?.accountName.toUpperCase() ?? '—'} />
               <SummaryRow
                 label="Deposit window"
                 value={
                   secondsLeft === null
-                    ? '10 min once created'
-                    : secondsLeft > 0
+                    ? order ? '—' : '10 min once created'
+                    : canPay
                       ? `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')} left`
-                      : 'Closed'
+                      : timeIsOver ? 'Closed' : '—'
                 }
               />
             </div>

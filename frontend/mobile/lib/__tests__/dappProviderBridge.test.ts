@@ -137,7 +137,7 @@ function feeBumpTransaction(): string {
 }
 
 /** An auth entry the wallet's own key can authorise. */
-function authEntry(address = WALLET): string {
+function authEntry(address = WALLET, contract = TOKEN): string {
   return new xdr.SorobanAuthorizationEntry({
     credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
       new xdr.SorobanAddressCredentials({
@@ -150,7 +150,7 @@ function authEntry(address = WALLET): string {
     rootInvocation: new xdr.SorobanAuthorizedInvocation({
       function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
         new xdr.InvokeContractArgs({
-          contractAddress: Address.fromString(TOKEN).toScAddress(),
+          contractAddress: Address.fromString(contract).toScAddress(),
           functionName: 'transfer',
           args: TRANSFER_ARGS,
         }),
@@ -165,8 +165,12 @@ const NOT_AN_ENTRY = Buffer.from('this is not an xdr envelope').toString('base64
 
 // ── The context ───────────────────────────────────────────────────────────────
 
+/** What the network said that the transaction does. */
+const READ = { operationType: 'contract', contractAddress: TOKEN, functionName: 'transfer', calls: [{ depth: 0, contract: TOKEN, method: 'transfer', args: [] }] };
+
 type Fake = {
   prompt: jest.Mock;
+  readTransactionXdr: jest.Mock;
   signTransactionXdr: jest.Mock;
   signAuthEntryXdr: jest.Mock;
   getAddress: jest.Mock;
@@ -185,6 +189,7 @@ function makeContext(overrides: Overrides = {}): { context: ProviderContext; fak
   const approve = overrides.approve ?? true;
   const fake: Fake = {
     prompt: jest.fn(async () => approve),
+    readTransactionXdr: jest.fn(async () => ({ details: READ, digest: 'what-was-read' })),
     signTransactionXdr: jest.fn(async (xdrString: string) => `signed-tx:${xdrString.length}`),
     signAuthEntryXdr: jest.fn(async (xdrString: string) => `signed-entry:${xdrString.slice(0, 4)}`),
     getAddress: jest.fn(async () => (overrides.wallet === undefined ? WALLET : overrides.wallet)),
@@ -198,6 +203,7 @@ function makeContext(overrides: Overrides = {}): { context: ProviderContext; fak
       prompt: fake.prompt as ProviderContext['prompt'],
       isGranted: (origin, scope) => permissions.isOriginPermissionGranted(origin, scope),
       getAddress: fake.getAddress,
+      readTransactionXdr: fake.readTransactionXdr,
       signTransactionXdr: fake.signTransactionXdr,
       signAuthEntryXdr: fake.signAuthEntryXdr,
       hasSigner: fake.hasSigner,
@@ -383,11 +389,22 @@ describe('signTransaction', () => {
     const request = fake.prompt.mock.calls[0][0];
 
     expect(request.scope).toBe('transaction_signing');
-    expect(request.details).toMatchObject({
-      operationType: 'contract',
-      contractAddress: TOKEN,
-      functionName: 'transfer',
-    });
+    expect(request.details).toEqual(READ);
+  });
+
+  it('hands what was read to the signing', async () => {
+    const xdrString = signingTransaction();
+    const { fake } = await ask('signTransaction', { xdr: xdrString });
+    expect(fake.signTransactionXdr).toHaveBeenCalledWith(xdrString, 'what-was-read');
+  });
+
+  it('answers with the reason, and asks nobody, when it could not be read or may not be signed', async () => {
+    const { context, fake } = makeContext();
+    fake.readTransactionXdr.mockRejectedValueOnce(new Error('This call would change your wallet itself.'));
+    const handled = await bridge.handleProviderMessage(providerMessage('signTransaction', { xdr: signingTransaction() }), context);
+    expect(errorOf(replyOf(handled)).message).toContain('change your wallet itself');
+    expect(fake.prompt).not.toHaveBeenCalled();
+    expect(fake.signTransactionXdr).not.toHaveBeenCalled();
   });
 
   it('signs nothing when the user declines, and says it was them', async () => {
@@ -503,6 +520,14 @@ describe('signAuthEntry', () => {
     const { handled, fake } = await ask('signAuthEntry', { authEntry: authEntry(OTHER_WALLET) });
 
     expect(errorOf(replyOf(handled)).message).toMatch(/other than the one on this device/);
+    expect(fake.prompt).not.toHaveBeenCalled();
+    expect(fake.signAuthEntryXdr).not.toHaveBeenCalled();
+  });
+
+  it('will not sign an entry for a call of the wallet itself', async () => {
+    const { handled, fake } = await ask('signAuthEntry', { authEntry: authEntry(WALLET, WALLET) });
+
+    expect(errorOf(replyOf(handled)).message).toBe('This call would change your wallet itself (its signers or settings). Veil does not approve that from another app.');
     expect(fake.prompt).not.toHaveBeenCalled();
     expect(fake.signAuthEntryXdr).not.toHaveBeenCalled();
   });

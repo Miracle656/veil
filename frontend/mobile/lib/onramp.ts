@@ -31,6 +31,7 @@ import { getWalletAddress } from './walletStore';
 import { OfframpTimeout, OfframpUnavailable, withoutProviderName } from './offramp';
 import { wraithBase, wraithDirectUrl, wraithReady } from './wraithBase';
 import { isOrderRetentionActive, type OnrampTerminalStep } from './onrampOrderState';
+import { purchaseOutcome } from './orderStand';
 
 // Direct, or through the web wallet when the backend's host cannot be reached: see wraithBase.ts.
 const BASE_URL = wraithDirectUrl();
@@ -275,6 +276,9 @@ export async function setNairaVerified(verified: boolean): Promise<void> {
  */
 const KYC_MISMATCH_KEY = 'veil_ngn_kyc_mismatch';
 
+/** An order was refused because its customer has no NIN that was checked. */
+export const notChecked = (message: string): boolean => /not completed kyc|not verified|kyc/i.test(message);
+
 export async function setNairaKycMismatch(mismatch: boolean): Promise<void> {
   await AsyncStorage.setItem(KYC_MISMATCH_KEY, mismatch ? 'true' : 'false').catch(() => undefined);
 }
@@ -429,6 +433,9 @@ export interface OnrampOrder {
    * reference and guidance until the user explicitly starts a new order.
    */
   terminalStep?: OnrampTerminalStep;
+  /** Set locally when the order is made: the rate it was made at, and when (Unix ms). */
+  rate?: number;
+  madeAt?: number;
 }
 
 /**
@@ -474,8 +481,8 @@ export async function rememberOnrampOrder(order: OnrampOrder): Promise<void> {
  * The stored order, or null when there is none, it is unreadable, or its
  * retention window has closed.
  *
- * An unpaid order is cleared as soon as `expiresAt` passes: restoring a closed
- * account number risks sending money to an account that stopped accepting it.
+ * An unpaid order is kept for a day after `expiresAt` and then shown as over, never as
+ * one to pay: the transfer may have been sent from the bank app without a word here.
  * When the user already tapped "I've sent the transfer" (`paidClaimed`), the
  * order is retained for a bounded grace period past `expiresAt` so status
  * polling can resume across a restart.
@@ -641,31 +648,8 @@ export function getBillStatus(customerRef: string, orderId: string): Promise<Bil
 
 export type BillTerminalOutcome = 'done' | 'failed' | 'pending';
 
-/**
- * Classifies a bill order status into terminal or in-flight states.
- *
- * Success: 'complete', 'completed', 'success', 'delivered', 'settled',
- * 'disbursed'. Failure: 'failed', 'refunded', 'reversed', 'cancelled',
- * 'expired', 'timeout'. Anything still moving, and anything unrecognised,
- * stays 'pending' so requerying can settle it rather than assuming a false
- * failure.
- *
- * `settled` and `disbursed` are in the success list because they are the words
- * Linq actually ends a vend with. Without them a delivered, paid-for top-up
- * classified as `pending` and the screen waited for it forever. wraith now
- * appends "(completed)" for installed apps that predate this
- * (`billStatusForClients`), but a client that can read the provider's own word
- * should not need the translation.
- */
-export function classifyBillStatus(status: string): BillTerminalOutcome {
-  const s = status.trim().toLowerCase();
-  // Checked before the success test: "settlement_pending" and "refund_pending"
-  // both contain a terminal word and are not terminal.
-  if (/pending|processing|awaiting|queued|initiated|progress/.test(s)) return 'pending';
-  if (/complete|success|delivered|settled|disbursed/.test(s)) return 'done';
-  if (/fail|refund|revers|cancel|expire|timeout/.test(s)) return 'failed';
-  return 'pending';
-}
+/** How a bill stands, by the one reader of the server's words (lib/orderStand.ts). What it does not know stays 'pending', and is asked about again. */
+export const classifyBillStatus = (status: string): BillTerminalOutcome => purchaseOutcome(status);
 
 export interface MeterVerification {
   valid: boolean;

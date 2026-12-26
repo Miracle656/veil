@@ -45,6 +45,7 @@ jest.mock('../defi/PerpsShowcase', () => ({
 
 import BillsPage from '../../app/bills/page'
 import BuyWithNairaPage from '../../app/buy-ngn/page'
+import CashOutPage from '../../app/cashout/page'
 import DefiPage from '../../app/defi/page'
 import PayPerUsePage from '../../app/pay-per-use/page'
 import PerpsPage from '../../app/perps/page'
@@ -55,7 +56,6 @@ import DepositAddressesPage from '../../app/receive/addresses/page'
 import OtherChainPage from '../../app/receive/other-chain/page'
 import ReceivePage from '../../app/receive/page'
 import { PayScreen } from '../deposit/pay/PayScreen'
-import { readDepositsTry } from '../../lib/depositsOpen'
 import { encodeSpendingAddress } from '../../lib/spendingAddress'
 import { walletSession } from '../../lib/walletStorage'
 
@@ -72,6 +72,7 @@ const drawnByNetwork: [string, React.ComponentType, RegExp][] = [
   ['Swap', SwapPage, /You pay/],
   ['Buy with naira', BuyWithNairaPage, /Buy with naira/],
   ['Bills', BillsPage, /Bills/],
+  ['Cash out', CashOutPage, /They receive|Cash out is not available/],
 ]
 
 /** What the boot script sets on <html> before React runs. */
@@ -103,15 +104,9 @@ async function openDirectly(page: React.ReactElement) {
     </html>
   )
   chosenNetwork.name = 'testnet'
-  // The server has no storage, so it knows of no trial.
-  const tried = localStorage.getItem('veil_deposits_try')
-  localStorage.removeItem('veil_deposits_try')
   const written = renderToString(whole)
-  if (tried) localStorage.setItem('veil_deposits_try', tried)
 
   const received = new DOMParser().parseFromString(written, 'text/html')
-  const withoutScripts = Array.from(received.querySelectorAll('noscript'), (each) => each.textContent).join(' ')
-  received.querySelectorAll('noscript').forEach((each) => each.replaceChildren())
   const words = received.body.textContent ?? ''
   document.documentElement?.remove()
   document.append(document.adoptNode(received.documentElement))
@@ -122,13 +117,13 @@ async function openDirectly(page: React.ReactElement) {
   await act(async () => {
     root = hydrateRoot(document, whole, { onRecoverableError: (error) => complaints.push(String(error)) })
   })
-  return { written: words, withoutScripts, complaints }
+  return { written: words, complaints }
 }
 
 const pages: [string, () => Promise<React.ReactElement>, string][] = [
   ['Bring in USDC', async () => <OtherChainPage />, 'Real USDC, 1 to 100 at a time'],
   ['Receive', async () => <ReceivePage />, 'Bring USDC from Base.'],
-  ['Deposit addresses', async () => <DepositAddressesPage />, 'It works on the test network for now'],
+  ['Deposit addresses', async () => <DepositAddressesPage />, 'Real money'],
   ['the DeFi overview', async () => <DefiPage />, 'Cross-chain takes real USDC, to Veil wallets'],
   ['Perps', async () => <PerpsPage />, 'Perps run on testnet only for now'],
   ['Cross-chain’s own page', () => DefiFeaturePage({ params: Promise.resolve({ feature: 'cross-chain' }) }), 'Which chains are open'],
@@ -155,26 +150,22 @@ it('Bring in USDC: the server names no network, no chain and no limit', async ()
   expect(written).not.toMatch(/Base|Sepolia|Test|Real|mainnet|\d/i)
 })
 
-// The trial of deposit addresses on mainnet is kept in the browser, so the server can say neither yes nor no.
-describe.each([['in the trial', true], ['in any other browser', false]])('Deposit addresses on mainnet, %s', (_, tried) => {
-  beforeEach(() => { if (tried) readDepositsTry('?try=mainnet') })
-
-  // Breaks: the page says "do not pay it" and then asks for the payment, or React throws the page away.
-  it('a pay link: the server says neither, and the browser says one thing', async () => {
-    const { written, withoutScripts, complaints } = await openDirectly(<PayScreen address={encodeSpendingAddress(PAID, 104n)} query="n=mainnet&asset=XLM&amount=5" />)
-    expect(written).toContain('Opening it… Do not pay anything yet.')
-    // Breaks: somebody whose browser runs no scripts reads an invitation to pay, and never the warning.
-    expect(withoutScripts).toBe('Deposit addresses work on the test network for now, and this link is for mainnet. Do not pay it.')
-    expect(written).not.toMatch(/Do not pay it|test network|5 XLM|M[A-Z2-7]{20}/)
-    await waitFor(() => expect(document.body.textContent).toMatch(tried ? /Veil could not look up|Looking up the account|is not open on Stellar/ : /this link is for mainnet\. Do not pay it\./))
+describe('Deposit addresses on mainnet', () => {
+  // Breaks: the server invites somebody to pay before anything was looked up, or React throws the page away.
+  it('a pay link: the server shows no address, and says that the money is real', async () => {
+    const { written, complaints } = await openDirectly(<PayScreen address={encodeSpendingAddress(PAID, 104n)} query="n=mainnet&asset=XLM&amount=5" />)
+    expect(written).toContain('Looking up the account that is paid')
+    expect(written).toContain('This is real money.')
+    expect(written).not.toMatch(/test (network|money)|M[A-Z2-7]{20}/i)
+    await waitFor(() => expect(document.body.textContent).toMatch(/Veil could not look up|Looking up the account|is not open on Stellar/))
     expect(complaints).toEqual([])
     expect({ ...document.documentElement.dataset }).toEqual(KEPT)
   })
 
-  it('the owner’s page', async () => {
+  it('the owner’s page: the server names no network', async () => {
     const { written, complaints } = await openDirectly(<DepositAddressesPage />)
-    expect(written).not.toMatch(/mainnet|test network|trying|Real money/)
-    await waitFor(() => expect(document.body.textContent).toContain(tried ? 'Real money' : 'It works on the test network for now'))
+    expect(written).not.toMatch(/mainnet|test network|Real money/)
+    await waitFor(() => expect(document.body.textContent).toContain('Real money'))
     expect(complaints).toEqual([])
   })
 })

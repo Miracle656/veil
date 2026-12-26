@@ -2,11 +2,12 @@
  * What the app offers on each network. Everything here is asked by the services
  * before they do anything, so a screen that forgets to look cannot open it.
  *
- * Mainnet is real money. What is closed there says why, in the sentence a screen
- * shows. The app shows pools and Yield there and puts no money in. Taking money out
- * is never closed.
+ * Mainnet is real money. What is open there is what the website has open there, with
+ * its checks and its limits. What is closed says why, in the sentence a screen shows.
+ * Taking money out is never closed.
  */
 import type { VeilNetworkName } from '../lib/network';
+import { DEPOSITS_ON_MAINNET } from '../shared/lib/depositsOpen';
 
 export type Feature =
   | 'perps'
@@ -17,23 +18,20 @@ export type Feature =
   | 'yield'
   /** Putting money into Yield, and moving it between places. */
   | 'yield-put-in'
-  /** Making deposit addresses. */
+  /** Making deposit addresses, and paying the pay link of one. The website's own line decides it for both. */
   | 'deposits'
-  /** Paying an address with a number in it (M…). */
-  | 'pay-numbered'
   | 'agent'
   | 'other-chain';
 
 const ON_MAINNET: Readonly<Record<Feature, { open: boolean; why: string }>> = {
-  perps: { open: false, why: 'Perps run on testnet only for now. That is a copy of Stellar for trying things out.' },
+  perps: { open: false, why: 'Perps work with test money only.' },
   pools: { open: true, why: '' },
-  'pools-put-in': { open: false, why: 'Putting money into a pool is not open in the app on mainnet yet. You can still take out what is yours.' },
+  'pools-put-in': { open: true, why: '' },
   yield: { open: true, why: '' },
-  'yield-put-in': { open: false, why: 'Putting money in is closed on mainnet for now. You can still take money out.' },
-  deposits: { open: false, why: 'Deposit addresses work on the test network for now.' },
-  'pay-numbered': { open: false, why: 'The app cannot pay an address that starts with M on mainnet yet. Nothing was paid.' },
-  agent: { open: false, why: 'Agent limits run on testnet only for now.' },
-  'other-chain': { open: false, why: 'Bringing dollars in from another chain works in the app on testnet only for now.' },
+  'yield-put-in': { open: false, why: 'Real money cannot be lent here yet, only taken out.' },
+  deposits: { open: DEPOSITS_ON_MAINNET, why: 'Deposit addresses work on the test network for now.' },
+  agent: { open: false, why: 'Agent limits work with test money only.' },
+  'other-chain': { open: true, why: '' },
 };
 
 /** Why `feature` cannot be used on `network`, or null when it can. */

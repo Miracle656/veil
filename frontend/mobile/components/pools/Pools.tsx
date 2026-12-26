@@ -6,7 +6,7 @@ import { linkTo, type Doing } from '../../services/act';
 import { fillWithTestMoney, readMoney } from '../../services/money';
 import { OnNetwork } from '../../services/OnNetwork';
 import { getUsdcForPerps } from '../../services/perps';
-import { mostToPutIn, putIn, readPools, settlePools, showLargeFiat, takeOut, type PoolNow, type PutInQuote, type TakeOutQuote } from '../../services/pools';
+import { LEAST_IN_POOL_USD, mostToPutIn, putIn, readPools, settlePools, showLargeFiat, takeOut, type PoolNow, type PutInQuote, type TakeOutQuote } from '../../services/pools';
 import { useDoing } from '../../services/useDoing';
 import { useRead } from '../../services/useRead';
 import { untilOver, useSettle } from '../../services/useSettle';
@@ -149,7 +149,7 @@ function List() {
       ))}
       <View style={styles.part}>
         <Words muted style={styles.lead}>
-          Put in two tokens, and earn a share of each swap’s fee.
+          {`Put in two tokens, and earn a share of each swap’s fee.${now?.network === 'mainnet' ? ` These are pools of tokens that Veil verifies, with at least ${LEAST_IN_POOL_USD.toLocaleString('en-US')} dollars in them.` : ''}`}
         </Words>
         {read.is === 'reading' ? <Shapes /> : read.is === 'failed' ? <Trouble again={again}>{read.message}</Trouble> : null}
         {now && now.has === undefined ? (

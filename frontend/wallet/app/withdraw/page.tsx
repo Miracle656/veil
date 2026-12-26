@@ -16,6 +16,7 @@ import { walletLocal, walletSession } from '@/lib/walletStorage'
  *   6. Continue polling until status === 'completed' (or terminal).
  */
 
+import { applyTxDeadline } from '@/lib/txValidity'
 import { inclusionFee } from '@/lib/fees'
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
@@ -329,7 +330,7 @@ export default function WithdrawPage() {
       const horizonServer = new Server(network.horizonUrl)
       const account = await loadPayingAccount(() => horizonServer.loadAccount(feePayerKp.publicKey()))
 
-      const tx = new TransactionBuilder(account, {
+      const builder = new TransactionBuilder(account, {
         fee: inclusionFee(),
         networkPassphrase: network.networkPassphrase,
       })
@@ -339,8 +340,8 @@ export default function WithdrawPage() {
           amount: payAmount,
         }))
         .addMemo(memo)
-        .setTimeout(60)
-        .build()
+      await applyTxDeadline(builder, horizonServer)
+      const tx = builder.build()
 
       tx.sign(feePayerKp)
       // Kept from just before it is sent: the anchor may give up before Stellar answers.

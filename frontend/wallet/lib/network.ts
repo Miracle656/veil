@@ -211,6 +211,16 @@ export const walletConfig: WalletConfig = {
   // Namespace the SDK's own credential reads/writes per network, so switching or
   // resetting one network cannot touch the other's wallet — see walletStorage.ts.
   storage: namespacedStorageAdapter,
+  // The other network's wallet, in its own slots: a device that has its passkey makes no second one.
+  otherWallets: [{
+    getItem: (key) => {
+      try {
+        return localStorage.getItem(namespaceKey(key, activeNetworkName === 'mainnet' ? 'testnet' : 'mainnet'))
+      } catch {
+        return null
+      }
+    },
+  }],
   // For a wallet that came back with its 12 words and has no passkey here
   // (PHRASE_KEY_ID in lib/feePayer.ts). lib/phraseSigner.ts reads this file, so
   // it is loaded when it is needed. Any other wallet gets null at once.

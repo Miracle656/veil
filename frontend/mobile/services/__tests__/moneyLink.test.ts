@@ -1,144 +1,346 @@
-/** A money link whose answer got lost: its key is not lost with it, and no second one is made before the first is known. */
-import { Keypair, Networks, TransactionBuilder, type Transaction } from '@stellar/stellar-sdk';
+/**
+ * Money links on a small ledger of their own: what is signed for each, that no key is
+ * kept, and that an answer that got lost makes no second link and takes nothing twice.
+ */
+import { Asset, Keypair, Networks, StrKey, TransactionBuilder, type Transaction } from '@stellar/stellar-sdk';
 
-const mockKey = Keypair.random();
-jest.mock('../../lib/activity', () => ({ getFeePayerAddress: async () => mockKey.publicKey() }));
-jest.mock('../../lib/walletStore', () => ({ getWalletAddress: async () => null, getSignerSecret: async () => mockKey.secret(), getPasskeyId: async () => 'AAAA' }));
-jest.mock('../../lib/passkey', () => ({ requirePasskey: async () => {}, assertWithPrf: jest.fn() }));
-const mockSafe = new Map<string, string>();
-let mockSafeWrites = true;
-jest.mock('expo-secure-store', () => ({
-  getItemAsync: async (key: string) => mockSafe.get(key) ?? null,
-  setItemAsync: async (key: string, value: string) => {
-    if (!mockSafeWrites) throw new Error('Keystore');
-    mockSafe.set(key, value);
-  },
-  deleteItemAsync: async (key: string) => void mockSafe.delete(key),
-}));
+const mockSender = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7));
+const mockTaker = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 9));
+let mockMe = mockSender;
+jest.mock('../../lib/activity', () => ({ getFeePayerAddress: async () => mockMe.publicKey() }));
+jest.mock('../../lib/walletStore', () => ({ getWalletAddress: async () => null, getSignerSecret: async () => mockMe.secret(), readSignerSecret: async () => mockMe.secret(), getPasskeyId: async () => 'AAAA' }));
+const mockPasskey = jest.fn(async () => {});
+jest.mock('../../lib/passkey', () => ({ requirePasskey: () => mockPasskey(), assertWithPrf: jest.fn() }));
+jest.mock('../../lib/networkTime', () => ({ networkNow: async () => Math.floor(Date.now() / 1000) }));
+jest.mock('expo-secure-store', () => ({ getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));
 
-import { hydrateNetwork } from '../../lib/network';
-import { resetClaimLinkIdempotencyForTests } from '../../lib/sendClaimLink';
+import { hydrateNetwork, setNetwork } from '../../lib/network';
+import { USDC_TESTNET_ISSUER } from '../../shared/lib/assets';
 import { deviceStore } from '../../shared/lib/deviceStore';
+import { inLink, resolveDeepLink } from '../../lib/deepLinks';
+import * as moneyLinks from '../../shared/lib/moneyLink';
+import { OTHER_NETWORK } from '../act';
 import * as links from '../moneyLink';
+import * as taking from '../takeLink';
 import { catchAll } from '../testing/http';
 
-const order = (id: string): links.LinkOrder => ({ network: 'testnet', account: mockKey.publicKey(), id, asset: { code: 'XLM', issuer: null }, amount: 70_000_000n, note: '', seconds: 604_800 });
-const line = { asset_type: 'native', balance: '50.0000000', limit: '', buying_liabilities: '0.0000000', selling_liabilities: '0.0000000' };
-const seconds = () => Math.floor(Date.now() / 1000);
+const [S, T] = [mockSender.publicKey(), mockTaker.publicKey()];
+const ticket = (account = S) => ({ network: 'testnet' as const, account });
+const native = (balance: string) => ({ asset_type: 'native', balance, buying_liabilities: '0.0000000', selling_liabilities: '0.0000000' });
+const usdc = (balance: string) => ({ asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USDC_TESTNET_ISSUER, balance, limit: '922337203685.4775807', buying_liabilities: '0.0000000', is_authorized: true });
+type Account = moneyLinks.LinkAccount;
 
+let accounts: Map<string, Account>;
+let operations: Map<string, Record<string, unknown>[]>;
+let balances: links.OldRecord[];
 let posted: Transaction[];
-/** What Horizon says when one is sent, and what a node says when one is looked up. */
-let answer: number;
-let node: string | null;
-/** What Horizon has: the link's money, and the transaction that made it. */
-let [inIt, known]: [number, boolean] = [504, false];
+/** What Horizon answers to each one that is sent: 200 lands it, `lost` lands it with no answer, `gone` does not land it and gives none. */
+let answers: (200 | 'lost' | 'gone' | 'fee' | 'refused')[];
+/** The network's own time, in Unix seconds. */
+let clock: number;
 let stop: () => void;
-beforeAll(() => hydrateNetwork());
+
+const open = (id: string, lines: moneyLinks.LinkAccount['balances'], more: Partial<Account> = {}) =>
+  accounts.set(id, { account_id: id, sequence: '27707000000000000', subentry_count: lines.length - 1, balances: lines, signers: [{ key: id, weight: 1 }], ...more });
+/** Does what the transactions of this test do, and nothing else. */
+function land(tx: Transaction) {
+  const into = (id: string, coin: Asset, amount: string, way = 1n) => {
+    const account = accounts.get(id)!;
+    const line = account.balances.find((one) => (coin.isNative() ? one.asset_type === 'native' : one.asset_code === coin.getCode()))!;
+    line.balance = `${(moneyLinks.amountUnits(line.balance) + way * moneyLinks.amountUnits(amount)).toString().padStart(8, '0').replace(/(\d{7})$/, '.$1')}`;
+  };
+  const note = (id: string, record: Record<string, unknown>) => operations.set(id, [...(operations.get(id) ?? []), { ...record, transaction_hash: tx.hash().toString('hex') }]);
+  accounts.get(tx.source)!.sequence = tx.sequence;
+  for (const op of tx.operations) {
+    const from = op.source ?? tx.source;
+    if (op.type === 'createAccount') {
+      open(op.destination, [native('0.0000000')], { sequence: '1' });
+      into(op.destination, Asset.native(), op.startingBalance);
+      into(from, Asset.native(), op.startingBalance, -1n);
+    } else if (op.type === 'changeTrust') {
+      const account = accounts.get(from)!;
+      account.balances = account.balances.filter((one) => one.asset_code !== 'USDC');
+      if (op.limit !== '0.0000000') account.balances.unshift(usdc('0.0000000'));
+      account.subentry_count += op.limit === '0.0000000' ? -1 : 1;
+    } else if (op.type === 'payment') {
+      into(op.destination, op.asset, op.amount);
+      into(from, op.asset, op.amount, -1n);
+    } else if (op.type === 'setOptions') {
+      const account = accounts.get(from)!;
+      const signer = op.signer as unknown as { ed25519PublicKey: string; weight: number };
+      account.signers = [...account.signers.filter(({ key }) => key !== signer.ed25519PublicKey), ...(signer.weight ? [{ key: signer.ed25519PublicKey, weight: 1 }] : [])];
+      account.subentry_count += signer.weight ? 1 : -1;
+      if (op.homeDomain) account.home_domain = op.homeDomain;
+      note(from, { type: 'set_options', signer_key: signer.weight ? signer.ed25519PublicKey : undefined });
+    } else if (op.type === 'claimClaimableBalance') {
+      const at = balances.findIndex(({ id }) => id === op.balanceId);
+      const [{ asset, amount }] = balances.splice(at, 1);
+      into(from, asset === 'native' ? Asset.native() : new Asset('USDC', USDC_TESTNET_ISSUER), amount);
+    } else if (op.type === 'accountMerge') {
+      into(op.destination, Asset.native(), accounts.get(from)!.balances.find((one) => one.asset_type === 'native')!.balance);
+      accounts.delete(from);
+      note(from, { type: 'account_merge', into: op.destination });
+    } else if (!/SponsoringFutureReserves/.test(op.type)) throw new Error(`Not on this ledger: ${op.type}`);
+  }
+}
+
+const page = (records: unknown[]) => ({ status: 200, body: JSON.stringify({ _embedded: { records } }) });
+const missing = { status: 404, body: '{"status":404,"title":"Resource Missing"}' };
+const code = (transaction: string) => ({ status: 400, body: JSON.stringify({ extras: { result_codes: { transaction } } }) });
+
 beforeEach(() => {
-  jest.spyOn(console, 'warn').mockImplementation(() => {});
-  resetClaimLinkIdempotencyForTests();
-  for (const key of deviceStore.keys()) deviceStore.remove(key);
-  mockSafe.clear();
-  mockSafeWrites = true;
+  mockMe = mockSender;
+  mockPasskey.mockClear();
+  accounts = new Map();
+  operations = new Map();
+  balances = [];
   posted = [];
-  [answer, node] = [504, null];
-  [inIt, known] = [504, false];
+  answers = [];
+  clock = 1;
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  void hydrateNetwork();
+  for (const key of deviceStore.keys()) deviceStore.remove(key);
+  open(S, [usdc('50.0000000'), native('40.0000000')]);
   stop = catchAll(async ({ method, url, body }) => {
-    if (method === 'POST' && url.endsWith('/transactions')) {
+    const { pathname, searchParams } = new URL(url);
+    if (method === 'POST' && pathname === '/transactions') {
       const tx = TransactionBuilder.fromXDR(new URLSearchParams(body ?? '').get('tx')!, Networks.TESTNET) as Transaction;
       posted.push(tx);
-      return { status: answer, body: answer === 200 ? JSON.stringify({ hash: tx.hash().toString('hex') }) : '{"extras":{"result_codes":{"transaction":"tx_insufficient_balance"}}}' };
+      const answer = answers.shift() ?? 200;
+      if (answer === 'fee') return code('tx_insufficient_fee');
+      if (answer === 'refused') return code('tx_bad_auth');
+      if (answer !== 'gone') {
+        if (!accounts.has(tx.source)) return code('tx_no_source_account');
+        land(tx);
+      }
+      return answer === 200 ? { status: 200, body: JSON.stringify({ hash: tx.hash().toString('hex') }) } : { status: 504, body: '{}' };
     }
-    if (url.includes('/claimable_balances/')) return { status: inIt, body: inIt === 200 ? '{"id":"x"}' : `{"status":${inIt},"title":"Resource Missing"}` };
-    if (known && url.includes('/transactions/')) return { status: 200, body: '{"hash":"x"}' };
-    if (url.includes('/transactions/')) return { status: 404, body: '{"status":404,"title":"Resource Missing"}' };
-    if (url.includes('/accounts/')) return { status: 200, body: JSON.stringify({ id: mockKey.publicKey(), account_id: mockKey.publicKey(), sequence: '1', balances: [line], signers: [], thresholds: {}, flags: {}, data: {}, data_attr: {}, subentry_count: 0 }) };
-    const asked = JSON.parse(body ?? '{}') as { id?: number; method?: string };
-    if (asked.method === 'getTransaction' && node) return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: asked.id, result: { status: node, latestLedgerCloseTime: String(seconds() + 600) } }) };
-    return { status: 504, body: '{}' };
+    if (method === 'POST') {
+      const { params } = JSON.parse(body!) as { params: { hash: string } };
+      const landed = [...operations.values()].flat().some(({ transaction_hash }) => transaction_hash === params.hash);
+      return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: 1, result: { status: landed ? 'SUCCESS' : 'NOT_FOUND', latestLedger: 2, oldestLedger: 1, latestLedgerCloseTime: String(clock), oldestLedgerCloseTime: '1' } }) };
+    }
+    if (pathname === '/ledgers') return page([{ base_reserve_in_stroops: 5_000_000 }]);
+    if (pathname === '/fee_stats') return { status: 200, body: JSON.stringify({ fee_charged: { p99: '40000' } }) };
+    if (pathname === '/accounts') return page([...accounts.values()].filter(({ signers }) => signers.some(({ key }) => key === searchParams.get('signer'))));
+    if (pathname === '/claimable_balances') return page(balances);
+    const [, what, id, rest] = pathname.split('/');
+    if (what === 'claimable_balances' && !rest) {
+      const one = balances.find((balance) => balance.id === id);
+      return one ? { status: 200, body: JSON.stringify(one) } : missing;
+    }
+    if (what === 'accounts' && rest === 'operations') {
+      const all = operations.get(id) ?? [];
+      return page(searchParams.get('order') === 'desc' ? [...all].reverse().slice(0, 1) : all);
+    }
+    if (what === 'accounts') return accounts.has(id) ? { status: 200, body: JSON.stringify(accounts.get(id)) } : missing;
+    return missing;
   });
 });
 afterEach(() => {
   stop();
   jest.restoreAllMocks();
 });
-const nothing = () => {};
 
-it('is not called refused, and a second press makes no second link', async () => {
-  const first = await links.makeLink(order('one'), nothing);
-  expect(first).toMatchObject({ is: 'unknown', hash: expect.stringMatching(/^[0-9a-f]{64}$/) });
-  expect((await links.makeLink(order('one'), nothing)).is).not.toBe('sent');
-  expect((await links.makeLink(order('two'), nothing)).is).toBe('refused');
-  expect(posted).toHaveLength(1);
-});
+const quiet = () => {};
+const order = (more: Partial<links.LinkOrder> = {}): links.LinkOrder => ({ ...ticket(), coin: 'USDC', amount: 50_000_000n, note: 'For the taxi', forNew: true, ...more });
+const make = async (more: Partial<links.LinkOrder> = {}) => {
+  const ended = await links.makeLink(order(more), quiet);
+  if (ended.is !== 'sent') throw new Error(JSON.stringify(ended));
+  return ended.value;
+};
+/** As the app has it when the link is opened. */
+const refOf = (url: string): taking.LinkRef => ({ network: 'testnet', secret: inLink(new URLSearchParams(resolveDeepLink(url).split('?')[1]).get('k')!)!.secret });
+const inStore = () => deviceStore.keys().map((key) => `${key} ${deviceStore.get(key)}`).join('\n');
+const signedBy = (tx: Transaction, key: Keypair) => tx.signatures.some((one) => key.verify(tx.hash(), one.signature()));
 
-it('one that went through is there with its key, also after the app was closed', async () => {
-  const lost = await links.makeLink(order('one'), nothing);
-  expect(await links.waitingLink()).toEqual({ is: 'not-yet' });
-  resetClaimLinkIdempotencyForTests();
-  node = 'SUCCESS';
-  const found = await links.waitingLink();
-  if (found.is !== 'made') throw new Error(found.is);
-  const [make] = posted;
-  expect(found.made).toMatchObject({ amount: '7', txHash: lost.is === 'unknown' ? lost.hash : '', balanceId: make.getClaimableBalanceId(0) });
-  const secret = decodeURIComponent(found.made.claimUrl.split('#s=')[1]);
-  expect((make.operations[0] as unknown as { claimants: { destination: string }[] }).claimants[0].destination).toBe(Keypair.fromSecret(secret).publicKey());
-  // Its key goes from the phone once it was shared.
-  await links.linkWasShown(found.made);
-  expect([...mockSafe.keys()]).toEqual([]);
-  expect(await links.waitingLink()).toEqual({ is: 'nothing' });
-});
-
-it('one that never went in lets another be made', async () => {
-  await links.makeLink(order('one'), nothing);
-  node = 'NOT_FOUND';
-  expect(await links.waitingLink()).toEqual({ is: 'did-not' });
-  answer = 200;
-  expect(await links.makeLink(order('one'), nothing)).toMatchObject({ is: 'sent', value: { amount: '7' } });
-});
-
-it('a no of the network is a no, and nothing is kept', async () => {
-  answer = 400;
-  expect(await links.makeLink(order('one'), nothing)).toMatchObject({ is: 'refused' });
-  expect([...mockSafe.keys()]).toEqual([]);
-});
-
-it('is not made when the phone cannot keep its key', async () => {
-  mockSafeWrites = false;
-  expect(await links.makeLink(order('one'), nothing)).toMatchObject({ is: 'refused' });
-  expect(posted).toHaveLength(0);
-});
-
-describe('one that was never shared', () => {
-  const later = (days: number) => jest.spyOn(Date, 'now').mockReturnValue(Date.now() + days * 86_400_000);
-  beforeEach(async () => {
-    [answer, inIt, known] = [200, 200, true];
-    expect((await links.makeLink(order('one'), nothing)).is).toBe('sent');
+describe('making one', () => {
+  it('puts the money and 3.5 XLM into an account of its own, and keeps no key', async () => {
+    const made = await make();
+    expect(posted[0].operations.map(({ type }) => type)).toEqual(['createAccount', 'changeTrust', 'payment', 'setOptions']);
+    expect(accounts.get(made.address)!.balances.map(({ balance }) => balance)).toEqual(['5.0000000', '3.5000000']);
+    expect(made.url).toMatch(/^https:\/\/app\.useveilapp\.xyz\/mt#[1-9A-HJ-NP-Za-km-z]{25}\.For_the_taxi$/);
+    expect(made.note).toBe('For the taxi');
+    expect(inStore()).toContain(made.address);
+    expect(inStore()).not.toMatch(/S[A-Z2-7]{55}/);
+    expect(inStore()).not.toContain(/#(\w{25})/.exec(made.url)![1]);
+    expect(mockPasskey).toHaveBeenCalledTimes(1);
   });
-
-  it('is there to be shared as long as its time runs', async () => {
-    expect(await links.waitingLink()).toMatchObject({ is: 'made' });
-    expect(await links.makeLink(order('two'), nothing)).toMatchObject({ is: 'refused', message: expect.stringContaining('was not shared yet') });
-    // Horizon does not answer, or does not know it yet: it is kept.
-    inIt = 504;
-    expect(await links.waitingLink()).toMatchObject({ is: 'made' });
-    [inIt, known] = [404, false];
-    expect(await links.waitingLink()).toMatchObject({ is: 'made' });
+  it('is held to its limits before the passkey is asked', async () => {
+    for (const [more, said] of [
+      [{ amount: 1_000_000_001n }, 'At most 100 USDC'],
+      [{ amount: 1n }, 'At least 0.01 USDC'],
+      [{ coin: 'XLM', amount: 9_999_999n }, 'At least 1 XLM'],
+      [{ coin: 'XLM', amount: 10_000_000_001n }, 'At most 1,000 XLM'],
+      [{ coin: 'XLM', amount: 390_000_000n }, 'It needs 1.50002 XLM more'],
+      [{ note: 'see veil.com' }, 'A note cannot have a link'],
+    ] as [Partial<links.LinkOrder>, string][]) {
+      expect(await links.makeLink(order(more), quiet)).toMatchObject({ is: 'refused', message: expect.stringContaining(said) });
+    }
+    expect(mockPasskey).not.toHaveBeenCalled();
+    expect(posted).toHaveLength(0);
   });
-
-  it('is said to be over afterwards, and another can be made', async () => {
-    later(8);
-    expect(await links.waitingLink()).toMatchObject({ is: 'over', made: { amount: '7', assetCode: 'XLM' } });
-    inIt = 504;
-    expect(await links.waitingLink()).toMatchObject({ is: 'over' });
-    resetClaimLinkIdempotencyForTests();
-    expect(await links.makeLink(order('two'), nothing)).toMatchObject({ is: 'sent' });
+  it('whose answer got lost stands in the list, and no second one is made until it is known', async () => {
+    answers = ['gone'];
+    expect(await links.makeLink(order(), quiet)).toMatchObject({ is: 'unknown' });
+    expect(await links.makeLink(order(), quiet)).toEqual({ is: 'refused', message: links.ONE_WAITING });
+    expect((await links.readLinks())!.links).toMatchObject([{ is: 'sent', amount: 50_000_000n }]);
+    expect(posted).toHaveLength(1);
+    clock = Math.floor(Date.now() / 1000) + 600;
+    expect((await links.readLinks())!.links).toMatchObject([{ is: 'did-not' }]);
+    // The account has not moved on, so it is the same link again.
+    expect((await make()).address).toBe((posted[0].operations[0] as { destination?: string }).destination);
   });
+  it('that landed without an answer is open, and can be shown', async () => {
+    answers = ['lost'];
+    await links.makeLink(order(), quiet);
+    const { links: [row] } = (await links.readLinks())!;
+    expect(row).toMatchObject({ is: 'open', note: 'For the taxi' });
+    const shown = await links.showLink(ticket(), row, quiet);
+    const { value } = shown as { value: links.MadeLink };
+    expect(value).toMatchObject({ address: row.address, note: 'For the taxi' });
+    expect(Keypair.fromSecret(refOf(value.url).secret).publicKey()).toBe(row.address);
+  });
+  it('is not made while the app shows the other kind of money', async () => {
+    await setNetwork('mainnet');
+    expect(await links.makeLink(order(), quiet)).toMatchObject({ is: 'refused', message: OTHER_NETWORK });
+    expect(posted).toHaveLength(0);
+    await setNetwork('testnet');
+  });
+});
 
-  it('is forgotten once the money is out of it', async () => {
-    inIt = 404;
-    expect(await links.waitingLink()).toEqual({ is: 'nothing' });
-    expect([...mockSafe.keys()]).toEqual([]);
-    expect(await links.makeLink(order('two'), nothing)).toMatchObject({ is: 'sent' });
+describe('the list', () => {
+  it('has the open links on a phone that knows nothing of them, and leaves other accounts alone', async () => {
+    const made = await make();
+    for (const key of deviceStore.keys()) deviceStore.remove(key);
+    const shared = Keypair.random().publicKey();
+    open(shared, [native('900.0000000')], { signers: [{ key: shared, weight: 1 }, { key: S, weight: 1 }], home_domain: moneyLinks.markOf('12345') });
+    const now = (await links.readLinks())!;
+    expect(now.links).toEqual([{ address: made.address, number: '27707000000000001', coin: 'USDC', amount: 50_000_000n, start: 35_000_000n, note: null, at: null, is: 'open' }]);
+    expect(await links.takeBack(ticket(), { address: shared, number: '12345' }, quiet)).toMatchObject({ is: 'refused' });
+    expect(posted).toHaveLength(1);
+  });
+  it('takes one back with the spending key alone, all of it', async () => {
+    const made = await make({ coin: 'XLM' });
+    const { links: [row] } = (await links.readLinks())!;
+    expect(await links.takeBack(ticket(), row, quiet)).toMatchObject({ is: 'sent', value: { coin: 'XLM', amount: 65_000_000n } });
+    expect(posted[1].source).toBe(made.address);
+    expect(posted[1].signatures).toHaveLength(1);
+    expect(signedBy(posted[1], mockSender)).toBe(true);
+    expect((await links.readLinks())!.links).toMatchObject([{ is: 'back' }]);
+  });
+  it('says so when somebody took it just before', async () => {
+    const made = await make();
+    const { links: [row] } = (await links.readLinks())!;
+    mockMe = mockTaker;
+    expect(await taking.takeLink(refOf(made.url), ticket(T), quiet)).toMatchObject({ is: 'sent' });
+    mockMe = mockSender;
+    expect(await links.takeBack(ticket(), row, quiet)).toEqual({ is: 'refused', message: links.TAKEN_FIRST });
+    expect((await links.readLinks())!.links).toMatchObject([{ is: 'taken' }]);
+  });
+});
+
+describe('taking one', () => {
+  it('somebody with no account gets the money, the XLM and an account, and is not asked twice for a passkey they just made', async () => {
+    const { url, address } = await make();
+    mockMe = mockTaker;
+    mockPasskey.mockClear();
+    expect(await taking.lookAtLink(refOf(url), null)).toEqual({ is: 'ready', coin: 'USDC', amount: 50_000_000n, beside: 35_000_000n, forNew: true, lend: 0n, own: false });
+    expect(await taking.takeLink(refOf(url), ticket(T), quiet, { justMade: true })).toMatchObject({ is: 'sent', value: { coin: 'USDC', amount: 50_000_000n, xlm: 35_000_000n } });
+    expect(mockPasskey).not.toHaveBeenCalled();
+    expect(posted[1].source).toBe(address);
+    expect(accounts.get(T)!.balances.map(({ balance }) => balance)).toEqual(['5.0000000', '3.5000000']);
+    expect(await taking.lookAtLink(refOf(url), T)).toMatchObject({ is: 'mine' });
+    expect(await taking.lookAtLink(refOf(url), S)).toMatchObject({ is: 'taken' });
+    expect(inStore()).not.toMatch(/S[A-Z2-7]{55}/);
+  });
+  it('a link without the XLM for a new account says that only a wallet can take it', async () => {
+    const { url } = await make({ forNew: false });
+    // This ledger keeps no reserve for anybody, so the record says whose it is.
+    const link = accounts.get(posted[0].operations.find(({ type }) => type === 'createAccount')!['destination' as never] as string)!;
+    link.num_sponsored = 4;
+    expect(await taking.lookAtLink(refOf(url), null)).toMatchObject({ is: 'ready', forNew: false, beside: 6_000_000n });
+    open(T, [native('1.0000000')]);
+    mockMe = mockTaker;
+    expect(await taking.takeLink(refOf(url), ticket(T), quiet)).toMatchObject({ is: 'sent' });
+  });
+  it('a lost answer is looked up on the ledger, and it is told once', async () => {
+    const { url } = await make();
+    mockMe = mockTaker;
+    answers = ['lost'];
+    expect(await taking.takeLink(refOf(url), ticket(T), quiet)).toMatchObject({ is: 'sent', value: { amount: 50_000_000n } });
+  });
+  it('no answer and still there: it is not known, and nobody is told that it is theirs', async () => {
+    const { url } = await make();
+    mockMe = mockTaker;
+    answers = ['gone'];
+    expect(await taking.takeLink(refOf(url), ticket(T), quiet)).toMatchObject({ is: 'unknown' });
+    expect(await taking.lookAtLink(refOf(url), T)).toMatchObject({ is: 'ready' });
+  });
+  it('the second of two is told that the money went to somebody else', async () => {
+    const { url } = await make();
+    mockMe = mockTaker;
+    await taking.takeLink(refOf(url), ticket(T), quiet);
+    mockMe = Keypair.random();
+    expect(await taking.takeLink(refOf(url), ticket(mockMe.publicKey()), quiet)).toEqual({ is: 'refused', message: taking.TAKEN_BY_ANOTHER });
+  });
+  it('bids more when Stellar is busy, and says so when that is not enough', async () => {
+    const { url } = await make();
+    mockMe = mockTaker;
+    answers = ['fee', 'fee'];
+    expect(await taking.takeLink(refOf(url), ticket(T), quiet)).toEqual({ is: 'refused', message: 'Stellar is busy. Nothing moved. Try again in a few minutes.' });
+    expect(posted.slice(1).map((tx) => Number(tx.fee) / tx.operations.length)).toEqual([100, 80_000]);
+    answers = ['refused'];
+    expect(await taking.takeLink(refOf(url), ticket(T), quiet)).toMatchObject({ is: 'refused', message: expect.stringContaining('still in the link') });
+  });
+  it('a link that is damaged is not asked about', async () => {
+    await expect(taking.lookAtLink({ network: 'testnet', secret: 'SABC' }, null)).rejects.toThrow('not right');
+  });
+});
+
+describe('an older link', () => {
+  const link = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 13));
+  const soon = Math.floor(Date.now() / 1000) + 86_400;
+  const balance = (until = soon): links.OldRecord => ({
+    id: '00000000da0d57da7d4850e7fc10d2a9d0ebc731f7afb40574c03395b17d49149b91f5be', asset: `USDC:${USDC_TESTNET_ISSUER}`, amount: '1.0000000',
+    claimants: [{ destination: S, predicate: { not: { abs_before_epoch: String(until) } } }, { destination: link.publicKey(), predicate: { abs_before_epoch: String(until) } }],
+  });
+  const ref = { network: 'testnet' as const, secret: link.secret(), balanceId: balance().id };
+
+  it('waits in the list, is made ready with 3.5 XLM, and then anybody can take it', async () => {
+    balances = [balance()];
+    expect(await taking.lookAtLink(ref, null)).toMatchObject({ is: 'ready', amount: 10_000_000n, forNew: false, lend: 22_000_000n });
+    const row = (await links.readLinks())!.old[0];
+    expect(row).toMatchObject({ is: 'waiting', until: soon, claimant: link.publicKey(), unshared: false });
+    expect(await links.getReady(ticket(), row, quiet)).toMatchObject({ is: 'sent' });
+    expect(posted[0].operations).toMatchObject([{ type: 'createAccount', destination: link.publicKey(), startingBalance: '3.5000000' }]);
+    expect((await links.readLinks())!.old).toMatchObject([{ is: 'ready' }]);
+    expect(await taking.lookAtLink(ref, null)).toMatchObject({ is: 'ready', amount: 10_000_000n, beside: 35_000_000n, forNew: true, lend: 0n });
+    mockMe = mockTaker;
+    expect(await taking.takeLink(ref, ticket(T), quiet, { justMade: true })).toMatchObject({ is: 'sent', value: { coin: 'USDC', amount: 10_000_000n } });
+    expect(accounts.get(T)!.balances.map(({ balance: has }) => has)).toEqual(['1.0000000', '3.5000000']);
+  });
+  it('is taken by somebody with an account, who gives it 2.2 XLM for a moment', async () => {
+    balances = [balance()];
+    open(T, [native('9.0000000')]);
+    mockMe = mockTaker;
+    // What was their own is not counted as what came.
+    expect(await taking.takeLink(ref, ticket(T), quiet)).toMatchObject({ is: 'sent', value: { amount: 10_000_000n, xlm: 0n } });
+    expect(posted[0].operations).toMatchObject([{ type: 'createAccount', startingBalance: '2.2000000' }]);
+    expect(accounts.get(T)!.balances.map(({ balance: has }) => has)).toEqual(['1.0000000', '9.0000000']);
+    expect(mockPasskey).toHaveBeenCalledTimes(1);
+  });
+  it('comes back when its time is over, and is not taken any more', async () => {
+    balances = [balance(soon - 172_800)];
+    expect(await taking.lookAtLink(ref, null)).toEqual({ is: 'time-over' });
+    const row = (await links.readLinks())!.old[0];
+    expect(row.is).toBe('over');
+    expect(await links.takeOldBack(ticket(), row, quiet)).toMatchObject({ is: 'sent', value: { coin: 'USDC', amount: 10_000_000n } });
+    expect(balances).toEqual([]);
+  });
+  it('of somebody else’s key is refused', async () => {
+    balances = [balance()];
+    await expect(taking.lookAtLink({ ...ref, secret: mockTaker.secret() }, null)).rejects.toThrow('not right');
+    expect(StrKey.isValidEd25519PublicKey(link.publicKey())).toBe(true);
   });
 });

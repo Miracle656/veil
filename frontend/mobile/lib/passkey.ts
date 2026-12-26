@@ -1,3 +1,4 @@
+import { defaultPasskeyLabel } from '@veil/sdk';
 import * as Crypto from 'expo-crypto';
 // react-native-passkeys is a NATIVE module absent in Expo Go: a top-level import
 // crashes the app at startup (this file loads via _layout → WalletConnectApprovalModal
@@ -218,15 +219,18 @@ export async function createSignerPasskey(
     throw new PasskeyCeremonyError('refused', 'Passkeys are not supported on this device.');
   }
 
+  const userId = Crypto.getRandomBytes(16);
+  // The day and the tag tell it apart from the wallet's other passkeys where the phone lists them.
+  const label = defaultPasskeyLabel(userId);
   let created: Awaited<ReturnType<typeof PasskeysModule.create>>;
   try {
     created = await passkeys().create({
       challenge: uint8ArrayToBase64Url(Crypto.getRandomBytes(32)),
       rp: { id: getRelyingPartyId(), name: 'Invisible Wallet' },
       user: {
-        id: uint8ArrayToBase64Url(Crypto.getRandomBytes(16)),
-        name: 'Veil additional passkey',
-        displayName: 'Veil additional passkey',
+        id: uint8ArrayToBase64Url(userId),
+        name: label,
+        displayName: label,
       },
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
       timeout: 60_000,

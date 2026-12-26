@@ -1,8 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { TransactionBuilder } from '@stellar/stellar-sdk'
 import { SetUpElsewhere } from '@/components/SetUpElsewhere'
+import { EverythingApproved, MoneyThatLeaves, label, mono, whatItTakes } from '@/components/WhatItDoes'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
 import { useWalletSetup } from '@/hooks/useWalletSetup'
 import { requirePasskey } from '@/lib/passkeyAuth'
@@ -10,82 +10,16 @@ import {
   getWalletConnectClient,
   getWalletConnectSessions,
   handleSignXdrRequest,
+  readRequest,
+  type RequestReading,
 } from '@/lib/walletConnect'
-import { getNetwork } from '@/lib/network'
 import { isNotFromHere } from '@/lib/walletSetup'
 
-type ParsedRequestDetails = {
-  operationType: 'payment' | 'contract' | 'unknown'
-  amount?: string
-  destination?: string
-  contractAddress?: string
-  functionName?: string
-}
+/** What is on the sheet: what the request does, as read from the network, or why this wallet does not sign it. */
+type Asked = { is: 'reading' } | { is: 'refused'; why: string } | RequestReading
 
 function getRequestId(event: any): number {
   return Number(event?.id ?? event?.params?.request?.id ?? 0)
-}
-
-function getRequestXdr(params: any): string | null {
-  if (typeof params === 'string') return params
-  if (Array.isArray(params)) {
-    for (const item of params) {
-      if (typeof item === 'string') return item
-      if (item && typeof item.xdr === 'string') return item.xdr
-      if (item && typeof item.transaction === 'string') return item.transaction
-    }
-  }
-  if (params && typeof params.xdr === 'string') return params.xdr
-  if (params && typeof params.transaction === 'string') return params.transaction
-  if (params && typeof params.tx === 'string') return params.tx
-  return null
-}
-
-function parseRequestDetails(request: any): ParsedRequestDetails {
-  const xdrString = getRequestXdr(request?.params?.request?.params)
-  if (!xdrString) return { operationType: 'unknown' }
-
-  try {
-    const tx = TransactionBuilder.fromXDR(xdrString, getNetwork().networkPassphrase)
-    const operation = tx.operations?.[0] as any
-    if (!operation) return { operationType: 'unknown' }
-
-    if (operation.type === 'payment') {
-      return {
-        operationType: 'payment',
-        amount: typeof operation.amount === 'string' ? operation.amount : undefined,
-        destination: typeof operation.destination === 'string' ? operation.destination : undefined,
-      }
-    }
-
-    if (operation.type === 'invokeHostFunction') {
-      let contractAddress = ''
-      let functionName = ''
-      try {
-        const invokeContract = operation.func?.invokeContract?.()
-        const contractAddressValue = invokeContract?.contractAddress?.()
-        const functionNameValue = invokeContract?.functionName?.()
-        if (contractAddressValue && typeof contractAddressValue.toString === 'function') {
-          contractAddress = contractAddressValue.toString()
-        }
-        if (functionNameValue && typeof functionNameValue.toString === 'function') {
-          functionName = functionNameValue.toString()
-        }
-      } catch {
-        // Fall through to safe fallback messaging for MVP.
-      }
-
-      return {
-        operationType: 'contract',
-        contractAddress: contractAddress || undefined,
-        functionName: functionName || undefined,
-      }
-    }
-  } catch {
-    return { operationType: 'unknown' }
-  }
-
-  return { operationType: 'unknown' }
 }
 
 export function WalletConnectApprovalModal() {
@@ -114,7 +48,17 @@ export function WalletConnectApprovalModal() {
     }
   }, [])
 
-  const details = useMemo(() => parseRequestDetails(request), [request])
+  // Read before anything can be approved, so that what is approved is what is on the sheet.
+  const [asked, setAsked] = useState<Asked>({ is: 'reading' })
+  useEffect(() => {
+    if (!request) return
+    let here = true
+    setAsked({ is: 'reading' })
+    readRequest(request)
+      .then((reading) => { if (here) setAsked(reading) })
+      .catch((err: unknown) => { if (here) setAsked({ is: 'refused', why: err instanceof Error ? err.message : String(err) }) })
+    return () => { here = false }
+  }, [request])
 
   const dappMetadata = useMemo(() => {
     if (!request?.topic) return null
@@ -132,12 +76,12 @@ export function WalletConnectApprovalModal() {
   }, [])
 
   const handleApprove = useCallback(async () => {
-    if (!request) return
+    if (!request || asked.is === 'reading' || asked.is === 'refused') return
     setIsSubmitting(true)
     setError(null)
     try {
       await requirePasskey()
-      await handleSignXdrRequest(request)
+      await handleSignXdrRequest(request, asked.is === 'call' ? asked.digest : undefined)
       closeModal()
     } catch (approveError: unknown) {
       const message = approveError instanceof Error ? approveError.message : String(approveError)
@@ -145,7 +89,7 @@ export function WalletConnectApprovalModal() {
     } finally {
       setIsSubmitting(false)
     }
-  }, [closeModal, request])
+  }, [asked, closeModal, request])
 
   const handleReject = useCallback(async () => {
     if (!request) return
@@ -232,52 +176,42 @@ export function WalletConnectApprovalModal() {
           </div>
         </div>
 
-        <div className="card-md" style={{ marginBottom: '1rem' }}>
-          <p style={{ fontSize: '0.75rem', color: 'var(--muted)', marginBottom: '0.5rem' }}>
-            Operation type
-          </p>
-          <p style={{ fontSize: '0.9375rem', fontWeight: 600, marginBottom: '0.875rem' }}>
-            {details.operationType === 'payment' ? 'Payment' : details.operationType === 'contract' ? 'Contract call' : 'Unknown'}
-          </p>
+        <div className="card-md" style={{ marginBottom: '1rem', display: 'grid', gap: '0.75rem' }}>
+          {asked.is === 'reading' && <p role="status">Checking what {dappName} is asking for…</p>}
 
-          {details.operationType === 'payment' && (
+          {asked.is === 'refused' && (
             <>
-              <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Amount</p>
-              <p style={{ fontSize: '0.9rem', marginBottom: '0.625rem' }}>{details.amount || 'Unknown'}</p>
-              <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Destination</p>
-              <p className="mono" style={{ fontSize: '0.8125rem', wordBreak: 'break-all' }}>
-                {details.destination || 'Unknown'}
+              <p style={{ fontWeight: 600 }}>Veil does not sign this</p>
+              <p role="alert" style={{ fontSize: '0.9rem', wordBreak: 'break-word' }}>{asked.why}</p>
+            </>
+          )}
+
+          {asked.is === 'question' && <p>{dappName} asks for your wallet&apos;s address and network. Nothing is signed.</p>}
+
+          {asked.is === 'message' && (
+            <>
+              <p style={{ fontWeight: 600 }}>Sign a message</p>
+              <p style={label}>This is the whole message. Your signature says that you agree with it.</p>
+              <p style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{asked.text}</p>
+            </>
+          )}
+
+          {asked.is === 'call' && (
+            <>
+              <div>
+                <p style={label}>Contract</p>
+                <p style={mono}>{asked.contract}</p>
+              </div>
+              <div>
+                <p style={label}>Action</p>
+                <p style={mono}>{asked.method}({asked.args.join(', ')})</p>
+              </div>
+              <p style={{ fontWeight: 600 }}>
+                {whatItTakes(asked.movements.length > 0, asked.approvals)}
               </p>
+              <MoneyThatLeaves movements={asked.movements} />
+              <EverythingApproved approvals={asked.approvals} open />
             </>
-          )}
-
-          {details.operationType === 'contract' && (
-            <>
-              {details.contractAddress ? (
-                <>
-                  <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Contract address</p>
-                  <p className="mono" style={{ fontSize: '0.8125rem', marginBottom: '0.625rem', wordBreak: 'break-all' }}>
-                    {details.contractAddress}
-                  </p>
-                </>
-              ) : null}
-              {details.functionName ? (
-                <>
-                  <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Function name</p>
-                  <p style={{ fontSize: '0.9rem' }}>{details.functionName}</p>
-                </>
-              ) : (
-                <p style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
-                  Contract interaction — review carefully
-                </p>
-              )}
-            </>
-          )}
-
-          {details.operationType === 'unknown' && (
-            <p style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
-              Contract interaction — review carefully
-            </p>
           )}
         </div>
 
@@ -288,8 +222,8 @@ export function WalletConnectApprovalModal() {
         )}
 
         <div style={{ display: 'grid', gap: '0.625rem' }}>
-          {!elsewhere && (
-            <button className="btn-gold" onClick={handleApprove} disabled={isSubmitting || (wallet !== null && setup === 'reading')}>
+          {!elsewhere && asked.is !== 'refused' && (
+            <button className="btn-gold" onClick={handleApprove} disabled={isSubmitting || asked.is === 'reading' || (wallet !== null && setup === 'reading')}>
               {isSubmitting ? 'Approving...' : 'Approve'}
             </button>
           )}

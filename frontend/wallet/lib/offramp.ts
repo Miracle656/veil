@@ -71,6 +71,8 @@ export interface OfframpOrder {
   rate: number
   status: string
   replayed?: boolean
+  /** What its status is read with. Shown once, when the order is made. */
+  accessToken?: string
 }
 
 export interface OfframpStatus {
@@ -154,7 +156,7 @@ function parseJson(text: string): Record<string, unknown> {
   }
 }
 
-async function attempt<T>(path: string, init: { method?: string; body?: unknown }): Promise<T> {
+async function attempt<T>(path: string, init: { method?: string; body?: unknown; token?: string }): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
@@ -163,7 +165,10 @@ async function attempt<T>(path: string, init: { method?: string; body?: unknown 
     const res = await fetch(`${wraithBase()}${path}`, {
       method: init.method ?? 'GET',
       signal: controller.signal,
-      headers: init.body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: {
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      },
       ...(init.body ? { body: JSON.stringify(init.body) } : {}),
     })
     const data = parseJson(await res.text())
@@ -195,7 +200,7 @@ function isRepeatable(init: { method?: string; body?: unknown }): boolean {
   return !!body && typeof body === 'object' && typeof (body as { idempotencyKey?: unknown }).idempotencyKey === 'string'
 }
 
-async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+async function call<T>(path: string, init: { method?: string; body?: unknown; token?: string } = {}): Promise<T> {
   if (!BASE_URL) throw new OfframpUnavailable('No backend configured for offramp.')
 
   const repeatable = isRepeatable(init)
@@ -341,22 +346,45 @@ export async function createOrder(params: CreateOrderParams): Promise<OfframpOrd
   return call<OfframpOrder>('/offramp/orders', { method: 'POST', body: params })
 }
 
-export function getOrderStatus(orderId: string): Promise<OfframpStatus> {
-  return call<OfframpStatus>(`/offramp/orders/${encodeURIComponent(orderId)}`)
+export function getOrderStatus(orderId: string, accessToken?: string): Promise<OfframpStatus> {
+  return call<OfframpStatus>(`/offramp/orders/${encodeURIComponent(orderId)}`, { token: accessToken })
+}
+
+/** An order that is under way, as this browser keeps it. */
+export interface ActiveOrder {
+  /** The account that placed it, G…: it is opened again for no other. */
+  account: string
+  /** With its token, which is given once and is what its status is read with. */
+  order: OfframpOrder
+  /** When it was made, in Unix milliseconds. */
+  createdAt: number
+  /** The payment for it, once that is in a ledger. */
+  payHash?: string
 }
 
 /**
  * The order this browser is in the middle of.
  *
- * An order has a ten-minute deposit window. Closing the tab must not lose it,
- * or the user comes back to no way of finding out whether their money moved.
+ * An order has a ten-minute deposit window, and it is paid on another page. Leaving
+ * must not lose it, or the user comes back to no way of finding out whether their
+ * money moved.
  */
-export function rememberActiveOrder(orderId: string): void {
-  store()?.setItem(ACTIVE_ORDER_KEY, orderId)
+export function rememberActiveOrder(active: ActiveOrder): void {
+  try {
+    store()?.setItem(ACTIVE_ORDER_KEY, JSON.stringify(active))
+  } catch {
+    // The order still settles on the server. Not keeping it must not stop its making.
+  }
 }
 
-export function activeOrderId(): string | null {
-  return store()?.getItem(ACTIVE_ORDER_KEY) ?? null
+/** The order that `account` is in the middle of, or null. */
+export function activeOrder(account: string): ActiveOrder | null {
+  try {
+    const kept = JSON.parse(store()?.getItem(ACTIVE_ORDER_KEY) ?? 'null') as ActiveOrder | null
+    return kept && kept.account === account && typeof kept.order?.id === 'string' && typeof kept.order.walletAddress === 'string' && Number.isFinite(kept.createdAt) ? kept : null
+  } catch {
+    return null
+  }
 }
 
 export function forgetActiveOrder(): void {
@@ -364,8 +392,8 @@ export function forgetActiveOrder(): void {
 }
 
 /**
- * Deposit addresses this browser has paid, so activity can label those payments
- * "Cashed out" rather than "Sent" — otherwise a cash-out reads as if the user
+ * Deposit addresses this browser has paid, so Activity can label those payments
+ * "Sent to cash out" rather than "Sent" — otherwise a cash-out reads as if the user
  * paid a stranger.
  *
  * Addresses only, capped at 50. No amounts, no order ids, nothing that says who
@@ -393,21 +421,4 @@ export function knownDepositAddresses(): string[] {
   } catch {
     return []
   }
-}
-
-/** Statuses from which nothing further will happen. */
-export function isTerminal(status: string): boolean {
-  const s = status.toLowerCase()
-  return (
-    s.includes('disbursed') ||
-    s.includes('completed') ||
-    s.includes('failed') ||
-    s.includes('expired') ||
-    s.includes('refunded')
-  )
-}
-
-export function isFailure(status: string): boolean {
-  const s = status.toLowerCase()
-  return s.includes('failed') || s.includes('expired') || s.includes('refunded')
 }
