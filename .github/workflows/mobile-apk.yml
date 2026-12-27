@@ -16,6 +16,19 @@ name: Mobile APK (community)
 # exposed to forks, and only people with write access can start a build.
 on:
   workflow_dispatch:
+    inputs:
+      # test: a draft release, which GitHub shows only to people who can write to
+      # this repository. The app and the website do not see it.
+      # everyone: a public release. The app and the website's download button
+      # offer it at once, so it has to be asked for.
+      audience:
+        description: Who gets this build
+        type: choice
+        required: true
+        default: test
+        options:
+          - test
+          - everyone
 
 permissions:
   contents: read
@@ -30,7 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     permissions:
-      # The successful build is published as a release (`gh release create`).
+      # The build is kept as a release, a draft or a public one (`gh release create`).
       contents: write
     defaults:
       run:
@@ -52,6 +65,20 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # GitHub refuses a release for a commit whose workflows are not those on
+      # main, because this run's token may not carry workflow changes. It would
+      # say so only at the very end, after 45 minutes, so look now. A test build
+      # names no commit in its draft, so this does not concern it.
+      - name: Check that this commit can be released
+        if: inputs.audience == 'everyone'
+        working-directory: .
+        run: |
+          git fetch --depth=1 origin main
+          if ! git diff --quiet FETCH_HEAD HEAD -- .github/workflows; then
+            echo "::error::The workflows of this commit are not those on main, so GitHub would refuse the release at the end. Bring both together first, then build."
+            exit 1
+          fi
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '20'
@@ -72,8 +99,43 @@ jobs:
       - name: Install EAS CLI
         run: npm install --global eas-cli@27.10.0
 
+      # Build 21 died at `No space left on device` after 23 minutes, with cargo
+      # part-way through the arm64 target. The runner image leaves roughly 20 GB
+      # free on `/`, and this build wants more than that: four ABIs of Rust
+      # objects and rmeta, the NDK's own output, Gradle's caches and a ~120 MB
+      # APK. The runner ran out so completely it could not write its own
+      # diagnostic log, which is what surfaced as a bare `##[error]` with no
+      # cause attached.
+      #
+      # So take back the space the image spends on toolchains this build never
+      # touches, and move the build itself onto `/mnt` - a second volume with
+      # ~65 GB free that nothing here uses. `eas build --local` unpacks the
+      # project into the system temp dir, and the Rust target dir goes with it,
+      # so TMPDIR moves the bulk of the writes in one go.
+      #
+      # Do NOT add /usr/local/lib/android to the list below: that is the SDK and
+      # the NDK this build compiles against.
+      - name: Make room for the build
+        working-directory: .
+        run: |
+          echo "before:"; df -h / /mnt
+          for d in /usr/share/dotnet /usr/share/swift /usr/local/.ghcup /opt/ghc /usr/local/share/boost /usr/local/share/powershell /opt/hostedtoolcache/CodeQL /opt/hostedtoolcache/PyPy; do
+            sudo rm -rf "$d" || true
+          done
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          for d in /mnt/eas-tmp /mnt/eas-build /mnt/gradle-home; do
+            sudo mkdir -p "$d"
+            sudo chown "$(id -u):$(id -g)" "$d"
+          done
+          echo "TMPDIR=/mnt/eas-tmp" >> "$GITHUB_ENV"
+          echo "TMP=/mnt/eas-tmp" >> "$GITHUB_ENV"
+          echo "TEMP=/mnt/eas-tmp" >> "$GITHUB_ENV"
+          # Gradle's caches are the other multi-gigabyte writer on `/`.
+          echo "GRADLE_USER_HOME=/mnt/gradle-home" >> "$GITHUB_ENV"
+          echo "after:"; df -h / /mnt
+
       # Expo's generated android/gradle.properties caps the Gradle daemon at
-      # 2 GB, and packaging this APK (four ABIs, ~120 MB) ran out of heap after
+      # 2 GB, and packaging this APK (then four ABIs, ~120 MB) ran out of heap after
       # 23 minutes of compiling. The user-level file overrides the project one;
       # the runner has 16 GB.
       - name: Give Gradle enough memory
@@ -88,6 +150,10 @@ jobs:
       - name: Build APK locally with EAS
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          # Where EAS builds, and that it leaves the folder there: the step after
+          # the size check takes two files out of it.
+          EAS_LOCAL_BUILD_WORKINGDIR: /mnt/eas-build
+          EAS_LOCAL_BUILD_SKIP_CLEANUP: '1'
         run: >-
           eas build
           --platform android
@@ -95,6 +161,40 @@ jobs:
           --local
           --non-interactive
           --output "$APK_PATH"
+
+      # Fail closed: people download this file on paid mobile data. The script
+      # lists what is inside, and stops above its limit or when there is
+      # something in it that no phone needs.
+      - name: Check the size of the download
+        working-directory: .
+        run: |
+          set -o pipefail
+          node scripts/apk-size.mjs "$APK_PATH" | tee "$RUNNER_TEMP/apk-size.txt"
+          { echo '```'; cat "$RUNNER_TEMP/apk-size.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      # A crash report names a line of the finished file, not of our code: R8
+      # renumbers the lines of Java and Kotlin, and Hermes knows only a place in
+      # the bundle. These two files translate both, only for this build, and they
+      # cannot be made again later. Download them when a crash has to be read
+      # (frontend/mobile/README.md). They hold no secrets. A build without them
+      # still works, so this warns and does not stop.
+      - name: Collect the maps for crash reports
+        working-directory: .
+        run: |
+          maps="$RUNNER_TEMP/crash-maps"
+          mkdir -p "$maps"
+          app=$(find /mnt/eas-build -type d -path '*/frontend/mobile/android/app/build' -prune 2>/dev/null | head -1)
+          cp "$app/outputs/mapping/release/mapping.txt" "$maps/" \
+            || echo "::warning::No mapping.txt: line numbers of Java and Kotlin in crash reports of this build cannot be read."
+          cp "$app/generated/sourcemaps/react/release/index.android.bundle.map" "$maps/" \
+            || echo "::warning::No source map: places in JavaScript in crash reports of this build cannot be read."
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: veil-crash-maps-${{ github.run_number }}
+          path: ${{ runner.temp }}/crash-maps
+          retention-days: 90
+          if-no-files-found: warn
 
       # Fail closed: the certificate must be the one assetlinks.json publishes.
       # Build 3 (2026-09-14) was checked the same way and is 0F:DA:A5:8B….
@@ -118,10 +218,29 @@ jobs:
             echo ""
             echo "- Signing certificate matches assetlinks.json: \`$actual\`"
             echo "- Size: $(du -h "$APK_PATH" | cut -f1)"
-            echo "- Download it from **Artifacts** below (available for 7 days)."
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Fail closed: every call the passkey module makes into the Android
+      # Credential Manager has to exist in this APK. Builds 20 to 27 compiled
+      # react-native-passkeys against one androidx.credentials and shipped
+      # another, and could not create a wallet (NoSuchMethodError), while
+      # signing in kept working. The script was checked against builds 23, 26
+      # and 27 first: all three fail here.
+      - name: Verify the passkey module links against what the APK ships
+        working-directory: .
+        run: |
+          if ! python3 scripts/apk-dangling-refs.py "$APK_PATH" 'Landroidx/credentials/'; then
+            echo "::error::The passkey module calls an androidx.credentials method this APK does not contain. Do not distribute this APK: creating a wallet or signing would crash. See frontend/mobile/plugins/withAndroidCredentialsPin.js."
+            exit 1
+          fi
+          echo "- Passkey module links against the bundled androidx.credentials" >> "$GITHUB_STEP_SUMMARY"
+          # The rest of the APK, for the log only. It does not gate the build.
+          python3 scripts/apk-dangling-refs.py "$APK_PATH" || true
+
+      # Anybody with a GitHub login can download an artifact of a public
+      # repository, so a test build is not kept as one.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.audience == 'everyone'
         with:
           name: veil-community-apk-${{ github.run_number }}
           path: ${{ env.APK_PATH }}
@@ -132,10 +251,11 @@ jobs:
       # cannot point testers at them. A release is public and permanent, and the
       # About screen reads this list to answer "am I on the latest build?".
       # Tagged by versionCode, which is what the app compares against.
-      - name: Publish the APK as a release
+      - name: Keep the APK as a release
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
+          AUDIENCE: ${{ inputs.audience }}
         run: |
           aapt2="$(ls "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)"
           if [ -z "$aapt2" ]; then
@@ -149,13 +269,34 @@ jobs:
             echo "::error::Could not read versionCode from the APK; not publishing a release."
             exit 1
           fi
+          # Anything but an explicit "everyone" stays a draft. The app and the
+          # website look for mobile-v<code>, so they would pass this tag over
+          # even if somebody pressed Publish, and a prerelease never becomes
+          # "latest". No --target: see the check after the checkout.
+          if [ "$AUDIENCE" != "everyone" ]; then
+            tag="mobile-test-$code"
+            cp "$APK_PATH" "veil-$tag.apk"
+            gh release create "$tag" "veil-$tag.apk" \
+              --draft \
+              --prerelease \
+              --title "Veil Android $name (build $code), a test" \
+              --notes "A build to try on a real phone first, from $GITHUB_SHA. Only people who can write to this repository see this draft. It installs over the published app, and the published app does not install over it."
+            echo "- Test build, kept as a draft release: $tag" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           tag="mobile-v$code"
           cp "$APK_PATH" "veil-$tag.apk"
+          # The same file again under a name that never changes. The website's
+          # download button links to releases/latest/download/veil.apk, which
+          # GitHub redirects to the newest release, so that link cannot go
+          # stale. It used to be read from the API and cached, and served
+          # build 26 for a day after build 28 was out.
+          cp "$APK_PATH" "veil.apk"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; replacing its APK."
-            gh release upload "$tag" "veil-$tag.apk" --clobber
+            gh release upload "$tag" "veil-$tag.apk" "veil.apk" --clobber
           else
-            gh release create "$tag" "veil-$tag.apk" \
+            gh release create "$tag" "veil-$tag.apk" "veil.apk" \
               --target "$GITHUB_SHA" \
               --title "Veil Android $name (build $code)" \
               --notes "Community build $code, from ${{ github.sha }}. Installs over any earlier Veil build; your wallet and passkey stay as they are."
