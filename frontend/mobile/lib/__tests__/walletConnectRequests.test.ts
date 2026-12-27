@@ -6,18 +6,19 @@ import type { WalletConnectRequest } from '../walletConnectHelpers';
 process.env['EXPO_PUBLIC_WC_PROJECT_ID'] = 'x';
 const mockAnswered = jest.fn(async (_: unknown) => undefined);
 let mockSessions: Record<string, unknown> = {};
+const mockHeard: Record<string, (event: unknown) => void> = {};
 jest.mock('../polyfills', () => ({}));
 jest.mock('@walletconnect/core', () => ({ Core: jest.fn() }));
 jest.mock('@walletconnect/utils', () => ({ getSdkError: () => ({ code: 5000, message: 'User rejected.' }) }));
 jest.mock('@reown/walletkit', () => ({
-  WalletKit: { init: async () => ({ on: () => undefined, getActiveSessions: () => mockSessions, respondSessionRequest: (answer: unknown) => mockAnswered(answer) }) },
+  WalletKit: { init: async () => ({ on: (event: string, heard: (event: unknown) => void) => (mockHeard[event] = heard), getActiveSessions: () => mockSessions, respondSessionRequest: (answer: unknown) => mockAnswered(answer) }) },
 }));
 jest.mock('expo-crypto', () => ({}));
 const wallet = (fill: number) => StrKey.encodeContract(Buffer.alloc(32, fill));
 let mockWallet = wallet(1);
 jest.mock('../walletStore', () => ({ getSignerSecret: async () => null, getWalletAddress: async () => mockWallet }));
 
-import { approveWalletConnectRequest, readWalletConnectRequest } from '../walletConnect';
+import { approveWalletConnectRequest, getPendingWalletConnectRequests, getWalletConnectClient, readWalletConnectRequest, rejectWalletConnectRequest } from '../walletConnect';
 import { WALLET_CONNECT_METHODS } from '../walletConnectHelpers';
 
 const session = (account = `stellar:testnet:${wallet(1)}`, expiry = Math.floor(Date.now() / 1000) + 600) => ({ topic: 't', expiry, namespaces: { stellar: { accounts: [account] } } });
@@ -55,4 +56,17 @@ it.each([
 
 it('a request is read first, then signed', async () => {
   await expect(approveWalletConnectRequest(request('stellar_signXDR'))).rejects.toThrow('nothing was signed');
+});
+
+it.each([
+  ['has ended', 'Missing or invalid. Record was recently deleted - pendingRequest: 7'],
+  ['cannot be answered without the internet', 'No internet connection detected. Please restart your network and try again.'],
+])('a no takes a request away that %s', async (_what, says) => {
+  await getWalletConnectClient();
+  mockHeard.session_request({ id: 7, topic: 't', params: { chainId: 'stellar:testnet', request: { method: 'stellar_signXDR', params: { xdr: 'AAAA' } } } });
+  expect(getPendingWalletConnectRequests()).toHaveLength(1);
+  mockAnswered.mockRejectedValueOnce(new Error(says));
+  await rejectWalletConnectRequest(getPendingWalletConnectRequests()[0]);
+  expect(mockAnswered).toHaveBeenCalledWith(expect.objectContaining({ topic: 't', response: expect.objectContaining({ id: 7, error: expect.anything() }) }));
+  expect(getPendingWalletConnectRequests()).toEqual([]);
 });

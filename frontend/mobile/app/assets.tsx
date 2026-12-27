@@ -1,7 +1,8 @@
 /**
- * The coins this wallet can hold. Stellar keeps a little XLM aside for each coin besides
- * XLM, and gives it back when the coin is taken off. What can be put on is the registry's
- * list; what an issuer can do to a balance is read from the issuer, never written here.
+ * The coins the spending account can hold. Stellar keeps a little XLM aside for each coin
+ * besides XLM, and gives it back when the coin is taken off. What can be put on is the
+ * registry's list; what an issuer can do to a balance is read from the issuer, never written
+ * here. What the wallet's own contract holds is said beside it.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshControl, StyleSheet, View } from 'react-native';
@@ -24,7 +25,7 @@ import { fetchPrice, formatUsd, usdValue } from '../lib/fetchPrice';
 import { getNetworkName } from '../lib/network';
 import { calculateSpendableAfterTrustline, TRUSTLINE_RESERVE_COST_XLM } from '../lib/reserves';
 import { ensureCorrectWalletAddress } from '../lib/walletRepair';
-import { formatUnits, parseUnits, readSend, rounded } from '../services/send';
+import { coinKey, formatUnits, parseUnits, readSend, rounded, type SendNow } from '../services/send';
 import { BLEND_TEST_USDC_LABEL, isBlendTestUsdc } from '../shared/lib/assets';
 import { freedWith } from '../shared/lib/pools/list';
 
@@ -36,8 +37,8 @@ type State =
       is: 'ready';
       held: HeldAsset[];
       prices: Record<string, number | null>;
-      /** What can be used of the XLM in the spending account, or null when it was not read. */
-      free: bigint | null;
+      /** What Send reads of both places, or null when it was not read. */
+      now: SendNow | null;
       /** By code: what the issuer can do to a balance. Null: nothing, or not known. */
       issuer: Record<string, string | null>;
       /** Coins are kept by the spending account. Before it has had any XLM there is none. */
@@ -71,10 +72,10 @@ export default function CoinsScreen() {
       const [prices, issuer, now] = await Promise.all([
         Promise.all(held.map(async (coin) => [keyOf(coin), await fetchPrice(coin.code, coin.issuer).catch(() => null)] as const)),
         Promise.all(Object.values(ASSET_REGISTRY).map(async (coin) => [coin.code, getAssetControlDisclosure(await fetchIssuerFlags(coin.issuer))] as const)),
-        // The same figure as in Send.
+        // The same figures as in Send.
         readSend().catch(() => null),
       ]);
-      setState({ is: 'ready', held, prices: Object.fromEntries(prices), issuer: Object.fromEntries(issuer), free: now ? now.coins[0].spending : null, account: classicAccountExists() });
+      setState({ is: 'ready', held, prices: Object.fromEntries(prices), issuer: Object.fromEntries(issuer), now, account: classicAccountExists() });
     } catch (error) {
       setState({ is: 'failed', why: errorMessage(error) });
     }
@@ -103,7 +104,7 @@ export default function CoinsScreen() {
     try {
       await enableTrustline(coin.code);
       shut();
-      setSaid(`This wallet can hold ${coin.code} now. ${ASIDE} is kept aside for it.`);
+      setSaid(`Your spending account can hold ${coin.code} now. ${ASIDE} is kept aside for it.`);
       await load();
     } catch (error) {
       setNo(errorMessage(error));
@@ -117,7 +118,7 @@ export default function CoinsScreen() {
     try {
       const { freedXlm } = await removeTrustline(coin.code);
       shut();
-      setSaid(`${coin.code} is off this wallet, and ${freedXlm} XLM is yours to use again.`);
+      setSaid(`${coin.code} is off your spending account, and ${freedXlm} XLM is yours to use again.`);
       await load();
     } catch (error) {
       setNo(error instanceof NonZeroBalanceError ? `There is still ${plain(error.balance)} ${coin.code} here. Send or swap it first.` : errorMessage(error));
@@ -171,20 +172,21 @@ export default function CoinsScreen() {
           </Trouble>
         ) : (
           <>
-            {state.free === null ? null : (
+            {state.now === null ? null : (
               <>
                 <Words as="label" style={styles.free}>
                   Free to use
                 </Words>
                 <Figure size={64} unit="XLM" testID="assets-free">
-                  {rounded(state.free)}
+                  {rounded(state.now.coins[0].spending)}
                 </Figure>
+                <InWallet of={state.now.coins.slice(0, 1)} network={network} />
               </>
             )}
 
-            <Group>In this wallet</Group>
+            <Group>In your spending account</Group>
             {state.held.length === 0 ? (
-              <Words muted>Only XLM so far.</Words>
+              <Words muted>{state.account ? 'Only XLM so far.' : 'Nothing yet.'}</Words>
             ) : (
               state.held.map((coin, i) => {
                 const known = verifiedAsset(coin.code, coin.issuer, network);
@@ -203,11 +205,13 @@ export default function CoinsScreen() {
                 );
               })
             )}
+            {state.now ? <InWallet of={state.now.coins.slice(1)} network={network} /> : null}
+            {!state.now?.walletRead ? <Words as="detail" muted style={styles.there}>What is in your wallet could not be read just now.</Words> : null}
 
             {!state.account ? (
               <>
                 <Group>More coins</Group>
-                <Words muted>Bring some XLM into this wallet first. Then other coins can be added here.</Words>
+                <Words muted>Bring some XLM into your spending account first. Then other coins can be added here.</Words>
               </>
             ) : offered.length > 0 ? (
               <>
@@ -223,7 +227,7 @@ export default function CoinsScreen() {
 
       <Sheet visible={shown.visible && it?.is === 'add'} onClose={shut} held={busy} title={it?.is === 'add' ? `Add ${it.coin.code}` : ''} testID="add-sheet">
         {it?.is === 'add' && state.is === 'ready' ? (
-          <Adding coin={it.coin} free={state.free} can={state.issuer[it.coin.code]} busy={busy} no={no} onAdd={() => void add(it.coin)} />
+          <Adding coin={it.coin} free={state.now ? state.now.coins[0].spending : null} can={state.issuer[it.coin.code]} busy={busy} no={no} onAdd={() => void add(it.coin)} />
         ) : null}
       </Sheet>
       <Sheet visible={shown.visible && it?.is === 'mine'} onClose={shut} held={busy} title={it?.is === 'mine' ? it.coin.code : ''} testID="coin-sheet">
@@ -233,6 +237,14 @@ export default function CoinsScreen() {
       </Sheet>
     </Screen>
   );
+}
+
+/** What the wallet's contract holds of these coins. It is not added up: a coin can be taken off when the spending account has none of it. */
+function InWallet({ of, network }: { of: SendNow['coins']; network: 'mainnet' | 'testnet' }) {
+  return of.map((coin) => {
+    const name = isBlendTestUsdc(coin.code, coin.issuer, network) ? BLEND_TEST_USDC_LABEL : coin.code;
+    return coin.wallet > 0n ? <Words key={coinKey(coin)} as="detail" muted style={styles.there}>{`${rounded(coin.wallet)} ${name} ${coin.account > 0n ? 'more ' : ''}is in your wallet.`}</Words> : null;
+  });
 }
 
 function Adding({ coin, free, can, busy, no, onAdd }: { coin: RegisteredAsset; free: bigint | null; can: string | null; busy: boolean; no: string | null; onAdd: () => void }) {
@@ -273,7 +285,7 @@ function Mine({ coin, worth, known, can, busy, no, onOff }: { coin: HeldAsset; w
       {!known ? null : empty ? (
         <Button label={busy ? 'Taking it off' : `Take it off, ${aside} comes back`} busy={busy} onPress={onOff} testID="coin-off" />
       ) : (
-        <Words as="detail" muted>{`To take ${coin.code} off this wallet, send or swap all of it first.`}</Words>
+        <Words as="detail" muted>{`To take ${coin.code} off your spending account, send or swap all of it first.`}</Words>
       )}
     </>
   );
@@ -283,6 +295,7 @@ const styles = StyleSheet.create({
   page: { paddingHorizontal: 16 },
   said: { marginVertical: 10 },
   free: { marginTop: 12 },
+  there: { marginTop: 8 },
   can: { marginTop: 12 },
   room: { height: 20 },
   no: { marginBottom: 12 },

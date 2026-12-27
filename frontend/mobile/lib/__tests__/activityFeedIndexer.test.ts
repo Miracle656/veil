@@ -24,6 +24,7 @@ import {
   USDC_MAINNET_ISSUER,
   USDC_TESTNET_ISSUER,
 } from '../assets';
+import { newsIn } from '../newPayments';
 
 const USER = 'GUSERADDRESS';
 const COUNTERPARTY = 'GCOUNTERPARTY';
@@ -100,6 +101,13 @@ describe('asset label comes from the contract id, pinned by issuer', () => {
     expect(record.asset).not.toBe('XLM');
     expect(record.asset).toContain('Unknown token');
     expect(record.contractId).toBe(impostor);
+  });
+
+  it('tells the phone of a coin that Veil knows, and of no other', () => {
+    const told = (code: string, issuer: string) =>
+      newsIn([wraithTransferToTxRecord(transfer({ contractId: new Asset(code, issuer).contractId(Networks.PUBLIC) }), USER, 'mainnet')], new Set(), 0).length;
+    expect(told('USDC', USDC_MAINNET_ISSUER)).toBe(1);
+    expect(told('USDC', EURC_MAINNET_ISSUER)).toBe(0);
   });
 
   it('does not label an unknown contract XLM, and keeps its contract id', () => {

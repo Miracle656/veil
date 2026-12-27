@@ -26,6 +26,9 @@ import { OnNetwork } from '../services/OnNetwork';
 import { useDoing } from '../services/useDoing';
 import { useRead } from '../services/useRead';
 
+/** With so much a new account can hold what Home writes on it (lib/walletBreadcrumbs.ts): 1 XLM stays for the account and 1 for that, and 0.05 are the fees of taking it and of writing. */
+const HOLDS_NOTES = 20_500_000n;
+
 const firstOf = (param: string | string[] | undefined): string => (Array.isArray(param) ? param[0] : param)?.trim() ?? '';
 
 /**
@@ -45,9 +48,10 @@ export default function ClaimScreen() {
   if (!kept) return <Only title="Part of the link is missing" says="Copy the whole link from the message and open it again." />;
   if (!network || !keyInLink(kept.secret)) return <NotRight />;
   const written = kept.note ?? firstOf(params.note);
+  // A second link that comes while this page stands is another one.
   return (
     <OnNetwork waiting={<Looking />}>
-      {(shown) => <Opened link={{ network, secret: kept.secret, balanceId: id || null }} shown={shown} note={written && !noteProblem(written) ? written : null} went={went} />}
+      {(shown) => <Opened key={name} link={{ network, secret: kept.secret, balanceId: id || null }} shown={shown} note={written && !noteProblem(written) ? written : null} went={went} />}
     </OnNetwork>
   );
 }
@@ -131,7 +135,7 @@ function Opened({ link, shown, note, went }: { link: LinkRef; shown: VeilNetwork
   const [trouble, setTrouble] = useState<string | null>(null);
   const [unfinished, setUnfinished] = useState<Unfinished | null>(null);
   const [became, setBecame] = useState<Gone | null>(null);
-  // The link is the same for as long as the screen stands: only what is read of it changes.
+  // The link is the same for as long as this stands: only what is read of it changes.
   const [ref] = useState(link);
   const read = useRead(
     useCallback(async () => {
@@ -306,7 +310,7 @@ function Opened({ link, shown, note, went }: { link: LinkRef; shown: VeilNetwork
         {look.own ? <Words>Nobody has taken it yet.</Words> : null}
         <Words testID="claim-kind">{real ? 'Real money, on Stellar.' : 'Test money. It has no value.'}</Words>
         {!native && look.beside > 0n ? <Words testID="claim-beside">{`${formatUnits(look.beside)} XLM comes with it, for fees. That is yours too.`}</Words> : null}
-        {native && person.is === 'new' && canStart ? <Words testID="claim-stays">1 XLM of it stays in your account for as long as it is open.</Words> : null}
+        {native && person.is === 'new' && look.forNew ? <Words testID="claim-stays">{`${look.amount < HOLDS_NOTES ? '1 XLM of it stays' : '2 XLM of it stay'} in your account for as long as it is open.`}</Words> : null}
 
         {person.is === 'elsewhere' ? (
           <Note testID="claim-other-money">{real ? 'This is real money, and your Veil shows test money now.' : 'This is test money, and your Veil shows real money now.'}</Note>
@@ -353,6 +357,7 @@ function Ended({ gone, sure }: { gone: Gone; /** The wallet that would have it i
   const router = useRouter();
   if (gone.is === 'mine') return <Only on="teal" title="You have it already" says="The money came to your wallet with this link." action="Open wallet" onPress={() => router.replace('/')} testID="claim-mine-already" />;
   if (gone.is === 'taken') return <Only title={sure ? 'Somebody took it' : 'It was taken'} says={sure ? TAKEN_BY_ANOTHER : 'The link was opened before, and its money was taken.'} testID="claim-taken-first" />;
+  if (gone.is === 'taken-back' && gone.byMe) return <Only on="teal" title="You took it back" says="The money is in your account." action="Open wallet" onPress={() => router.replace('/')} testID="claim-back-already" />;
   if (gone.is === 'taken-back') return <Only title="There is nothing in it now" says={TAKEN_BACK} testID="claim-taken-back" />;
   if (gone.is === 'time-over') return <Only title="Its time is over" says="The money goes back to whoever sent it. Ask them for another link." testID="claim-time-over" />;
   if (gone.is === 'other-coin') return <Only title="Veil does not know this coin" says="So it does not take it." testID="claim-other-coin" />;

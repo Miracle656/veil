@@ -52,7 +52,7 @@ describe('isPasskeyCancellation', () => {
     const error = new Error('timeout of 30000ms exceeded');
     expect(isPasskeyCancellation(error)).toBe(false);
     expect(classifyPasskeyError(error)).toBe('failed');
-    expect(passkeyFailureMessage(error)).toMatch(/timeout of 30000ms exceeded/);
+    expect(passkeyFailureMessage(error)).toMatch(/Stellar did not answer just now/);
     expect(passkeyFailureMessage(error)).toMatch(/Nothing was sent/);
   });
 

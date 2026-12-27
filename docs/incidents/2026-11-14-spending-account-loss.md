@@ -2,8 +2,8 @@
 
 **Loss:** 31.07 USDC and 7.88 XLM, one user. Not recoverable.
 **Cause:** a defect in the Android app.
-**Status:** cause fixed in code on 2026-11-14. The fix is not in a released
-build yet.
+**Status:** cause fixed in code on 2026-11-14, and released with build 29 on
+2026-11-18.
 
 ## What happened
 
@@ -66,8 +66,7 @@ payment to that address is rejected and stays with the sender.
 
 ## Still open
 
-- The fix is not in a released build. Until it is, every wallet on a random
-  key is exposed exactly as this one was.
+- Somebody who still has a build before 29 is exposed exactly as this user was.
 - We do not know how many wallets are on a random key. Nothing reports it.
 - A phone whose passkey manager never returns a PRF value cannot be moved. Its
   user can now save the key, and has to choose to.

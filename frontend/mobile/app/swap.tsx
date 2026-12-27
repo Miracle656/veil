@@ -5,17 +5,17 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { CoinButton, CoinSheet } from '../components/money/CoinSheet';
-import { MoveFirst } from '../components/money/MoveFirst';
+import { MoveFirst, missingFor, rowRoom, saidWhenMoved } from '../components/money/MoveFirst';
 import { Parts } from '../components/money/Parts';
 import { useKeyless } from '../components/money/useKeyless';
-import { sum, when } from '../components/money/words';
+import { WALLET_NOT_READ, aboutFunds, linesRoom, onlyOnWebsite, sum, when } from '../components/money/words';
 import { ActionButton, Amount, Block, Button, Figure, HEAD, Hairline, Head, IconButton, Keypad, LedgerLink, Line, Note, Reading, Screen, Shape, SmallButton, Trouble, Words, amountRoom, go, sayBriefly, useMeasures, useRolesOf } from '../components/kit';
 import { QuietRow } from '../components/kit/MoveMoney';
 import { useHiddenAmounts } from '../hooks/useHiddenAmounts';
 import { useReduceMotion } from '../hooks/useReduceMotion';
 import type { Doing } from '../services/act';
 import { OnNetwork } from '../services/OnNetwork';
-import { canCome, canMove, coinKey, figure, formatUnits, parseUnits, readSend, rounded } from '../services/send';
+import { allOf, canMove, coinKey, figure, formatUnits, parseUnits, readSend, rounded } from '../services/send';
 import { readPrice, sameSwapAsset, settleSwap, swap, swapAssetLabel, swapCoins, turnedOnFor, xlmNeeded, type Price, type SwapCoin } from '../services/swap';
 import { useDoing } from '../services/useDoing';
 import { useRead } from '../services/useRead';
@@ -29,8 +29,12 @@ const TEST_PRICES = 'Prices of test money are made up.';
 
 /** What has to be seen on the form beside the amount: from the head to the rate, and from the keys to the button. */
 const REST = 638;
+/** The same where the keys have their full height. */
+const ROOMY_REST = 715;
 /** With less than this between the bars, what one gets is under the keys until the page moves. */
 const LEAST = 634;
+/** The XLM that the parts leave: enough for the way back, and for a move out of the wallet. */
+const LEFT = 1_000_000n;
 
 export default function SwapRoute() {
   const raw = useLocalSearchParams<{ from?: string; to?: string; amount?: string }>();
@@ -54,8 +58,7 @@ export default function SwapRoute() {
 function Swap({ network, params }: { network: 'mainnet' | 'testnet'; params: { from: string; to: string; amount: string } }) {
   const router = useRouter();
   const calm = useReduceMotion();
-  const { small, roomy, between, height, top: status } = useMeasures();
-  const { size, short } = amountRoom(between, REST, 104);
+  const { small, roomy, between, height, text, top: status } = useMeasures();
   const { mask } = useHiddenAmounts();
   const coins = useMemo(() => swapCoins(network), [network]);
   // Handed over by the assistant or a page: only what is listed here, and a plain amount.
@@ -72,8 +75,11 @@ function Swap({ network, params }: { network: 'mainnet' | 'testnet'; params: { f
   const [got, setGot] = useState<bigint | null>(null);
   const [doneAt, setDoneAt] = useState(0);
   const [link, setLink] = useState<string | null>(null);
+  const [movedAt, setMovedAt] = useState(0);
   const { doing, busy, told, clear } = useDoing<Doing<bigint | null>>();
   const funds = useRead(readSend, { every: 30_000, pause: busy });
+  /** Money was moved, and what is missing now is known once the balance is read again. */
+  const old = funds.is === 'ready' && funds.at < movedAt;
   const now = funds.is === 'ready' ? funds.value : null;
   const none = funds.is === 'ready' && !funds.value;
   const keyless = useKeyless(none);
@@ -85,11 +91,23 @@ function Swap({ network, params }: { network: 'mainnet' | 'testnet'; params: { f
   // The XLM that has to stay free, whatever is paid. What can be spent of it is without one fee already.
   const needs = xlmNeeded(!holds);
   const freeXlm = now ? now.coins[0].spending + now.fee : 0n;
-  const most = !now ? null : from.issuer ? (has?.spending ?? 0n) : freeXlm > needs ? freeXlm - needs : 0n;
-  const inWallet = now && has && !now.walletShut && canMove(has) ? has.wallet : 0n;
+  const without = (kept: bigint) => (freeXlm > kept ? freeXlm - kept : 0n);
+  const most = !now ? null : from.issuer ? (has?.spending ?? 0n) : without(needs);
   const over = most !== null && pays !== null && pays > most;
-  const move = over && now && has && pays - most <= canCome(now, has) ? pays - most : null;
-  const noRoom = !!now && freeXlm < needs;
+  const missing = now && has && pays !== null ? missingFor(now, has, pays, needs, freeXlm) : null;
+  const move = missing?.is === 'move' ? missing : null;
+  const xlmToo = missing?.is === 'xlm' ? missing.needs : null;
+  /** So much is in neither place. */
+  const nowhere = xlmToo !== null || (over && !move);
+  /** Not possible with what there is, so nothing is moved for it. */
+  const never = !nowhere ? null : !now?.walletRead ? WALLET_NOT_READ : xlmToo !== null ? `It needs ${formatUnits(xlmToo)} XLM too` : 'More than you have';
+  const elsewhere = nowhere && now ? onlyOnWebsite(now, xlmToo !== null ? now.coins[0] : has) : null;
+  /** XLM has to come in first, and nothing is moved before that. */
+  const comesIn = xlmToo !== null && !!now?.walletRead && !elsewhere;
+  const inWallet = now && has && !comesIn && !now.walletShut && canMove(has) ? has.wallet : 0n;
+  const about = aboutFunds(funds);
+  const row = (comesIn || inWallet > 0n ? rowRoom(text) : 0) + linesRoom(about, text);
+  const { size, short } = amountRoom(between, (roomy ? ROOMY_REST : REST) + row, 104);
 
   // The price is asked for once one stops typing, and again while it is looked at.
   const [asked, setAsked] = useState<bigint | null>(null);
@@ -105,7 +123,7 @@ function Swap({ network, params }: { network: 'mainnet' | 'testnet'; params: { f
   // The price is the point, and what is said about it: where not all of it fits, the page moves until it is above the keys.
   const body = useRef<Animated.ScrollView>(null);
   const unknown = network === 'mainnet' && quote?.costs === null;
-  const says = !quote ? null : quote.refuse ? 'refuse' : quote.warn ? 'warn' : unknown ? 'unknown' : between < LEAST ? 'price' : null;
+  const says = read && price.is === 'failed' ? 'failed' : !quote ? null : quote.refuse ? 'refuse' : quote.warn ? 'warn' : unknown ? 'unknown' : between < LEAST + row ? 'price' : null;
   useEffect(() => {
     if (!says || step !== 'form') return;
     const soon = setTimeout(() => body.current?.scrollToEnd({ animated: !calm }), 60);
@@ -257,7 +275,8 @@ function Swap({ network, params }: { network: 'mainnet' | 'testnet'; params: { f
     }
     setOpen(null);
   };
-  const label = keyless ? 'Sign in with your passkey first' : none ? 'Open or make a wallet first' : !now ? 'Reading your balance' : pays === null ? 'Type an amount' : move !== null ? 'Move it first' : noRoom ? `It needs ${formatUnits(needs)} XLM too` : over ? 'More than you have' : quote ? 'Check it' : price.is === 'failed' ? 'No price just now' : 'Asking for a price';
+  const label = keyless ? 'Sign in with your passkey first' : none ? 'Open or make a wallet first' : funds.is === 'failed' ? 'Try again' : !now || old ? 'Reading your balance' : pays === null ? 'Type an amount' : move ? 'Move it first' : (never ?? (quote ? 'Check it' : price.is === 'failed' ? 'No price just now' : 'Asking for a price'));
+  const moves = move?.coin ?? has;
   return (
     <View style={styles.all}>
       <Screen
@@ -269,12 +288,13 @@ function Swap({ network, params }: { network: 'mainnet' | 'testnet'; params: { f
         foot={
           <Button
             label={label}
-            busy={funds.is === 'reading' || (!!read && price.is === 'reading' && !over)}
-            disabled={!none && (funds.is === 'failed' || pays === null || (move === null && (over || noRoom || !quote)))}
+            busy={funds.is === 'reading' || old || (!!read && price.is === 'reading' && !move && !never)}
+            disabled={!none && funds.is !== 'failed' && (pays === null || (!move && (!!never || !quote)))}
             onPress={() => {
               if (keyless) return router.push('/login');
               if (none) return router.replace('/');
-              if (move !== null) return setOpen('move');
+              if (funds.is === 'failed') return funds.again();
+              if (move) return setOpen('move');
               setShown(quote);
               setStep('check');
             }}
@@ -294,9 +314,12 @@ function Swap({ network, params }: { network: 'mainnet' | 'testnet'; params: { f
           <View style={styles.under}>
             {funds.is === 'reading' ? <Shape width={140} /> : most !== null ? <Words as="label" muted num style={styles.plain} testID="swap-available">{`${mask(rounded(most))} ${from.code} available`}</Words> : null}
           </View>
+          {about.map((line) => <Words key={line} as="detail" muted style={styles.said}>{line}</Words>)}
+          {elsewhere ? <Words as="detail" muted style={styles.said}>{elsewhere}</Words> : null}
           {/* On a small phone these make room for what one gets, once something is typed. */}
-          {funds.is === 'failed' ? <Trouble again={funds.again}>{funds.message}</Trouble> : short && typed ? null : <Parts most={most} onPick={setTyped} />}
+          {funds.is === 'failed' ? <Trouble>{funds.message}</Trouble> : short && typed ? null : <Parts most={most === null || from.issuer ? most : without(needs > LEFT ? needs : LEFT)} onPick={setTyped} />}
           {inWallet > 0n ? <QuietRow words={`${rounded(inWallet)} ${from.code} more is in your wallet`} action="Move it" onPress={() => setOpen('move')} /> : null}
+          {comesIn ? <QuietRow words="Put more XLM in first" action="Receive" onPress={() => router.push('/receive')} /> : null}
           <View style={[styles.top, styles.second]}>
             <Words as="label">You get about</Words>
             <CoinButton code={to.code} label="You get" onPress={() => setOpen('to')} testID="swap-to" />
@@ -335,23 +358,25 @@ function Swap({ network, params }: { network: 'mainnet' | 'testnet'; params: { f
         title={open === 'to' ? 'What do you want?' : 'What do you pay with?'}
         coins={coins.map((coin) => {
           const held = now?.coins.find((it) => coinKey(it) === coinKey(coin));
-          return { ...coin, has: held ? mask(rounded(held.account + held.wallet)) : null };
+          const all = now && held && allOf(now, held);
+          return { ...coin, has: all ? mask(all) : null };
         })}
         picked={coinKey(open === 'to' ? to : from)}
         onPick={(key) => choose(open === 'to' ? 'to' : 'from', key)}
       />
-      {now && has && canMove(has) ? (
+      {now && moves && canMove(moves) ? (
         <MoveFirst
           visible={open === 'move'}
           onClose={() => setOpen(null)}
           ticket={now}
-          coin={has.code}
-          move={move ?? has.wallet}
-          why="Your wallet’s contract holds it, and a swap leaves from your spending account."
+          coin={moves.code}
+          move={move?.units ?? moves.wallet}
+          why={moves === has ? 'Your wallet’s contract holds it, and a swap leaves from your spending account.' : 'A swap needs XLM beside the money, and your wallet’s contract holds it.'}
           onMoved={() => {
             setOpen(null);
+            setMovedAt(Date.now());
             funds.again();
-            sayBriefly('It is moved, and ready to swap.');
+            sayBriefly(saidWhenMoved(move, 'It is moved, and ready to swap.'));
           }}
         />
       ) : null}

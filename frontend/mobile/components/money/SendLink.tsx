@@ -4,7 +4,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 
 import type { Doing } from '../../services/act';
 import { MOST_NOTE, costOf, linkProblem, makeLink, mostInLink, noteProblem, readLinks, type LinkCoin, type MadeLink } from '../../services/moneyLink';
-import { canCome, canMove, coinKey, figure, formatUnits, parseUnits, readSend, rounded } from '../../services/send';
+import { allOf, canCome, canMove, coinKey, figure, formatUnits, parseUnits, readSend, rounded, type Held } from '../../services/send';
 import { MOST_IN_LINK } from '../../lib/moneyLinkRules';
 import { useDoing } from '../../services/useDoing';
 import { useRead } from '../../services/useRead';
@@ -13,22 +13,28 @@ import { ActionButton, Amount, Block, Button, Field, Figure, Hairline, Head, Key
 import { QuietRow } from '../kit/MoveMoney';
 import { CoinButton, CoinSheet } from './CoinSheet';
 import { LittleCard } from './Little';
-import { MoveFirst } from './MoveFirst';
+import { MoveFirst, missingFor, rowRoom, saidWhenMoved } from './MoveFirst';
 import { Parts } from './Parts';
 import { ShowLink } from './ShowLink';
 import { useKeyless } from './useKeyless';
+import { WALLET_NOT_READ, aboutFunds, linesRoom, onlyOnWebsite } from './words';
 
 const NEW = 'No wallet yet';
 const HAS = 'Has Veil';
 /** What there is on the form beside the amount: from the head to the links one made, and from the keys to the button. */
 const REST = 612;
+/** The XLM that the parts leave for a move out of the wallet. */
+const LEFT = 700_000n;
 
 /** Money by link: how much, a check, and then the link. XLM and Circle's USDC, because everybody who opens one can use them. */
 export function SendLink({ amount: first = '', asset: wanted }: { amount?: string; asset?: string }) {
   const router = useRouter();
-  const { small, roomy, between } = useMeasures();
+  const { small, roomy, between, text } = useMeasures();
   const { doing, busy, told, clear } = useDoing<Doing<MadeLink>>();
+  const [movedAt, setMovedAt] = useState(0);
   const funds = useRead(readSend, { every: 30_000, pause: busy });
+  /** Money was moved, and what is missing now is known once the balance is read again. */
+  const old = funds.is === 'ready' && funds.at < movedAt;
   const now = funds.is === 'ready' ? funds.value : null;
   const none = funds.is === 'ready' && !funds.value;
   const keyless = useKeyless(none);
@@ -46,20 +52,30 @@ export function SendLink({ amount: first = '', asset: wanted }: { amount?: strin
   const amount = parseUnits(typed);
   const network = now?.network ?? 'testnet';
   const xlm = now?.coins[0];
-  const free = xlm?.spending ?? 0n;
+  /** With the fee for one payment: what a link costs has its own in it. */
+  const free = now ? now.coins[0].spending + now.fee : 0n;
   const forNew = who === NEW;
-  const most = coin ? mostInLink(code, coin.spending, true, network) : null;
+  const most = coin ? mostInLink(code, coin.issuer ? coin.spending : free, true, network) : null;
   const canUse = !!now && !now.walletShut;
-  /** What has to come out of the wallet's contract first: the coin itself, or the XLM that goes with it. */
-  const all = (is: boolean) => {
+  const missing = (is: boolean) => {
     const { start, kept, fee } = costOf(code, is, network);
-    return start + kept + fee + (code === 'XLM' ? (amount ?? 0n) : 0n);
+    return now && coin && amount ? missingFor(now, coin, amount, start + kept + fee, free) : null;
   };
-  const short = coin && xlm && amount !== null ? (coin.issuer && amount > coin.spending ? { of: coin, move: amount - coin.spending } : all(true) > free ? { of: xlm, move: all(true) - free } : null) : null;
-  const move = short && now && canCome(now, short.of) >= short.move ? short : null;
-  const inWallet = coin && canUse && canMove(coin) ? coin.wallet : 0n;
-  /** Not possible for anybody, so there is nothing to check. */
-  const never = amount === null || amount === 0n ? null : coin && amount > coin.spending ? 'More than you have' : linkProblem({ coin: code, amount, forNew: false, free, network });
+  /** For somebody new, or when there is not the XLM for that, for somebody with Veil: a link of USDC takes less then, one of XLM more. */
+  const lacks = code === 'USDC' && missing(true)?.is === 'xlm' ? missing(false) : missing(true);
+  const comes = (one: Held | undefined) => (now && one ? canCome(now, one) : 0n);
+  /** So much is in neither place. */
+  const nowhere = lacks?.is === 'coin' || lacks?.is === 'xlm';
+  const tooMuch = !!coin && !!amount && amount > coin.spending + comes(coin);
+  const elsewhere = nowhere && now ? onlyOnWebsite(now, lacks.is === 'xlm' ? xlm : coin) : null;
+  /** XLM has to come in first, and nothing is moved before that. */
+  const comesIn = lacks?.is === 'xlm' && !tooMuch && !!now?.walletRead && !elsewhere;
+  const inWallet = coin && !comesIn && canUse && canMove(coin) ? coin.wallet : 0n;
+  /** Not possible for anybody, so there is nothing to check, and nothing is moved for it. */
+  const never = !coin || !amount ? null : nowhere && !now?.walletRead ? WALLET_NOT_READ : tooMuch ? 'More than you have' : lacks?.is === 'xlm' ? `It needs ${formatUnits(lacks.needs)} XLM too` : linkProblem({ coin: code, amount, forNew: code === 'XLM', free: free + comes(xlm), network });
+  const move = !never && lacks?.is === 'move' ? lacks : null;
+  const about = aboutFunds(funds);
+  const { size, short } = amountRoom(between, REST + (comesIn || inWallet > 0n ? rowRoom(text) : 0) + linesRoom(about, text), 152);
 
   // One whose answer got lost stands in the list as soon as the ledger has it.
   const lost = doing?.is === 'unknown';
@@ -115,7 +131,8 @@ export function SendLink({ amount: first = '', asset: wanted }: { amount?: strin
     const wrong = noteProblem(note);
     const cost = costOf(code, forNew, network);
     const problem = linkProblem({ coin: code, amount, forNew, free, network });
-    const why = wrong ?? (problem ? (forNew && !never ? `${problem}. Put more XLM in, or choose “${HAS}”.` : `${problem}.`) : null);
+    const orHas = forNew && !linkProblem({ coin: code, amount, forNew: false, free, network });
+    const why = wrong ?? (problem ? `${problem}.${orHas ? ` Put more XLM in, or choose “${HAS}”.` : ''}` : null);
     const start = formatUnits(cost.start);
     return (
       <Screen testID="send-link-check" keyboard head={<Head title="Money link" beside={<LittleCard />} onBack={back} />} footOn="sand" foot={<ActionButton label="Make it with your passkey" words={{ sending: 'Making it' }} doing={doing} why={why} onPress={() => void make()} testID="send-submit" />}>
@@ -146,7 +163,8 @@ export function SendLink({ amount: first = '', asset: wanted }: { amount?: strin
     );
   }
 
-  const label = keyless ? 'Sign in with your passkey first' : none ? 'Open or make a wallet first' : !now ? 'Reading your balance' : amount === null || amount === 0n ? 'Type an amount' : move ? 'Move it first' : (never ?? 'Check it');
+  const moves = move?.coin ?? coin;
+  const label = keyless ? 'Sign in with your passkey first' : none ? 'Open or make a wallet first' : funds.is === 'failed' ? 'Try again' : !now || old ? 'Reading your balance' : amount === null || amount === 0n ? 'Type an amount' : move ? 'Move it first' : (never ?? 'Check it');
   return (
     <>
       <Screen
@@ -157,11 +175,12 @@ export function SendLink({ amount: first = '', asset: wanted }: { amount?: strin
         foot={
           <Button
             label={label}
-            busy={funds.is === 'reading'}
-            disabled={!none && (!now || !amount || (!move && !!never))}
+            busy={funds.is === 'reading' || old}
+            disabled={!none && funds.is !== 'failed' && (!now || !amount || (!move && !!never))}
             onPress={() => {
               if (keyless) return router.push('/login');
               if (none) return router.replace('/');
+              if (funds.is === 'failed') return funds.again();
               if (move) return setOpen('move');
               setStep('check');
             }}
@@ -174,32 +193,37 @@ export function SendLink({ amount: first = '', asset: wanted }: { amount?: strin
             <Words as="label">Amount</Words>
             <CoinButton code={code} label="You send" onPress={now && coins.length > 1 ? () => setOpen('coin') : undefined} testID="send-coin" />
           </View>
-          <Amount unit={code} size={amountRoom(between, REST, 152).size} testID="send-amount">
+          <Amount unit={code} size={size} testID="send-amount">
             {typed}
           </Amount>
           <Hairline />
           <View style={styles.under}>
             {funds.is === 'reading' ? <Shape width={140} /> : most !== null ? <Words as="label" muted num style={styles.plain}>{`${rounded(most)} ${code} available`}</Words> : null}
           </View>
-          {funds.is === 'failed' ? <Trouble again={funds.again}>{funds.message}</Trouble> : <Parts most={most} onPick={(part) => setTyped((parseUnits(part) ?? 0n) > MOST_IN_LINK[code] ? formatUnits(MOST_IN_LINK[code]) : part)} />}
+          {about.map((line) => <Words key={line} as="detail" muted style={styles.said}>{line}</Words>)}
+          {elsewhere ? <Words as="detail" muted style={styles.said}>{elsewhere}</Words> : null}
+          {/* On a small phone these make room for the rest, once something is typed. */}
+          {funds.is === 'failed' ? <Trouble>{funds.message}</Trouble> : short && typed ? null : <Parts most={most && code === 'XLM' ? (most > LEFT ? most - LEFT : 0n) : most} onPick={(part) => setTyped((parseUnits(part) ?? 0n) > MOST_IN_LINK[code] ? formatUnits(MOST_IN_LINK[code]) : part)} />}
           <Words as="detail" style={styles.words}>For somebody who has no wallet yet. They open the link, and the money is theirs.</Words>
           {inWallet > 0n ? <QuietRow words={`${rounded(inWallet)} ${code} more is in your wallet`} action="Move it" onPress={() => setOpen('move')} /> : null}
+          {comesIn ? <QuietRow words="Put more XLM in first" action="Receive" onPress={() => router.push('/receive')} /> : null}
           <TextLink label="Links you made" onPress={() => router.push('/claim-links' as never)} testID="send-open-claim-links" />
         </Block>
       </Screen>
-      <CoinSheet visible={open === 'coin'} onClose={() => setOpen(null)} title="What do you send?" coins={coins.map((held) => ({ ...held, has: rounded(held.account + held.wallet) }))} picked={coin ? coinKey(coin) : null} onPick={(key) => { setPicked(key.startsWith('USDC') ? 'USDC' : 'XLM'); setOpen(null); }} />
-      {now && coin && canMove(move?.of ?? coin) ? (
+      <CoinSheet visible={open === 'coin'} onClose={() => setOpen(null)} title="What do you send?" coins={coins.map((held) => ({ ...held, has: allOf(now!, held) }))} picked={coin ? coinKey(coin) : null} onPick={(key) => { setPicked(key.startsWith('USDC') ? 'USDC' : 'XLM'); setOpen(null); }} />
+      {now && moves && canMove(moves) ? (
         <MoveFirst
           visible={open === 'move'}
           onClose={() => setOpen(null)}
           ticket={now}
-          coin={(move?.of ?? coin).code === 'USDC' ? 'USDC' : 'XLM'}
-          move={move ? move.move : coin.wallet}
-          why={move && move.of !== coin ? 'A link needs XLM beside the money, and your wallet’s contract holds it.' : 'Your wallet’s contract holds it, and a link is made from your spending account.'}
+          coin={moves.code}
+          move={move?.units ?? moves.wallet}
+          why={moves === coin ? 'Your wallet’s contract holds it, and a link is made from your spending account.' : 'A link needs XLM beside the money, and your wallet’s contract holds it.'}
           onMoved={() => {
             setOpen(null);
+            setMovedAt(Date.now());
             funds.again();
-            sayBriefly('It is moved, and ready to send.');
+            sayBriefly(saidWhenMoved(move, 'It is moved, and ready to send.'));
           }}
         />
       ) : null}
@@ -213,6 +237,7 @@ const styles = StyleSheet.create({
   top: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   under: { minHeight: 36, paddingVertical: 6, alignItems: 'flex-end', justifyContent: 'center' },
   plain: { fontFamily: 'Inter_400Regular' },
+  said: { paddingVertical: 6 },
   words: { paddingTop: 12 },
   start: { paddingTop: 12, paddingBottom: 12 },
   label: { paddingTop: 10, paddingBottom: 10 },

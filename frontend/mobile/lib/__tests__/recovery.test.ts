@@ -14,6 +14,8 @@ import {
   Networks,
   Operation,
   TransactionBuilder,
+  rpc as SorobanRpc,
+  xdr,
 } from '@stellar/stellar-sdk';
 
 import {
@@ -30,11 +32,13 @@ import {
   rememberRecoveryServers,
   simulationMessage,
   spkiToUncompressedP256,
+  submitRecoveryTransaction,
   toHex,
   type CollectedSignature,
   type PendingRecovery,
   type RecoveryServer,
 } from '../recovery';
+import { getNetwork } from '../network';
 
 const mockStorage = new Map<string, string>();
 
@@ -360,6 +364,46 @@ describe('attachRecoverySignatures', () => {
     const sample = signedSample();
 
     expect(() => attachRecoverySignatures(sample.xdr, [], network)).toThrow(/No recovery server/);
+  });
+});
+
+// ── Sending ──────────────────────────────────────────────────────────────────
+
+describe('submitRecoveryTransaction', () => {
+  const rpc = SorobanRpc.Server.prototype;
+  const keypair = Keypair.random();
+  const signed = new TransactionBuilder(new Account(keypair.publicKey(), '1'), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+    .addOperation(Operation.bumpSequence({ bumpTo: '2' }))
+    .setTimeout(60)
+    .build();
+  signed.sign(keypair);
+  const hash = signed.hash().toString('hex');
+  const submit = () => submitRecoveryTransaction(signed.toXDR(), { ...getNetwork(), networkPassphrase: Networks.TESTNET });
+  beforeEach(() => jest.spyOn(global, 'setTimeout').mockImplementation(((run: () => void) => void run()) as never));
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['no answer comes', () => Promise.reject(new TypeError('Network request failed'))],
+    ['its number is used, which it may have done itself', async () => ({ status: 'ERROR', errorResult: new xdr.TransactionResult({ feeCharged: xdr.Int64.fromString('0'), result: xdr.TransactionResultResult.txBadSeq(), ext: new xdr.TransactionResultExt(0) }) })],
+  ])('looks up what it sent when %s, and again when a look gets no answer', async (_when, answer) => {
+    jest.spyOn(rpc, 'sendTransaction').mockImplementation(answer as never);
+    const look = jest.spyOn(rpc, 'getTransaction').mockRejectedValueOnce(new TypeError('Network request failed')).mockResolvedValue({ status: 'SUCCESS', createdAt: 1_700_000_000 } as never);
+    expect(await submit()).toEqual({ hash, closedAt: 1_700_000_000 });
+    expect(look.mock.calls).toEqual([[hash], [hash]]);
+  });
+
+  it('ends a look that never gets an answer, and looks again', async () => {
+    jest.spyOn(rpc, 'sendTransaction').mockResolvedValue({ status: 'PENDING' } as never);
+    const look = jest.spyOn(rpc, 'getTransaction').mockReturnValueOnce(new Promise<never>(() => {})).mockResolvedValue({ status: 'SUCCESS', createdAt: 1_700_000_000 } as never);
+    expect(await submit()).toEqual({ hash, closedAt: 1_700_000_000 });
+    expect(look).toHaveBeenCalledTimes(2);
+  });
+
+  it('says so when the network refuses it', async () => {
+    jest.spyOn(rpc, 'sendTransaction').mockResolvedValue({ status: 'ERROR' } as never);
+    const look = jest.spyOn(rpc, 'getTransaction');
+    await expect(submit()).rejects.toThrow();
+    expect(look).not.toHaveBeenCalled();
   });
 });
 

@@ -59,4 +59,21 @@ if (signalCtor && typeof signalCtor.timeout !== 'function') {
   };
 }
 
+/**
+ * An end for every request. React Native waits for an answer for as long as it takes, so on
+ * a connection that is there but dead a page would wait for ever. `fetch` and axios, which
+ * the Stellar SDK asks with, both end up here. The longest that Veil waits by itself is the
+ * 70 seconds of the assistant; a request that has a limit of its own keeps it.
+ */
+const LONGEST_REQUEST_MS = 90_000;
+const requests = globalScope.XMLHttpRequest?.prototype;
+
+if (requests) {
+  const send = requests.send;
+  requests.send = function (body) {
+    if (!this.timeout) this.timeout = LONGEST_REQUEST_MS;
+    return send.call(this, body);
+  };
+}
+
 export {};

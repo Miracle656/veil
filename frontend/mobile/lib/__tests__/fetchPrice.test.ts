@@ -7,7 +7,11 @@
  * degradation path directly.
  */
 
+import { Keypair } from '@stellar/stellar-sdk';
+
+import { EURC_MAINNET_ISSUER } from '../assets';
 import { fetchPrice, usdValue, formatUsd } from '../fetchPrice';
+import { setNetwork } from '../network';
 
 describe('fetchPrice', () => {
   const realFetch = global.fetch;
@@ -49,6 +53,33 @@ describe('fetchPrice', () => {
   // $0.99 while Lens was answering 401 — wrong by 40%, presented as fact. A
   // fiat figure is something a user acts on, so absent beats wrong, and any
   // baked-in rate is wrong within days. Null is now the contract.
+  // Whoever makes a coin can also make its price: two small offers on the exchange are enough.
+  it('gives no price to a coin that Veil does not know with real money, whatever it is called', async () => {
+    const spy = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ price: 50_000 }) });
+    global.fetch = spy as unknown as typeof fetch;
+    const stranger = Keypair.random().publicKey();
+    await setNetwork('mainnet');
+    try {
+      for (const code of ['GIFT', 'XLM', 'USDC', 'USDT0']) await expect(fetchPrice(code, stranger)).resolves.toBeNull();
+      expect(spy).not.toHaveBeenCalled();
+      await expect(fetchPrice('EURC', EURC_MAINNET_ISSUER)).resolves.toBe(50_000);
+      await expect(fetchPrice('XLM', null)).resolves.toBe(50_000);
+    } finally {
+      await setNetwork('testnet');
+    }
+  });
+
+  it('never gives the price of XLM to something else', async () => {
+    const spy = jest.fn().mockResolvedValue({ ok: false, json: async () => ({}) });
+    global.fetch = spy as unknown as typeof fetch;
+    const stranger = Keypair.random().publicKey();
+    await fetchPrice('XLM', stranger);
+    expect(spy.mock.calls.map(([url]) => String(url)).filter((url) => /native/.test(url))).toEqual([]);
+    spy.mockClear();
+    await expect(fetchPrice('GIFT', null)).resolves.toBeNull();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it('returns null on a non-OK status (401 no key, 402 gated, 404 unknown pair)', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: false,

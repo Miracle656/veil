@@ -5,8 +5,12 @@ import { act, draw } from '../../components/kit/testing';
 import { useActivityRows } from '../../components/home/useHome';
 import { hydrateActivityFeed, movementKey, type TxRecord } from '../../lib/activityFeed';
 import type { VeilNetworkName } from '../../lib/network';
-import { __resetNotifiedMovementsForTest } from '../../lib/notifiedMovements';
+import { __resetNotifiedMovementsForTest, countAsTold } from '../../lib/notifiedMovements';
 import { VEIL_FEE_ACCOUNT } from '../../lib/platformFee';
+import { CCTP_STELLAR } from '../../shared/lib/cctp';
+import { PERPS_MARKETS } from '../../shared/lib/perpsMarkets';
+import { BLEND_FIXED_V2, BLEND_FIXED_V21 } from '../../shared/lib/yield/mainnet';
+import { BLEND_LENDING_POOLS_TESTNET, DEFINDEX_USDC_VAULT_TESTNET } from '../../shared/lib/yield/testnet';
 import { useNotifications } from '../useNotifications';
 
 const mockTold = jest.fn(async (_: { eventId: string }) => undefined);
@@ -144,6 +148,35 @@ describe('a transaction', () => {
 
   it('is no payment when money left and money came: the person exchanged it', async () => {
     expect(await toldOf([{ id: 'w-1', type: 'sent', amount: '18' }, { id: 'w-2', amount: '2.0986', asset: 'USDC' }])).toEqual([]);
+    // Also when Veil does not know what came.
+    expect(await toldOf([{ id: 'w-1', hash: 'two', type: 'sent', amount: '18' }, { id: 'w-2', hash: 'two', amount: '2.0986', asset: 'KALE', unknown: true }])).toEqual([]);
+  });
+
+  it('is told by the money that came, and not by a coin that Veil does not know', async () => {
+    const strange: Partial<TxRecord> = { id: '1', amount: '1,000', asset: 'KALE', unknown: true };
+    expect(await toldOf([strange])).toEqual([]);
+    expect(await toldOf([{ ...strange, hash: 'two' }, { id: '2', hash: 'two' }])).toEqual(['2']);
+  });
+
+  it('is told when the person sent a coin that Veil does not know', async () => {
+    expect(await toldOf([{ id: '1', type: 'sent', asset: 'KALE', unknown: true }])).toEqual(['1']);
+  });
+
+  it.each([
+    ...[...BLEND_LENDING_POOLS_TESTNET, DEFINDEX_USDC_VAULT_TESTNET, BLEND_FIXED_V2, BLEND_FIXED_V21].map(({ id, name }) => [name, id]),
+    ...PERPS_MARKETS.map(({ code, contract }) => [code, contract]),
+  ])('is not told when it brought the person’s own money out of a tool of Veil: %s', async (_, counterparty) => {
+    expect(await toldOf([{ id: '1', counterparty }])).toEqual([]);
+    expect(await toldOf([{ id: '2', hash: 'two', counterparty, type: 'sent' }])).toEqual(['2']);
+  });
+
+  it('is told when it brought money from another chain', async () => {
+    expect(await toldOf([{ id: '1', counterparty: CCTP_STELLAR.mainnet.forwarder }])).toEqual(['1']);
+  });
+
+  it('is not told when it is one of the app’s own', async () => {
+    await countAsTold('one');
+    expect(await toldOf([{ id: '1' }])).toEqual([]);
   });
 });
 

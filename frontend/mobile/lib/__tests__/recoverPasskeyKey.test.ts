@@ -171,9 +171,9 @@ describe('recoverWalletFromAssertion', () => {
     expect(resolved).toMatchObject({ address: real });
   });
 
-  it('refuses rather than guessing when the second signature is declined', async () => {
+  it('says that the question got no answer when there is no second signature, and does not guess', async () => {
     mockAssert.mockResolvedValue(null);
-    expect(await recoverWalletFromAssertion(sign(p256.utils.randomPrivateKey()))).toBeNull();
+    await expect(recoverWalletFromAssertion(sign(p256.utils.randomPrivateKey()))).rejects.toThrow('The question about your passkey got no answer. Try again.');
   });
 
   it('refuses when an authenticator produces identical signatures (deterministic tie-break failure)', async () => {

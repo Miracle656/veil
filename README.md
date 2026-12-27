@@ -58,9 +58,8 @@ in a yellow panel on the home screen. Ideas we haven't built say "Not built yet"
 there. A DeFi page opened by its link, as in the steps above, shows the wallet in
 DeFi already. On the web, "Show me around" on Perps and most other DeFi pages
 starts a short tour of that page. The first time you press DeFi on the home
-screen, a tour of all the tools starts by itself. The switch is merged for the web
-([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
-`integration/release-next` branch, for Android
+screen, a tour of all the tools starts by itself. The switch is in the web wallet
+([#1598](https://github.com/Miracle656/veil/pull/1598)) and in the Android app
 ([#1599](https://github.com/Miracle656/veil/pull/1599)).
 
 | Idea, as named on the Ideas tab | Level | Where it stands | Try it |
@@ -220,8 +219,9 @@ the wallet's own address (C…). A new wallet is set up there
 first, and Veil pays for it, at most 0.15 XLM. The setup and the test plan are in
 [CCTP_DEPOSIT.md](docs/CCTP_DEPOSIT.md#mainnet).
 
-**Not done.** Android, a real Standard transfer and a deposit to a brand-new
-wallet on mainnet, and real transfers from any chain but Base and Base Sepolia.
+**Not done.** Starting a transfer in the Android app, which brings in one that was
+started on a computer. A real Standard transfer and a deposit to a brand-new wallet
+on mainnet, and real transfers from any chain but Base and Base Sepolia.
 
 ### No seed phrase, no fees
 
@@ -443,7 +443,7 @@ directly": the test wallet's own account pays. "Ask Veil's assistant to shop" ne
 [`lib/agentAssistant.ts`](frontend/wallet/lib/agentAssistant.ts) and
 [`app/api/agent-limits/assistant`](frontend/wallet/app/api/agent-limits/assistant).
 
-**Not done.** MPP, the screen on Android, and mainnet. Veil's main chat
+**Not done.** MPP, and mainnet. Veil's main chat
 assistant doesn't hold such a key; only this screen's assistant does.
 
 ### Deposit addresses

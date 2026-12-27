@@ -6,6 +6,7 @@ import { useNetwork } from '../../hooks/useNetwork';
 import { usePolling } from '../../hooks/usePolling';
 import { hydrateActivityFeed, useActivityFeed, useInitActivityFeed, type TxRecord } from '../../lib/activityFeed';
 import { verifiedAsset } from '../../lib/assets';
+import { namedCoin } from '../../lib/coinNames';
 import { loadHorizonActivityPage } from '../../lib/horizonActivity';
 import type { VeilNetworkName } from '../../lib/network';
 import { noteHistory, walletOn, watchPayments } from '../../lib/newPayments';
@@ -30,6 +31,8 @@ export interface Asset {
   /** What one is worth, or that it is a test. */
   about: string;
   sum: string;
+  /** Veil does not know who made it, so it has no picture and is not in the total. */
+  unknown?: true;
 }
 
 /** The figure of the silver card, and what it is of: "XLM", or nothing beside a sum of money. */
@@ -181,17 +184,32 @@ export function useWords(now: HomeNow | null, prices: Prices | null): { total: T
     if (!now) return { total: null, assets: null };
     const { network, held } = now;
     const xlm = held.find(({ issuer }) => issuer === null) ?? { code: 'XLM', issuer: null, units: 0n };
-    const assets = held.map((one): Asset => ({ key: keyOf(one), code: one.code, name: nameOf(one, network), about: aboutOf(one, network, prices, format), sum: sumOf(one) }));
+    const assets = held.map((one): Asset => ({
+      key: keyOf(one),
+      code: one.code,
+      name: nameOf(one, network),
+      about: aboutOf(one, network, prices, format),
+      sum: sumOf(one),
+      ...(isUnknown(one, network) && { unknown: true as const }),
+    }));
     return { total: totalOf(network, held, prices, format) ?? { text: sumOf(xlm), unit: 'XLM' }, assets };
   }, [now, prices, format]);
 }
 
-/** Real money: everything in the person's own currency, when all of it has a price. A sum that leaves something out is not a total. */
+/** Anybody can make a coin and give it any code: its issuer says whether Veil knows it. */
+function isUnknown({ code, issuer }: Held, network: VeilNetworkName): boolean {
+  return !!issuer && !isBlendTestUsdc(code, issuer, network) && !!namedCoin(`${code}:${issuer}`, network).unknown;
+}
+
+/**
+ * Real money: everything in the person's own currency, when all of it has a price. A sum that leaves something out
+ * is not a total. Only a coin that Veil does not know is left out, and its own line says so.
+ */
 function totalOf(network: VeilNetworkName, held: Held[], prices: Prices | null, format: (usd: number) => string): Total | null {
   if (network === 'testnet' || !prices) return null;
   let sum = 0;
   for (const one of held) {
-    if (one.units === 0n) continue;
+    if (one.units === 0n || isUnknown(one, network)) continue;
     const price = prices[keyOf(one)];
     if (price == null) return null;
     sum += (Number(one.units) / 1e7) * price;
@@ -202,16 +220,17 @@ function totalOf(network: VeilNetworkName, held: Held[], prices: Prices | null, 
 function nameOf({ code, issuer }: Held, network: VeilNetworkName): string {
   if (isBlendTestUsdc(code, issuer, network)) return BLEND_TEST_USDC_LABEL;
   // By its issuer too: a coin is its code and its issuer together.
-  return verifiedAsset(code, issuer, network)?.name ?? code;
+  return verifiedAsset(code, issuer, network)?.name ?? (issuer ? namedCoin(`${code}:${issuer}`, network).asset : code);
 }
 
 function aboutOf(one: Held, network: VeilNetworkName, prices: Prices | null, format: (usd: number) => string): string {
   const { code, issuer } = one;
   const price = prices?.[keyOf(one)];
   if (network === 'testnet') {
-    if (!issuer) return price ? `1 XLM is $${price.toFixed(2)}` : 'Test money';
+    if (!issuer) return price ? `1 XLM is ${format(price)}` : 'Test money';
     return code.startsWith('USD') ? 'Test dollars' : 'Test money';
   }
+  if (isUnknown(one, network)) return 'Not verified by Veil, so not in the total';
   if (price) return `1 ${code} is ${format(price)}`;
   return prices ? 'No price just now' : code;
 }

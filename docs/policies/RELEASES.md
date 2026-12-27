@@ -4,8 +4,12 @@ What has to be true before an Android build reaches a user.
 
 ## Where builds come from
 
-- Community APKs are built only by the `mobile-apk.yml` workflow, from the
-  `integration/release-next` branch. Not from `main`, and not from Expo's cloud.
+- Community APKs are built only by the `mobile-apk.yml` workflow. Not on
+  somebody's computer, and not in Expo's cloud.
+- A public build (`audience: everyone`) comes from `main`. The app and the
+  website's download button offer it at once.
+- A test build (`audience: test`) may come from any branch. It is kept as a draft
+  release, which only people who can write to this repository see.
 - A build is started only when the project owner asks for one.
 - The only download link given to users is
   `https://github.com/Miracle656/veil/releases/latest/download/veil.apk`.
@@ -21,6 +25,8 @@ The workflow refuses to publish when any of these fail:
 |---|---|
 | Signing certificate matches `assetlinks.json` | A build signed with another key cannot install over the app, and passkeys stop working |
 | Passkey module links against the libraries in the APK | Builds 20 to 27 could not create a wallet; signing in still worked, so nobody noticed |
+| The file is at most 40 MB and holds nothing that no phone needs | Many people download it on paid mobile data |
+| The workflows are those on `main` (public builds) | GitHub refuses the release otherwise, and says so only at the very end |
 
 ## Checks a person does before the link is shared
 

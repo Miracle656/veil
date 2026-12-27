@@ -11,6 +11,7 @@ import Passkeys from '../app/settings/passkeys';
 import Permissions from '../app/settings/permissions';
 import Privacy from '../app/settings/privacy';
 import Voice from '../app/settings/voice';
+import { PasskeyCeremonyError } from '../lib/passkeyOutcome';
 
 const WALLET = `C${'A'.repeat(55)}`;
 const mockPush = jest.fn();
@@ -100,6 +101,22 @@ describe('passkeys', () => {
     const tree = await show(<Passkeys />);
     expect(said(tree)).not.toContain('HostError');
     expect(wordsOf(tree)).toContain('Try again');
+  });
+
+  it('says that nothing was sent only of a passkey that failed, not of a network that did not answer', async () => {
+    const tree = await show(<Passkeys />);
+    const add = async (error: Error) => {
+      mockAdd.mockRejectedValueOnce(error);
+      press(tree, 'passkeys-add');
+      await settle();
+      press(tree, 'passkeys-add-yes');
+      await settle();
+      return said(tree);
+    };
+    expect(await add(new PasskeyCeremonyError('failed', 'The passkey did not work. Nothing was sent.'))).toContain('The passkey did not work. Nothing was sent.');
+    const words = await add(new Error('Network Error'));
+    expect(words).toContain('Stellar did not answer just now.');
+    expect(words).not.toContain('Nothing was sent');
   });
 
   it('offers a bare key no passkeys', async () => {

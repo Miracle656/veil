@@ -41,6 +41,7 @@ import {
 
 import { checkFee } from '../shared/lib/fees';
 import { FAILED_MESSAGE } from '../shared/lib/txFailed';
+import { LOOK_LIMIT_MS, SEND_LIMIT_MS, sequenceUsed, withTimeLimit } from '../shared/lib/txUnconfirmed';
 import { inclusionFee } from './fees';
 import { getNetwork } from './network';
 import { rejectionFromResult } from './networkErrors';
@@ -91,8 +92,8 @@ export type MultisigDetails = {
   owners: string[];
   /** Approvals required before a proposal executes. */
   threshold: number;
-  /** The contract's native balance, in stroops. */
-  balance: bigint;
+  /** The contract's native balance, in stroops, or null when it could not be read. */
+  balance: bigint | null;
 };
 
 /** Where a proposal stands, for display. */
@@ -204,7 +205,7 @@ export function approvalBlocker(
     return 'That key is not one of this wallet’s owners.';
   }
   if (hasApproved(proposal, signerAddress)) return 'You have already approved this proposal.';
-  if (willExecuteOnApproval(proposal, details.threshold) && details.balance < proposal.amount) {
+  if (willExecuteOnApproval(proposal, details.threshold) && details.balance !== null && details.balance < proposal.amount) {
     return 'The wallet does not hold enough XLM to execute this transfer.';
   }
   return null;
@@ -255,8 +256,8 @@ async function waitForTx(
   hash: string
 ): Promise<SorobanRpc.Api.GetTransactionResponse> {
   for (let attempt = 0; attempt < 30; attempt++) {
-    const result = await rpcServer.getTransaction(hash);
-    if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) return result;
+    const result = await withTimeLimit(rpcServer.getTransaction(hash), LOOK_LIMIT_MS).catch(() => null);
+    if (result && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) return result;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   throw new MultisigError('Stellar has not confirmed this yet, so it may still go through. Look here again in a moment.');
@@ -306,16 +307,18 @@ async function invokeAsOwner(params: {
   checkFee(prepared.fee, networkPassphrase());
   prepared.sign(signer);
 
-  const submitted = await rpcServer.sendTransaction(prepared);
-  if (submitted.status === 'ERROR') {
+  // Without an answer, or when its number is used, its hash says what became of it.
+  const submitted = await withTimeLimit(rpcServer.sendTransaction(prepared), SEND_LIMIT_MS).catch(() => null);
+  if (submitted?.status === 'ERROR' && !sequenceUsed(submitted)) {
     throw new MultisigError(rejectionFromResult(submitted.errorResult));
   }
 
-  const confirmed = await waitForTx(rpcServer, submitted.hash);
+  const hash = prepared.hash().toString('hex');
+  const confirmed = await waitForTx(rpcServer, hash);
   if (confirmed.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
     throw new MultisigError(FAILED_MESSAGE);
   }
-  return submitted.hash;
+  return hash;
 }
 
 /** Read the wallet's owners, threshold, and native balance. */
@@ -330,14 +333,14 @@ export async function fetchMultisigDetails(contractId: string): Promise<Multisig
 
   // Balance is read from the native SAC, not the multisig — the contract holds
   // its funds there. A failure here should not hide the rest of the wallet.
-  let balance = 0n;
+  let balance: bigint | null = null;
   try {
     const sac = new Contract(Asset.native().contractId(networkPassphrase()));
     balance = BigInt(
       (await simulateRead(sac, 'balance', nativeToScVal(contractId, { type: 'address' }))) as bigint
     );
   } catch {
-    balance = 0n;
+    // The page says that it was not read, and asks again.
   }
 
   return { contractId, owners, threshold, balance };

@@ -161,6 +161,7 @@ describe('what became of it', () => {
   it('says who has it', () => {
     expect(rules.goneTo(merge(me), first, me)).toEqual({ is: 'mine', hash: 'aa' });
     expect(rules.goneTo(merge(from), first, me)).toEqual({ is: 'taken-back', hash: 'aa' });
+    expect(rules.goneTo(merge(from), first, from)).toEqual({ is: 'taken-back', hash: 'aa', byMe: true });
     expect(rules.goneTo(merge(issuer), first, me)).toEqual({ is: 'taken', hash: 'aa' });
     expect(rules.goneTo(null, null, me)).toEqual({ is: 'nothing' });
   });

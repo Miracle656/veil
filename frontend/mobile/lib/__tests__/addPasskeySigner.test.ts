@@ -51,7 +51,7 @@ jest.mock('@stellar/stellar-sdk', () => {
 
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { Account, Keypair, StrKey } from '@stellar/stellar-sdk';
+import { Account, Keypair, Networks, StrKey, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
 import { ADDITIONAL_SIGNERS_KEY, isPrimaryBindingKey } from '@veil/sdk';
 
 import { addPasskeySigner, finishPendingSigner } from '../addPasskeySigner';
@@ -189,6 +189,29 @@ describe('addPasskeySigner', () => {
 
     await expect(addPasskeySigner()).rejects.toThrow(/timed out/);
     expect(primarySnapshot()).toEqual(PRIMARY_BINDING);
+    expect(await listAdditionalSigners()).toEqual([expect.objectContaining({ status: 'pending' })]);
+  });
+
+  it.each([
+    ['no answer comes', () => mockServer.sendTransaction.mockRejectedValue(new TypeError('Network request failed'))],
+    [
+      'its number is used, which it may have done itself',
+      () => mockServer.sendTransaction.mockResolvedValue({ status: 'ERROR', errorResult: new xdr.TransactionResult({ feeCharged: xdr.Int64.fromString('0'), result: xdr.TransactionResultResult.txBadSeq(), ext: new xdr.TransactionResultExt(0) }) }),
+    ],
+  ])('looks up what it sent when %s, so a key that the wallet took is not made a second time', async (_when, there) => {
+    there();
+
+    expect((await addPasskeySigner()).signer.status).toBe('active');
+    const signed = TransactionBuilder.fromXDR(mockSignXdr.mock.calls[0][0], Networks.TESTNET);
+    expect(mockPoll).toHaveBeenCalledWith(mockServer, signed.hash().toString('hex'));
+    expect(primarySnapshot()).toEqual(PRIMARY_BINDING);
+  });
+
+  it('and keeps the key as pending while nobody knows whether it was taken', async () => {
+    mockServer.sendTransaction.mockRejectedValue(new TypeError('Network request failed'));
+    mockPoll.mockRejectedValue(new Error('Transaction timed out'));
+
+    await expect(addPasskeySigner()).rejects.toThrow(/timed out/);
     expect(await listAdditionalSigners()).toEqual([expect.objectContaining({ status: 'pending' })]);
   });
 

@@ -63,7 +63,8 @@ export default function RecoverySettingsScreen() {
   /**
    * How many times the passkey check has come back unsuccessful. One failure is
    * worth retrying; a second means retrying is not the answer, and saying so is
-   * the difference between a hint and a loop.
+   * the difference between a hint and a loop. A question that was closed, or that
+   * the phone lost, says nothing about the passkey and is not counted.
    */
   const [failedChecks, setFailedChecks] = useState(0);
   const [kind, setKind] = useState<ReturnType<typeof walletKind> | null>(null);
@@ -122,7 +123,7 @@ export default function RecoverySettingsScreen() {
       setPrf(outcome.state);
       setShortfallXlm(outcome.shortfallXlm);
       // To take something out first is no failure of the passkey.
-      setFailedChecks((n) => (outcome.state === 'ready' ? 0 : isStaysBehind(outcome.state) ? n : n + 1));
+      setFailedChecks((n) => (outcome.state === 'ready' ? 0 : outcome.state === 'cancelled' || isStaysBehind(outcome.state) ? n : n + 1));
       if (needsXlm(outcome.state)) {
         const secret = await getSignerSecret();
         if (secret) {

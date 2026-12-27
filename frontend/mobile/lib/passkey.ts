@@ -40,6 +40,7 @@ import { prfFromAssertion, prfFromError, type PrfEvaluation } from './prfOutcome
 import {
   CREDENTIAL_ORPHANED_MESSAGE,
   PASSKEY_CANCELLED_MESSAGE,
+  PASSKEY_LOST_MESSAGE,
   PasskeyCeremonyError,
   isPasskeyCancellation,
   toPasskeyCeremonyError,
@@ -146,8 +147,8 @@ export async function signPayloadWithPasskey(
     throw toPasskeyCeremonyError(error);
   }
 
-  // The platform returns null when the sheet is dismissed without a selection.
-  if (!assertion) throw new PasskeyCeremonyError('cancelled', PASSKEY_CANCELLED_MESSAGE);
+  // Closing the sheet is an error, above. Nothing at all means that the phone lost the question.
+  if (!assertion) throw new PasskeyCeremonyError('failed', PASSKEY_LOST_MESSAGE);
 
   // With only the primary offered there is nothing to choose between, and this
   // stays exactly the path every existing wallet has always taken.
@@ -248,7 +249,7 @@ export async function createSignerPasskey(
     throw toPasskeyCeremonyError(error);
   }
 
-  if (!created) throw new PasskeyCeremonyError('cancelled', SIGNER_CREATION_CANCELLED_MESSAGE);
+  if (!created) throw new PasskeyCeremonyError('failed', PASSKEY_LOST_MESSAGE);
 
   const spki = created.response.getPublicKey();
   if (!spki) {
@@ -333,7 +334,7 @@ export async function requirePasskey(): Promise<void> {
       userVerification: 'required',
       timeout: 60_000,
     });
-    if (!assertion) throw new PasskeyCeremonyError('cancelled', PASSKEY_CANCELLED_MESSAGE);
+    if (!assertion) throw new PasskeyCeremonyError('failed', PASSKEY_LOST_MESSAGE);
   } catch (error: unknown) {
     if (isPasskeyCancellation(error)) {
       throw new PasskeyCeremonyError('cancelled', PASSKEY_CANCELLED_MESSAGE);
@@ -437,7 +438,7 @@ export async function assertWithPrf(
     }
     throw toPasskeyCeremonyError(error);
   }
-  if (!assertion) throw new PasskeyCeremonyError('cancelled', PASSKEY_CANCELLED_MESSAGE);
+  if (!assertion) throw new PasskeyCeremonyError('failed', PASSKEY_LOST_MESSAGE);
 
   const results = (
     assertion as { clientExtensionResults?: { prf?: { results?: { first?: unknown; second?: unknown } } } }
@@ -495,8 +496,7 @@ export async function discoverWithPrf(
       timeout: 60_000,
       extensions: { prf: { eval: { first: uint8ArrayToBase64Url(salt) } } },
     });
-    // The platform returns nothing when the sheet is dismissed without a pick.
-    if (!assertion) throw new PasskeyCeremonyError('cancelled', PASSKEY_CANCELLED_MESSAGE);
+    if (!assertion) throw new PasskeyCeremonyError('failed', PASSKEY_LOST_MESSAGE);
     const credentialId = (assertion as { id?: string; rawId?: string }).id
       ?? (assertion as { id?: string; rawId?: string }).rawId;
     if (!credentialId) return null;

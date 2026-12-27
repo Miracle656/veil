@@ -144,7 +144,7 @@ export function ToSheet({ visible, onClose, onReady, onScan, contacts, now, firs
 function saysOf({ address, kind, name, behind }: Recipient): string {
   if (name) return `${name} is ${short(address)}.`;
   if (kind === 'numbered') return `This address has a number in it, so that they know who paid. It pays ${behind ? short(behind) : 'its wallet'}. You need no memo.`;
-  if (kind === 'contract') return 'This is the address of a wallet’s contract. An exchange never gives you one like this.';
+  if (kind === 'contract') return 'This is a contract’s address. An exchange never gives you one like this.';
   return `This is a Stellar address: ${short(address)}.`;
 }
 

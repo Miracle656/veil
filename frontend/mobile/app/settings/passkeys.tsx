@@ -30,7 +30,7 @@ import { Go, Group, Page, Text } from '../../components/settings/parts';
 import { addPasskeySigner, finishPendingSigner } from '../../lib/addPasskeySigner';
 import { forgetPendingSigner, listAdditionalSigners, type AdditionalSigner } from '../../lib/additionalSigners';
 import { isWalletDeployed } from '../../lib/contractSpend';
-import { passkeyFailureMessage } from '../../lib/passkeyOutcome';
+import { isPasskeyCancellation, PasskeyCeremonyError, passkeyFailureMessage } from '../../lib/passkeyOutcome';
 import { walletKind } from '../../lib/secretExport';
 import { readSigners, type WalletSigner } from '../../lib/signers';
 import { getPasskeyPublicKey, getWalletAddress } from '../../lib/walletStore';
@@ -56,9 +56,8 @@ const shortKey = (key: string): string => (key.length > 12 ? `${key.slice(2, 8)}
 
 /** A failure message for the add flow; null when the user simply cancelled. */
 function addFailure(error: unknown): string | null {
-  const passkey = passkeyFailureMessage(error);
-  if (passkey === null) return null;
-  return passkey || say(error);
+  // Only of the passkey itself is it known that nothing was sent. A request without an answer may have gone through.
+  return error instanceof PasskeyCeremonyError || isPasskeyCancellation(error) ? passkeyFailureMessage(error) : say(error);
 }
 
 export default function PasskeysScreen() {

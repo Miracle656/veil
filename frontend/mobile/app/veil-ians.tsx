@@ -24,11 +24,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Image, RefreshControl, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
-import { Button, Figure as Big, Head, Line, Note, Press, Reading, Screen, Shape, Sheet, TextLink, Trouble, useGround, useMeasures, Words } from '../components/kit';
+import { ActionButton, Button, Figure as Big, Head, Line, Note, Press, Reading, Screen, Shape, Sheet, TextLink, Trouble, useGround, useMeasures, Words } from '../components/kit';
 import { Text } from '../components/settings/parts';
 import { getOwnAddresses, listOwn } from '../lib/ownAddresses';
 import { fetchOwnedVeilIans } from '../lib/veilIansOwned';
 import { errorMessage } from '../lib/errorMessage';
+import { getNetworkName, type VeilNetworkName } from '../lib/network';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import {
   COLLECTION_SIZE,
@@ -47,6 +48,11 @@ import {
   soldFigures,
   veilIanErrorMessage,
 } from '../lib/veilIans';
+import { linkTo } from '../services/act';
+import { whatBecame } from '../services/unconfirmed';
+import { useSettle } from '../services/useSettle';
+import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '../shared/lib/txUnconfirmed';
+import { TX_VALID_SECONDS } from '../shared/lib/txValidity';
 
 type Shelf = 'available' | 'sold' | 'yours';
 
@@ -76,6 +82,8 @@ export default function VeilIansScreen() {
   const [busy, setBusy] = useState(false);
   const [buyError, setBuyError] = useState<string | null>(null);
   const [boughtHash, setBoughtHash] = useState<string | null>(null);
+  /** Paid for, and nobody knows yet whether it went through. Until then that figure is not offered again. */
+  const [unsure, setUnsure] = useState<{ id: number; network: VeilNetworkName; hash: string; until: number } | null>(null);
 
   const collectionId = useMemo(() => collectionContractId(), []);
 
@@ -135,6 +143,7 @@ export default function VeilIansScreen() {
 
   const price = buyer ? formatUsdc(buyer.priceStroops) : '5';
   const openShelf = open ? shelfOf(open.id) : null;
+  const waits = unsure !== null && unsure.id === open?.id && openShelf !== 'yours';
   const canBuy =
     Boolean(contractAddress) &&
     Boolean(collectionId) &&
@@ -144,8 +153,21 @@ export default function VeilIansScreen() {
     !busy &&
     !boughtHash;
 
+  useSettle(
+    unsure && { network: unsure.network, account: contractAddress ?? '' },
+    unsure?.hash ?? null,
+    async ({ network }) => (unsure && (await whatBecame(network, unsure.hash, unsure.until))) || 'not-yet',
+    (became) => {
+      if (became === 'went-through' && unsure) setOwned((prev) => [...prev, unsure.id]);
+      else if (open?.id === unsure?.id) setBuyError('It did not go through, so you did not pay for it.');
+      setUnsure(null);
+      void load();
+    },
+  );
+
   const handleBuy = async () => {
     if (!contractAddress || !open || !purchase) return;
+    const network = getNetworkName();
     setBusy(true);
     setBuyError(null);
     try {
@@ -158,7 +180,9 @@ export default function VeilIansScreen() {
       setOwned((prev) => (prev.includes(open.id) ? prev : [...prev, open.id]));
       await load();
     } catch (err: unknown) {
-      if (isPasskeyCancellation(err)) {
+      if (err instanceof UnconfirmedTransactionError) {
+        setUnsure({ id: open.id, network, hash: err.hash, until: err.validUntil ?? Math.floor(Date.now() / 1000) + TX_VALID_SECONDS });
+      } else if (isPasskeyCancellation(err)) {
         // Who closed the question themselves knows it: no comment.
         setBuyError(null);
       } else {
@@ -270,21 +294,23 @@ export default function VeilIansScreen() {
                 <Line name="Ornament" value={open.ornament} />
                 <Line name="Colours" value={open.palette} />
                 <Line name="Hem" value={open.hem} />
+                {openShelf === 'available' ? <Line name="Network fee" value="Usually about 0.1 XLM" /> : null}
                 <View style={styles.said}>
-                  {openShelf === 'sold' ? <Words>Somebody else has this one.</Words> : null}
+                  {openShelf === 'sold' && !waits ? <Words>Somebody else has this one.</Words> : null}
                   {openShelf === 'yours' ? <Words>This one is yours.</Words> : null}
                   {openShelf === 'available' && fromSpending ? (
                     <Words as="detail" testID="veil-ians-from-spending">{`Your Veil name is on your spending account. So that account pays the ${price} USDC and keeps the figure.`}</Words>
                   ) : null}
                   {openShelf === 'available' && buyer?.short ? <Words as="detail">{`You have ${formatUsdc(buyer.balanceStroops ?? 0n)} USDC in your ${fromSpending ? 'spending account' : 'wallet'}.`}</Words> : null}
-                  {openShelf === 'available' ? <Words as="detail" muted>Veil pays the network fee.</Words> : null}
                 </View>
                 {buyError ? (
                   <Note tone="bad" style={styles.no}>
                     {buyError}
                   </Note>
                 ) : null}
-                {openShelf === 'available' && collectionId ? (
+                {waits ? (
+                  <ActionButton label="Not known yet" doing={{ is: 'unknown', message: UNCONFIRMED_MESSAGE, link: linkTo(unsure.network, unsure.hash) }} onPress={() => undefined} testID="veil-ians-buy" />
+                ) : openShelf === 'available' && collectionId ? (
                   <Button
                     label={busy ? 'Buying it' : buyer?.hasName === false ? 'You need a Veil name first' : buyer?.short ? 'Not enough USDC' : fromSpending ? `Buy it for ${price} USDC` : 'Buy it with your passkey'}
                     busy={busy}

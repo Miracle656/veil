@@ -11,6 +11,9 @@ const ASKED = '847674';
 
 const payer = Keypair.random();
 const publicKey = new Uint8Array(65).fill(4);
+/** What the network's clock shows here: years after the device's. */
+const NETWORK_NOW = 2_000_000_000;
+let clock: jest.SpyInstance;
 let simulate: jest.SpyInstance;
 let send: jest.SpyInstance;
 
@@ -30,6 +33,7 @@ const sent = (networkPassphrase: string) => TransactionBuilder.fromXDR(send.mock
 
 beforeEach(() => {
   jest.spyOn(Horizon.Server.prototype, 'loadAccount').mockImplementation(async () => new Account(payer.publicKey(), '1') as never);
+  clock = jest.spyOn(Horizon.Server.prototype, 'fetchTimebounds').mockImplementation(async (seconds) => ({ minTime: 0, maxTime: NETWORK_NOW + seconds }));
   simulate = jest.spyOn(rpc.Server.prototype, 'simulateTransaction').mockResolvedValue({
     id: '1',
     latestLedger: 1,
@@ -42,7 +46,10 @@ beforeEach(() => {
   send = jest.spyOn(rpc.Server.prototype, 'sendTransaction').mockResolvedValue({ status: 'PENDING', hash: 'ab' } as never);
   jest.spyOn(rpc.Server.prototype, 'getTransaction').mockResolvedValue({ status: 'SUCCESS' } as never);
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
 
 // An account has to have all of it free, though little of it is taken. That day the dearest of
 // 5,984 contract calls in 50 ledgers of the main network paid 202 stroops for its place.
@@ -61,6 +68,40 @@ it('names the reason when the network will not take it', async () => {
   await expect(deployOn(Networks.PUBLIC)).rejects.toThrow(
     `Transaction rejected: ${errorResult.toXDR('base64')} (txInsufficientBalance)`,
   );
+});
+
+describe('the last moment to make a wallet', () => {
+  const last = () => Number(sent(Networks.PUBLIC).timeBounds?.maxTime);
+
+  // What a device with a slow clock signs by its own is too late when it arrives.
+  it('is 90 seconds from now by the clock of the network', async () => {
+    await deployOn(Networks.PUBLIC);
+    expect(last()).toBe(NETWORK_NOW + 90);
+  });
+
+  it.each([
+    ['cannot be reached', async () => { throw new Error('Network Error'); }],
+    ['says no time', async () => ({ minTime: 0, maxTime: undefined })],
+    ['does not answer', () => new Promise(() => {})],
+  ])('is 90 seconds from now by the clock of the device when the network %s', async (_, answer) => {
+    jest.useFakeTimers({ now: 1_800_000_000_000 });
+    clock.mockImplementation(answer as never);
+    const made = deployOn(Networks.PUBLIC);
+    await jest.advanceTimersByTimeAsync(3_000);
+    await expect(made).resolves.toMatchObject({ alreadyDeployed: false });
+    expect(last()).toBeGreaterThanOrEqual(1_800_000_090);
+    expect(last()).toBeLessThanOrEqual(1_800_000_093);
+  });
+
+  it('is waited for: a ledger may take it until then', async () => {
+    jest.useFakeTimers();
+    let looks = 0;
+    jest.spyOn(rpc.Server.prototype, 'getTransaction').mockImplementation(async () => ({ status: ++looks > 80 ? 'SUCCESS' : 'NOT_FOUND' }) as never);
+    const made = deployOn(Networks.PUBLIC);
+    void made.catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(95_000);
+    await expect(made).resolves.toMatchObject({ alreadyDeployed: false });
+  });
 });
 
 describe('a wallet that the factory says is made already', () => {

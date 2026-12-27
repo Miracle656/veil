@@ -23,7 +23,7 @@ import { fetch } from './onPhone'
  * web the stellar-sdk wraps it in an axios error and buries it at
  * `response.data`.
  */
-import { refusalCode } from './txUnconfirmed'
+import { LOOK_LIMIT_MS, refusalCode, withTimeLimit } from './txUnconfirmed'
 
 /**
  * Said when the account that pays does not exist on the network, which is what
@@ -76,7 +76,7 @@ export function isHorizonBusy(err: unknown): boolean {
 /** Load the paying account, turning "it does not exist" into a sentence a person can act on. */
 export async function loadPayingAccount<T>(load: () => Promise<T>, whenEmpty = EMPTY_WALLET_MESSAGE): Promise<T> {
   try {
-    return await load()
+    return await withTimeLimit(load(), LOOK_LIMIT_MS)
   } catch (err) {
     if (isHorizonNotFound(err)) throw new Error(whenEmpty)
     const said = err instanceof Error ? noAccountMessage(err.message, whenEmpty) : null
@@ -88,14 +88,21 @@ export async function loadPayingAccount<T>(load: () => Promise<T>, whenEmpty = E
 /** Said when Stellar gave no answer, or one without a reason. */
 export const NO_ANSWER_MESSAGE = 'Stellar did not answer just now. Try again in a moment.'
 
+/** The words that come with a status of the web. The SDK's Horizon errors have nothing else. */
+const WEB_PHRASES = /^(?:too many requests|internal server error|bad gateway|service unavailable|gateway time-?out)$/i
+
 /**
  * True when an error has only the words of the code that asked, such as
- * "Request failed with status code 400". They tell a person nothing.
+ * "Request failed with status code 400" or "Bad Gateway", or none at all: over
+ * HTTP/2 an answer has no words. They tell a person nothing.
  */
 export function bareWords(err: unknown): boolean {
   const message = (err as { message?: unknown } | null | undefined)?.message
-  return typeof message === 'string'
-    && /status code \d{3}|^network ?error|^timeout of \d+|^no answer in time|^failed to fetch|^load failed/i.test(message.trim())
+  if (typeof message !== 'string') return false
+  const words = message.trim()
+  return /status code \d{3}|^network ?error|^timeout of \d+|^no answer in time|^failed to fetch|^load failed/i.test(words)
+    || WEB_PHRASES.test(words)
+    || (words === '' && 'response' in (err as object))
 }
 
 /** Horizon's failure document, as much of it as matters here. */
@@ -141,8 +148,8 @@ const OPERATION_CODES: Record<string, string> = {
   op_line_full: 'The destination cannot hold any more of this asset.',
   op_no_issuer: 'The issuer of this asset does not exist.',
   op_cannot_delete: 'A pool you are in still uses this asset. Take everything out of that pool first, then try again.',
-  op_under_dest_min: 'The price moved too far just now. Try again.',
-  op_over_source_max: 'The price moved too far just now. Try again.',
+  op_under_dest_min: 'The price dropped further than you allowed, so nothing went through. Try again.',
+  op_over_source_max: 'The price rose further than you allowed, so nothing went through. Try again.',
   op_too_few_offers: 'There is not enough liquidity for this trade right now.',
   op_cross_self: 'This trade would have matched against your own offer.',
   op_malformed: 'This operation was rejected as malformed.',
@@ -168,6 +175,12 @@ function failureDocument(value: unknown): HorizonFailure | null {
   }
 
   return null
+}
+
+/** The codes of a refusal: those of the steps that failed, which say more, and then the transaction's. None when it is not one. */
+export function refusalCodes(value: unknown): string[] {
+  const { transaction, operations = [] } = failureDocument(value)?.extras?.result_codes ?? {}
+  return [...operations.filter((code) => code && code !== 'op_success'), ...(transaction ? [transaction] : [])]
 }
 
 export const REJECTED = 'The network rejected this transaction.'

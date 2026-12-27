@@ -11,10 +11,9 @@ const LEAVE_ALONE_MS = 10_000
 /** When it last said so, by what was asked. */
 const tooOften = new Map<string, number>()
 
+/** Without an issuer it is XLM: `fetchPrice` asks for nothing else that has none. */
 function assetParam(code: string, issuer: string | null | undefined): string {
-  if (code === 'XLM') return 'native'
-  if (!issuer) return code
-  return `${code}:${issuer}`
+  return issuer ? `${code}:${issuer}` : 'native'
 }
 
 /**
@@ -39,6 +38,8 @@ export async function fetchPrice(
   const upper = code.toUpperCase()
   if (upper === 'USDC' && (!issuer || isRegisteredIssuer('USDC', issuer) || isBlendTestUsdc(upper, issuer, getNetworkName()))) return 1.0
   if (upper === 'USDT0' && (!issuer || isRegisteredIssuer('USDT0', issuer, 'mainnet'))) return 1.0
+  // Only XLM has no issuer. Another coin called XLM has one, and never the price of XLM.
+  if (!issuer && upper !== 'XLM') return null
 
   const lens = lensPrice(code, issuer)
   const early = await within(lens.then((price) => ({ price })), HEAD_START_MS)
@@ -111,7 +112,7 @@ async function orderBookPrice(
   const quoteIssuer = getUsdcIssuer()
 
   const selling =
-    code.toUpperCase() === 'XLM' || !issuer
+    !issuer
       ? 'selling_asset_type=native'
       : `selling_asset_type=${stellarAssetTypeForCode(code)}` +
         `&selling_asset_code=${encodeURIComponent(code)}` +

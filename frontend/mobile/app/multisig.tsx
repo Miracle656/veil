@@ -242,9 +242,15 @@ export default function MultisigScreen() {
         {!details && !loadError ? <Reading /> : null}
         {details ? (
           <>
-            <Figure size={64} unit="XLM">
-              {formatStroopsAsXlm(details.balance)}
-            </Figure>
+            {details.balance === null ? (
+              <Note tone="bad" below={<TextLink label="Try again" onPress={() => void load(contractId)} />}>
+                What is in this wallet could not be read just now.
+              </Note>
+            ) : (
+              <Figure size={64} unit="XLM">
+                {formatStroopsAsXlm(details.balance)}
+              </Figure>
+            )}
             <Line first name="To send, there have to approve" value={`${details.threshold} of ${details.owners.length}`} />
             {details.owners.map((owner, i) => (
               <Line key={owner} name={owner === signerAddress ? 'You' : `Owner ${i + 1}`} value={short(owner)} mono />

@@ -69,8 +69,9 @@ before you assess or change any of that work.
   transaction hashes. The owner keeps the hashes of what was tried with real
   money: never write them here, nor the owner's addresses. Design records are in
   `docs/adr/`.
-- `frontend/mobile/`: the Expo app. Its newest work lands on the
-  `integration/release-next` branch, not `main`.
+- `frontend/mobile/`: the Android app (Expo). `frontend/mobile/README.md` is its
+  guide. `frontend/mobile/shared` holds copies of the web wallet's code: change
+  the web wallet, then run `node scripts/copy-shared.mjs` in `frontend/mobile/`.
 
 The repository has no npm workspaces: run npm inside each package's folder.
 
@@ -90,6 +91,9 @@ run".
 ## Check your work
 
 - Web wallet: `npm run typecheck` and `npm test` in `frontend/wallet/`.
+- Android app: `npm run typecheck`, `npm run lint` and `npm test` in
+  `frontend/mobile/`. One of its tests fails while the shared copies differ from
+  the web wallet.
 - Contracts: `cargo test` in `contracts-defi/`, `stellar contract build &&
   cargo test` in `contracts-v2/` (its tests load the built wasm), and
   `cargo test --workspace` in `contracts/`.
@@ -104,8 +108,8 @@ run".
 - The v2 contracts on testnet: `npm run v2:e2e` in `sdk/`, with the contract
   ids listed in README.md. Its report ends in `OK`.
 
-CI tests the web wallet, the v1 contracts and the DeFi contracts. Run the
-`contracts-v2` tests yourself.
+CI tests the web wallet, the Android app, the v1 contracts and the DeFi
+contracts. Run the `contracts-v2` tests yourself.
 
 ## Rules
 

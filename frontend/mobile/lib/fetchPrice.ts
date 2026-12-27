@@ -9,7 +9,8 @@
  * `null`, and callers surface the balance without a fiat value.
  */
 
-import { isRegisteredIssuer, stellarAssetTypeForCode } from './assets';
+import { isRegisteredIssuer, stellarAssetTypeForCode, verifiedAsset } from './assets';
+import { getNetworkName } from './network';
 
 const LENS_BASE_URL =
   process.env['EXPO_PUBLIC_LENS_URL']?.trim() || 'https://lens-ldtu.onrender.com';
@@ -45,23 +46,6 @@ const USDC_ISSUERS = {
 const LENS_API_KEY = process.env['EXPO_PUBLIC_LENS_API_KEY']?.trim() || '';
 
 /**
- * Resolved lazily: `./network` pulls in the Stellar SDK, and importing that at
- * module scope drags it into every test that touches pricing.
- */
-async function activeNetworkName(): Promise<'testnet' | 'mainnet'> {
-  try {
-    const { getNetwork } = await import('./network');
-    return getNetwork().name === 'mainnet' ? 'mainnet' : 'testnet';
-  } catch {
-    return 'testnet';
-  }
-}
-
-async function usdcIssuer(): Promise<string> {
-  return (await activeNetworkName()) === 'mainnet' ? USDC_ISSUERS.mainnet : USDC_ISSUERS.testnet;
-}
-
-/**
  * No hardcoded price fallback.
  *
  * There used to be one — `{ XLM: 0.11 }` — on the reasoning that a plausible
@@ -74,10 +58,9 @@ async function usdcIssuer(): Promise<string> {
  * Callers already handle `null` by showing "no price yet", which is true.
  */
 
+/** Without an issuer it is XLM: `fetchPrice` asks for nothing else that has none. */
 function assetParam(code: string, issuer: string | null | undefined): string {
-  if (code === 'XLM') return 'native';
-  if (!issuer) return code;
-  return `${code}:${issuer}`;
+  return issuer ? `${code}:${issuer}` : 'native';
 }
 
 /**
@@ -112,7 +95,7 @@ async function orderBookPrice(
   const quoteIssuer = USDC_ISSUERS[network];
 
   const selling =
-    code.toUpperCase() === 'XLM' || !issuer
+    !issuer
       ? 'selling_asset_type=native'
       : `selling_asset_type=${stellarAssetTypeForCode(code)}&selling_asset_code=${encodeURIComponent(code)}&selling_asset_issuer=${encodeURIComponent(issuer)}`;
 
@@ -146,9 +129,12 @@ export async function fetchPrice(
   const upper = code.toUpperCase();
   // USDC is the quote asset, so its price against itself is 1 by definition —
   // not an estimate.
-  const network = await activeNetworkName();
+  const network = getNetworkName();
   if (upper === 'USDC' && (!issuer || isRegisteredIssuer('USDC', issuer, network))) return 1.0;
   if (upper === 'USDT0' && (!issuer || isRegisteredIssuer('USDT0', issuer, 'mainnet'))) return 1.0;
+  // Only XLM has no issuer. Whoever makes a coin can also make its price, for which two small offers on
+  // the exchange are enough: with real money only a coin that Veil knows by its issuer has one.
+  if (issuer ? network === 'mainnet' && !verifiedAsset(code, issuer, network) : upper !== 'XLM') return null;
 
   const assetA = assetParam(code, issuer);
   const assetB = `USDC:${USDC_ISSUERS[network]}`;

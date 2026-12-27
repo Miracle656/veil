@@ -72,6 +72,25 @@ describe('checkOldAddress', () => {
     expect(outcome).toEqual({ result: 'not-found' });
   });
 
+  it('does not say no while a question about the passkey is without an answer', async () => {
+    const passkeySecretSeed = jest.fn(async () => Promise.reject(new Error('closed')));
+    const asked = checkOldAddress(Keypair.random().publicKey(), deps({ currentIsPasskeyBuilt: async () => false, passkeySecretSeed }));
+    await expect(asked).rejects.toThrow('closed');
+  });
+
+  it('still asks the other passkey on record, which may be the one', async () => {
+    const seed = Keypair.random().rawSecretKey();
+    const outcome = await checkOldAddress(
+      Keypair.fromRawEd25519Seed(seed).publicKey(),
+      deps({
+        currentIsPasskeyBuilt: async () => false,
+        passkeyIds: async () => [PASSKEY_ID, 'another'],
+        passkeySecretSeed: async (id) => (id === PASSKEY_ID ? Promise.reject(new Error('closed')) : new Uint8Array(seed)),
+      }),
+    );
+    expect(outcome).toMatchObject({ result: 'found', source: 'passkey-secret' });
+  });
+
   it('says there is no wallet when the phone holds none', async () => {
     expect(await checkOldAddress(Keypair.random().publicKey(), deps({ currentSecret: async () => null }))).toEqual({
       result: 'no-wallet',

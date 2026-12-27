@@ -1,3 +1,4 @@
+import { horizonErrorMessage as sharedErrorMessage } from '../../shared/lib/horizonError';
 import { horizonErrorMessage } from '../horizonError';
 import { errorMessage } from '../errorMessage';
 
@@ -52,6 +53,15 @@ describe('horizonErrorMessage', () => {
     expect(horizonErrorMessage(horizonFailure({ transaction: 'tx_failed', operations: ['op_cannot_delete'] }))).toBe(
       'A pool you are in still uses this coin. Take everything out of that pool first, then try again.',
     );
+  });
+
+  // A phone whose clock is wrong meets this every time.
+  it('names the date and time of the phone when a payment came too late', () => {
+    const tooLate = horizonFailure({ transaction: 'tx_too_late' });
+    expect(horizonErrorMessage(tooLate)).toBe(
+      'This transaction expired before it reached the network. Nothing was sent. Try again; if it keeps happening, check that your phone’s date and time are set automatically.',
+    );
+    expect(horizonErrorMessage(tooLate)).toBe(sharedErrorMessage(tooLate));
   });
 
   it('names an unrecognised code rather than inventing a meaning for it', () => {

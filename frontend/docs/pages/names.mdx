@@ -95,9 +95,11 @@ account ("fee-payer", `G…`), which pays Stellar network fees. When you deposit
 or swap USDC, it typically arrives on the fee-payer account.
 
 The registration transaction spends USDC directly from the smart contract
-wallet. The button says what will happen: **Claim for N USDC**, **Top up and
-claim for N USDC**, or **Claim to your fee-payer for N USDC**. When you press
-it, the app evaluates both balances:
+wallet. The button says what will happen: **Claim for N USDC**, or **Top up and
+claim for N USDC**. For a wallet that was made on a phone it says **Claim with
+your spending account for N USDC**, and that account pays: see
+[Who holds the name after purchase](#who-holds-the-name-after-purchase). When you
+press it, the app evaluates both balances:
 
 - If the contract holds enough USDC to pay the quote, registration proceeds
   immediately.

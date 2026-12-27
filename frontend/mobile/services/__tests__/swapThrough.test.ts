@@ -25,6 +25,7 @@ import { say } from '../say';
 import { formatUnits, parseUnits, readSend } from '../send';
 import * as swapping from '../swap';
 import { catchAll } from '../testing/http';
+import { sentTrade } from '../unconfirmed';
 
 const me = Keypair.random();
 const other = Keypair.random().publicKey();
@@ -618,6 +619,23 @@ describe('a swap through a contract', () => {
     moves = [{ status: 404, body: { status: 404 } }, moved({ ...usdc, ...out, amount: '1.0000000' }, { asset_type: 'native', ...back, amount: '8.6123456' })];
     expect(await swapping.swap(price, nothing)).toMatchObject({ is: 'sent', value: units('8.6123456') });
     expect(called).toHaveLength(1);
+  });
+
+  it('stays written down until what came back was read: when the app is closed before that, the next press tells of it', async () => {
+    let meanwhile: ReturnType<typeof sentTrade> = null;
+    const { body } = moved({ asset_type: 'native', ...back, amount: '8.6123456' });
+    moves = [
+      {
+        get status() {
+          meanwhile = sentTrade('mainnet', me.publicKey(), 'swap');
+          return 200;
+        },
+        body,
+      },
+    ];
+    expect(await swapping.swap(await priceOf('USDC', 'XLM', '1'), nothing)).toMatchObject({ is: 'sent', value: units('8.6123456') });
+    expect(meanwhile).toMatchObject({ what: '1 USDC for XLM' });
+    expect(sentTrade('mainnet', me.publicKey(), 'swap')).toBeNull();
   });
 
   it('gave what came to the account of that coin, known by its issuer', async () => {

@@ -6,10 +6,11 @@
  * without any key: what was put in, the note, and what became of it. The links that are
  * still open are read from the ledger, so they are there on another phone too.
  */
-import { Asset, Operation, StrKey, TransactionBuilder, Account } from '@stellar/stellar-sdk';
+import { Asset, Operation, StrKey, TransactionBuilder, Account, type Transaction } from '@stellar/stellar-sdk';
 
 import { FeePayerShort, inXlm } from '../lib/feePayerCheck';
 import { HIGHEST_BID, LEAST_IN_LINK, MOST_IN_LINK, MOST_NOTE, OLD_LINK_START, keptFor, keyInLink, nextSequence, noteProblem, startOf, stepsToMake } from '../lib/moneyLinkRules';
+import { countAsTold } from '../lib/notifiedMovements';
 import { linkCode, linkKey } from '../lib/signer';
 import { SecureKey, deleteSecureItem, readSecureItem } from '../lib/storage';
 import { amountUnits, contentOf, linkKey as linkKeyOf, linkUrl, makeTx, sequenceOf, signLink, takeTx, type LinkAccount } from '../shared/lib/moneyLink';
@@ -391,6 +392,8 @@ export interface CameBack {
   left?: bigint;
 }
 export const TAKEN_FIRST = 'Somebody took it just before you.';
+/** Hears of a transaction that brings the person's own money back, just before it is sent: the phone does not tell of it as a payment. */
+export const ownComesBack = (tx: Transaction): void => void countAsTold(tx.hash().toString('hex'));
 
 /** Empties an open link into the spending account that made it, with the spending key alone. */
 export function takeBack(ticket: Ticket, row: Pick<LinkRow, 'address' | 'number'>, told: Told<CameBack>): Promise<Ended<CameBack>> {
@@ -406,7 +409,10 @@ export function takeBack(ticket: Ticket, row: Pick<LinkRow, 'address' | 'number'
     build(bidOn(network), 0);
     await requirePasskey();
     try {
-      const hash = await sendLink(network, (fee, until) => signLink(build(fee, until), null, spending), (tx, until) => change(network, account, row.address, { is: 'going-back', back: { hash: tx.hash().toString('hex'), until } }));
+      const hash = await sendLink(network, (fee, until) => signLink(build(fee, until), null, spending), (tx, until) => {
+        change(network, account, row.address, { is: 'going-back', back: { hash: tx.hash().toString('hex'), until } });
+        ownComesBack(tx);
+      });
       change(network, account, row.address, { is: 'back' });
       return { hash, value: { coin: inIt.coin ? 'USDC' : 'XLM', amount: inIt.coin?.amount ?? inIt.xlm, xlm: inIt.coin ? inIt.xlm : 0n } };
     } catch (error) {
@@ -437,7 +443,7 @@ const balanceNow = async (network: VeilNetworkName, account: string, id: string)
   return link;
 };
 /** One transaction of the spending account itself. `needs`: the XLM that goes out or is kept aside with it, besides the fee. */
-async function sendOwn(ticket: Ticket, planOf: (mine: LinkAccount) => { needs: bigint; ops: ReturnType<typeof Operation.payment>[] }): Promise<string> {
+async function sendOwn(ticket: Ticket, planOf: (mine: LinkAccount) => { needs: bigint; ops: ReturnType<typeof Operation.payment>[] }, onSending?: (tx: Transaction) => void): Promise<string> {
   const { network, account } = ticket;
   const mine = await accountNow(network, account);
   if (!mine) throw new Error('Your spending account is not open yet. Put some XLM into it first.');
@@ -452,7 +458,7 @@ async function sendOwn(ticket: Ticket, planOf: (mine: LinkAccount) => { needs: b
     const tx = builder.setTimebounds(0, until).build();
     tx.sign(getFeePayerKeypair());
     return tx;
-  });
+  }, onSending);
 }
 
 /** Opens the account of an older link's key with 3.5 XLM, so that somebody without a wallet can take it too. */
@@ -471,7 +477,7 @@ export function claimOldBack(ticket: Ticket, row: Pick<OldLinkRow, 'id' | 'xlm'>
     const { asset, amount } = await balanceNow(ticket.network, ticket.account, row.id);
     const has = (mine: LinkAccount) => asset.isNative() || mine.balances.some((line) => line.asset_code === asset.getCode() && line.asset_issuer === asset.getIssuer());
     const claim = Operation.claimClaimableBalance({ balanceId: row.id });
-    const hash = await sendOwn(ticket, (mine) => (has(mine) ? { needs: 0n, ops: [claim] } : { needs: RESERVE, ops: [Operation.changeTrust({ asset }), claim] }));
+    const hash = await sendOwn(ticket, (mine) => (has(mine) ? { needs: 0n, ops: [claim] } : { needs: RESERVE, ops: [Operation.changeTrust({ asset }), claim] }), ownComesBack);
     return { hash, value: { coin: asset.isNative() ? 'XLM' : 'USDC', amount, xlm: 0n, left: row.xlm } };
   });
 }

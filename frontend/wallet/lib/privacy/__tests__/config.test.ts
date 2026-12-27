@@ -82,11 +82,10 @@ describe('per-network SPP config', () => {
   /**
    * These assert the SHAPE of the pinned config, never its values.
    *
-   * SPP redeploys testnet often — three times since August, most recently for a
-   * change to the sparse Merkle tree depth — and every address changes when it
-   * does. A test that re-types the addresses only ever says "config.ts contains
-   * what config.ts contains", and it turns each redeploy into a three-file edit
-   * where one of the three is busywork.
+   * SPP redeploys testnet often, and every address changes when it does. A test
+   * that re-types the addresses only ever says "config.ts contains what
+   * config.ts contains", and it turns each redeploy into a three-file edit where
+   * one of the three is busywork.
    *
    * The values are verified where they can actually be wrong: `drift.live.test.ts`
    * compares them against Nethermind's own deployments.json. What is worth
@@ -139,8 +138,13 @@ describe('per-network SPP config', () => {
       expect(StrKey.isValidContract(pool.tokenContractId)).toBe(true)
       expect(pool.policyFlags.length).toBeGreaterThan(0)
       expect(pool.deploymentLedger).toBeGreaterThan(0)
-      expect(pool.assetKind).toBe('native')
+      // Every pool but XLM's says which coin it holds.
+      expect(!!pool.assetCode).toBe(pool.assetKind !== 'native')
     }
+
+    // The client opens the first one, for XLM that nobody else can look into.
+    expect(pools[0]).toMatchObject({ assetKind: 'native' })
+    expect(pools[0]!.gvkMode).toBeUndefined()
 
     // A duplicated id would silently halve the pools on offer.
     expect(new Set(pools.map((pool) => pool.id)).size).toBe(pools.length)

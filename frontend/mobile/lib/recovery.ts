@@ -18,6 +18,7 @@ import * as Crypto from 'expo-crypto';
 // ceremony throws a clear error only when actually invoked.
 import type * as PasskeysModule from 'react-native-passkeys';
 import { checkFee } from '../shared/lib/fees';
+import { LOOK_LIMIT_MS, SEND_LIMIT_MS, sequenceUsed, withTimeLimit } from '../shared/lib/txUnconfirmed';
 import { inclusionFee } from './fees';
 import { getNetwork, type VeilNetwork, type VeilNetworkName } from './network';
 import { getRelyingPartyId } from './relyingParty';
@@ -589,20 +590,22 @@ export async function submitRecoveryTransaction(
   const server = new SorobanRpc.Server(network.rpcUrl);
   const tx = TransactionBuilder.fromXDR(signedXdr, network.networkPassphrase);
 
-  const sent = await server.sendTransaction(tx);
-  if (sent.status === 'ERROR') {
+  // Without an answer, or when its number is used, its hash says what became of it.
+  const sent = await withTimeLimit(server.sendTransaction(tx), SEND_LIMIT_MS).catch(() => null);
+  if (sent?.status === 'ERROR' && !sequenceUsed(sent)) {
     throw new Error(
       rejectionFromResult(sent.errorResult)
     );
   }
 
+  const hash = tx.hash().toString('hex');
   for (let attempt = 0; attempt < 30; attempt += 1) {
-    const result = await server.getTransaction(sent.hash);
-    if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
+    const result = await withTimeLimit(server.getTransaction(hash), LOOK_LIMIT_MS).catch(() => null);
+    if (result && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
       if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
         throw new Error(`Transaction failed on-chain: ${result.status}`);
       }
-      return { hash: sent.hash, closedAt: result.createdAt ?? null };
+      return { hash, closedAt: result.createdAt ?? null };
     }
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }

@@ -12,8 +12,12 @@
  * only timeout that counts.
  */
 
+import { readFileSync } from 'fs'
+import { join } from 'path'
+
 import {
   PASSKEY_CANCELLED_MESSAGE,
+  PASSKEY_NO_CREDENTIAL_MESSAGE,
   PasskeyCeremonyError,
   classifyPasskeyError,
   isPasskeyCancellation,
@@ -75,4 +79,10 @@ describe('the ceremony\'s own cancellation is still a cancellation', () => {
     expect(isPasskeyCancellation(error)).toBe(true)
     expect(toPasskeyCeremonyError(error)).toBe(error)
   })
+})
+
+it('names the place in Settings where a passkey is added', () => {
+  const settings = readFileSync(join(__dirname, '../../app/settings/page.tsx'), 'utf8')
+  const name = /add a passkey in Settings, under (\w+),/.exec(PASSKEY_NO_CREDENTIAL_MESSAGE)?.[1]
+  expect(settings).toMatch(new RegExp(`router\\.push\\('/settings/passkeys'\\)[\\s\\S]{0,400}>${name}</p>`))
 })

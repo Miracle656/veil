@@ -31,6 +31,9 @@ export type PasskeyOutcome =
 
 export const PASSKEY_CANCELLED_MESSAGE = 'Passkey cancelled. Nothing was sent.';
 
+/** The phone lost the question (lib/cover.ts). Nobody closed it, so unlike a cancelled one it is said. */
+export const PASSKEY_LOST_MESSAGE = 'The question about your passkey got no answer. Try again.';
+
 export const PASSKEY_REFUSED_MESSAGE =
   "Your device's authenticator refused the passkey check. Make sure a passkey for this wallet is set up on this device, then try again.";
 

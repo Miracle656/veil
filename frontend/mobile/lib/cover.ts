@@ -7,6 +7,9 @@
  * While the app is away, Android itself holds a picture of the cover up
  * (lib/nativeCover.tsx).
  */
+import { AppState } from 'react-native';
+
+import { answerOrLost } from '../../../sdk/src/lostQuestion';
 import { notePhoneAsks } from './nativeCover';
 
 export type Cover = { is: 'off' } | { is: 'away' } | { is: 'locked'; unlocked: () => void };
@@ -75,16 +78,16 @@ export async function whilePhoneAsks<T>(run: () => Promise<T>): Promise<T> {
 
 type Asks = { get: (...input: never[]) => Promise<unknown>; create: (...input: never[]) => Promise<unknown> };
 const covered = new WeakMap<object, object>();
-/** The phone's passkeys, with every question of theirs counted as the phone asking. */
+/**
+ * The phone's passkeys, with every question of theirs counted as the phone asking. One that
+ * Android threw away has the answer null, as when nothing was chosen.
+ */
 export function askingOverTheApp<M extends object>(passkeys: M): M {
   const known = covered.get(passkeys);
   if (known) return known as M;
   const { get, create } = passkeys as unknown as Asks;
-  const counted = {
-    ...passkeys,
-    get: (...input: never[]) => whilePhoneAsks(() => get(...input)),
-    create: (...input: never[]) => whilePhoneAsks(() => create(...input)),
-  };
+  const counting = (ask: Asks['get']) => (...input: never[]) => whilePhoneAsks(() => answerOrLost(ask(...input), AppState));
+  const counted = { ...passkeys, get: counting(get), create: counting(create) };
   covered.set(passkeys, counted);
   return counted as M;
 }

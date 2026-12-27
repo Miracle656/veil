@@ -54,7 +54,7 @@ export type OldAddressDeps = {
   retiredSecrets: () => Promise<string[]>;
   /** Whether the address in use was itself built from the passkey's secret output. */
   currentIsPasskeyBuilt: () => Promise<boolean>;
-  /** One passkey prompt. Null when unsupported, closed or failed. */
+  /** One passkey prompt. Null when unsupported or failed, an error when it was closed or lost. */
   passkeySecretSeed: (passkeyId: string) => Promise<Uint8Array | null>;
 };
 
@@ -71,6 +71,7 @@ const defaultDeps: OldAddressDeps = {
   currentIsPasskeyBuilt: async () => (await getFeePayerInfo().catch(() => null))?.source === 'prf',
   passkeySecretSeed: async (passkeyId) => {
     const evaluated = await evaluatePrf(passkeyId, FEE_PAYER_PRF_SALT);
+    if (evaluated.outcome === 'cancelled') throw new Error('The question about the passkey got no answer.');
     return evaluated.outcome === 'ok' && evaluated.output && evaluated.output.length >= 32
       ? evaluated.output.subarray(0, 32)
       : null;
@@ -115,14 +116,20 @@ export async function checkOldAddress(input: string, deps: OldAddressDeps = defa
   // use is already that one it cannot also be the old one, so the prompt is
   // skipped.
   if (!(await deps.currentIsPasskeyBuilt())) {
+    let unanswered: unknown = null;
     for (const id of ids) {
-      const seed = await deps.passkeySecretSeed(id).catch(() => null);
+      const seed = await deps.passkeySecretSeed(id).catch((why: unknown) => {
+        unanswered = why;
+        return null;
+      });
       if (!seed) continue;
       const derived = Keypair.fromRawEd25519Seed(Buffer.from(seed));
       if (derived.publicKey() === address) {
         return { result: 'found', address, secret: derived.secret(), source: 'passkey-secret' };
       }
     }
+    // Not answered is not "no": the check then says that it could not finish.
+    if (unanswered) throw unanswered;
   }
 
   return { result: 'not-found' };

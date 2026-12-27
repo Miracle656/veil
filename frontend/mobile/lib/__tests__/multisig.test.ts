@@ -23,7 +23,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
-import { Account, Keypair, SorobanDataBuilder, rpc as SorobanRpc, xdr } from '@stellar/stellar-sdk';
+import { Account, Address, Keypair, SorobanDataBuilder, nativeToScVal, rpc as SorobanRpc, xdr, type Operation, type Transaction } from '@stellar/stellar-sdk';
 
 import {
   approvalBlocker,
@@ -222,12 +222,34 @@ describe('approvalBlocker', () => {
     expect(approvalBlocker(decisive, poor, OWNER_B)).toMatch(/does not hold enough XLM/);
   });
 
+  it('leaves the deciding approval to its owner when nobody knows what the wallet holds', () => {
+    expect(approvalBlocker(proposal({ approvals: [OWNER_A] }), multisig({ balance: null }), OWNER_B)).toBeNull();
+  });
+
   it('allows a non-deciding approval even when the balance is short', () => {
     // The transfer is not attempted yet, and funds can arrive before it is.
     const early = proposal({ amount: 500n * STROOPS_PER_XLM });
     const poor = multisig({ threshold: 3, balance: 100n * STROOPS_PER_XLM });
 
     expect(approvalBlocker(early, poor, OWNER_A)).toBeNull();
+  });
+});
+
+describe('fetchMultisigDetails', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('gives the owners also when what the wallet holds could not be read, and then no sum', async () => {
+    let answers = true;
+    jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockImplementation(async (tx) => {
+      const asked = ((tx as Transaction).operations[0] as Operation.InvokeHostFunction).func.invokeContract().functionName().toString();
+      if (asked === 'balance' && !answers) throw new Error('Request failed with status code 429');
+      const said = asked === 'get_owners' ? nativeToScVal([new Address(OWNER_A), new Address(OWNER_B)]) : asked === 'balance' ? nativeToScVal(500_000_000n, { type: 'i128' }) : nativeToScVal(2, { type: 'u32' });
+      return SorobanRpc.parseRawSimulation({ id: '1', latestLedger: 1, events: [], transactionData: new SorobanDataBuilder().build().toXDR('base64'), minResourceFee: '1', results: [{ auth: [], xdr: said.toXDR('base64') }] } as never);
+    });
+    const there = { contractId: CONTRACT, owners: [OWNER_A, OWNER_B], threshold: 2 };
+    expect(await fetchMultisigDetails(CONTRACT)).toEqual({ ...there, balance: 500_000_000n });
+    answers = false;
+    expect(await fetchMultisigDetails(CONTRACT)).toEqual({ ...there, balance: null });
   });
 });
 
@@ -259,5 +281,23 @@ describe('what the page shows when the network does not take it', () => {
   ])('%s', async (_what, there, ask, words) => {
     there();
     await expect(ask()).rejects.toThrow(words);
+  });
+
+  it.each([
+    ['no answer comes', () => Promise.reject(new TypeError('Network request failed'))],
+    ['its number is used, which it may have done itself', async () => ({ status: 'ERROR', errorResult: new xdr.TransactionResult({ feeCharged: xdr.Int64.fromString('0'), result: xdr.TransactionResultResult.txBadSeq(), ext: new xdr.TransactionResultExt(0) }) })],
+  ])('one that was sent is looked up when %s, and again when a look gets no answer', async (_when, answer) => {
+    const sent = jest.spyOn(rpc, 'sendTransaction').mockImplementation(answer as never);
+    const look = jest.spyOn(rpc, 'getTransaction').mockRejectedValueOnce(new TypeError('Network request failed')).mockResolvedValue({ status: 'SUCCESS' } as never);
+    const hash = await approve();
+    expect(hash).toBe(sent.mock.calls[0][0].hash().toString('hex'));
+    expect(look.mock.calls).toEqual([[hash], [hash]]);
+  });
+
+  it('a look that never gets an answer ends, and it is looked up again', async () => {
+    jest.spyOn(rpc, 'sendTransaction').mockResolvedValue({ status: 'PENDING' } as never);
+    const look = jest.spyOn(rpc, 'getTransaction').mockReturnValueOnce(new Promise<never>(() => {})).mockResolvedValue({ status: 'SUCCESS' } as never);
+    const hash = await approve();
+    expect(look.mock.calls).toEqual([[hash], [hash]]);
   });
 });

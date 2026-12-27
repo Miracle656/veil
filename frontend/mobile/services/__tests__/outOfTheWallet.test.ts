@@ -30,17 +30,20 @@ jest.mock('../../lib/platformFee', () => ({ fetchPlatformFee: async () => mockVe
 jest.mock('../home', () => ({ readPrices: async () => ({}) }));
 
 import { enableUsdc } from '../../lib/enableUsdc';
+import { clearFederationCache } from '../../lib/federation';
 import { NETWORKS, clearNetworkOverride, hydrateNetwork, setNetwork } from '../../lib/network';
 import type { PlatformFee } from '../../lib/platformFee';
 import { FIRST_SPEND_LIMITATION_MESSAGE as LINKS } from '../../lib/platformLimitation';
 import { previewSpendFee, spendAsset } from '../../lib/spendAsset';
 import { setPasskeyPublicKey, setSignerSecret, setWalletAddress } from '../../lib/walletStore';
+import { rememberPaid, settlePaid } from '../../shared/lib/depositsPaid';
+import { deviceStore } from '../../shared/lib/deviceStore';
 import { getUsdcIssuer } from '../../shared/lib/network';
 import { formatUnits, parseUnits } from '../../shared/lib/yield/units';
 import type { Doing } from '../act';
 import { turnUsdcOn } from '../crossChain';
 import { moveFromWallet, readMoney, type Coin } from '../money';
-import { quoteSend, readSend, send, toMove, type Memo } from '../send';
+import { quoteSend, readSend, readTo, send, toMove, type Memo, type SendQuote, type To } from '../send';
 import { catchAll, type Asked } from '../testing/http';
 
 const OFFER = 100_000n;
@@ -53,6 +56,7 @@ const XLM = Asset.native().contractId(Networks.PUBLIC);
 const me = Keypair.random();
 const shop = Keypair.random().publicKey();
 const veil = Keypair.random().publicKey();
+const contract = StrKey.encodeContract(Buffer.alloc(32, 5));
 /** A point that a passkey could have made: only its address matters here. */
 const passkey = new Uint8Array(65).fill(9);
 passkey[0] = 4;
@@ -74,8 +78,14 @@ let silentIn: number;
 /** Whether the spending account is on the ledger. */
 let open: boolean;
 let steps: string[];
-/** What was offered, in units, for each transaction that came to Horizon. */
+/** What was offered, in units, for each transaction that came to Horizon, and the memo it had. */
 let offered: string[];
+let memos: string[];
+/** What the name server of bank.example says of any name. */
+let named: object;
+/** What Horizon says of the shop that is paid, and the RPC of the contract that is. */
+let shopIs: 'there' | 'not there' | 'silent' | 'in need of a memo';
+let contractIs: 'there' | 'not there' | 'silent';
 
 const units = (text: string) => parseUnits(text)!;
 const free = (of = now) => of.xlm - BigInt(2 + of.entries) * KEPT_EACH;
@@ -124,18 +134,22 @@ function answer({ method, url, body }: Asked) {
     const [key] = params.keys.map((one) => xdr.LedgerKey.fromXDR(one, 'base64').contractData());
     // The wallet itself, or what a coin's contract has noted for it.
     const instance = key.key().switch().name === 'scvLedgerKeyContractInstance';
-    if (instance && !answers.made) return json({}, 503);
-    const coin = scValToNative(xdr.ScVal.scvAddress(key.contract())) === XLM ? 'XLM' : 'USDC';
+    const of = scValToNative(xdr.ScVal.scvAddress(key.contract()));
+    if (instance && (of === contract ? contractIs === 'silent' : !answers.made)) return json({}, 503);
+    const coin = of === XLM ? 'XLM' : 'USDC';
     const val = instance ? xdr.ScVal.scvVoid() : nativeToScVal({ amount: now.wallet[coin], authorized: true, clawback: false }, { type: { amount: ['symbol', 'i128'], authorized: ['symbol', null], clawback: ['symbol', null] } });
     const entry = xdr.LedgerEntryData.contractData(new xdr.ContractDataEntry({ ext: new xdr.ExtensionPoint(0), contract: key.contract(), key: key.key(), durability: key.durability(), val }));
-    const there = !instance || now.made ? [{ key: params.keys[0], xdr: entry.toXDR('base64'), lastModifiedLedgerSeq: 1, liveUntilLedgerSeq: 100 }] : [];
+    const there = !instance || (of === contract ? contractIs === 'there' : now.made) ? [{ key: params.keys[0], xdr: entry.toXDR('base64'), lastModifiedLedgerSeq: 1, liveUntilLedgerSeq: 100 }] : [];
     return json({ jsonrpc: '2.0', id: 1, result: { entries: there, latestLedger: 2 } });
   }
+  if (url === 'https://bank.example/.well-known/stellar.toml') return { status: 200, body: 'FEDERATION_SERVER="https://bank.example/names"' };
+  if (url.startsWith('https://bank.example/names?')) return json(named);
   if (!answers.horizon || unheard-- > 0) return json({ title: 'Service Unavailable', status: 503 }, 503);
   if (method === 'POST') {
     const tx = new Transaction(new URLSearchParams(body!).get('tx')!, Networks.PUBLIC);
     const no = (transaction: string, operations?: string[]) => json({ title: 'Transaction Failed', status: 400, extras: { result_codes: { transaction, operations } } }, 400);
     offered.push(tx.fee);
+    memos.push(`${tx.memo.type} ${tx.memo.value}`);
     if (BigInt(tx.sequence) !== now.number + 1n) return no('tx_bad_seq');
     if (free() < BigInt(tx.fee)) return no('tx_insufficient_balance');
     let next = { ...now, xlm: now.xlm - CLASSIC_TAKEN * BigInt(tx.operations.length), number: now.number + 1n };
@@ -158,7 +172,9 @@ function answer({ method, url, body }: Asked) {
     return json({ hash: tx.hash().toString('hex'), successful: true });
   }
   if (url.includes('/accounts/')) {
-    if (!open && url.includes(me.publicKey())) return json({ title: 'Resource Missing', status: 404 }, 404);
+    const toShop = url.includes(shop);
+    if (toShop && shopIs === 'silent') return json({}, 503);
+    if (toShop ? shopIs === 'not there' : !open && url.includes(me.publicKey())) return json({ title: 'Resource Missing', status: 404 }, 404);
     if (behind > 0) behind -= 1;
     else seen = now;
     const { xlm, entries, forOthers, usdc, number } = url.includes(me.publicKey()) ? seen : { ...seen, xlm: units('9'), entries: 1, forOthers: 0, usdc: 0n };
@@ -170,7 +186,7 @@ function answer({ method, url, body }: Asked) {
       subentry_count: entries - forOthers,
       num_sponsoring: forOthers,
       num_sponsored: 0,
-      data_attr: {},
+      data_attr: toShop && shopIs === 'in need of a memo' ? { 'config.memo_required': 'MQ==' } : {},
       balances: [
         ...(usdc === null ? [] : [{ asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: issuer, balance: formatUnits(usdc), limit: '922337203685.4775807', selling_liabilities: '0.0000000' }]),
         { asset_type: 'native', balance: formatUnits(xlm), selling_liabilities: '0.0000000' },
@@ -181,11 +197,16 @@ function answer({ method, url, body }: Asked) {
   return json({ _embedded: { records: [{ closed_at: new Date().toISOString(), sequence: 9 }] } });
 }
 
+/** The payments that this phone knows of are kept beside AsyncStorage. */
+const forget = () => deviceStore.keys().forEach((key) => deviceStore.remove(key));
+
 beforeEach(async () => {
   mockSecure.clear();
   await AsyncStorage.clear();
+  forget();
   await hydrateNetwork();
   await setNetwork('mainnet');
+  clearFederationCache();
   issuer = getUsdcIssuer();
   wallet = computeWalletAddress(NETWORKS.mainnet.factoryContractId, passkey, NETWORKS.mainnet.networkPassphrase);
   await setSignerSecret(me.secret());
@@ -193,6 +214,8 @@ beforeEach(async () => {
   await setPasskeyPublicKey(Buffer.from(passkey).toString('hex'));
   asks = { making: 847_674n, moving: 118_624n, toContract: 549_652n };
   answers = { made: true, horizon: true };
+  shopIs = 'there';
+  contractIs = 'there';
   silentIn = 0;
   open = true;
   behind = 0;
@@ -201,6 +224,7 @@ beforeEach(async () => {
   unheard = 0;
   steps = [];
   offered = [];
+  memos = [];
   mockVeilFee = null;
   jest.spyOn(global, 'setTimeout').mockImplementation(soon);
   mockPrompt.mockClear();
@@ -518,8 +542,7 @@ describe('an order that is paid', () => {
 });
 
 describe('Send', () => {
-  const contract = StrKey.encodeContract(Buffer.alloc(32, 5));
-  const to = (address: string) => ({ address, kind: address === contract ? ('contract' as const) : ('account' as const), name: null, request: null, behind: null });
+  const to = (address: string) => ({ address, kind: address.startsWith('C') ? ('contract' as const) : ('account' as const), name: null, request: null, behind: null });
   /** Looks at what there is and checks the payment, as the page does. */
   async function check(coin: Coin, typed: string, address = shop, memo: Memo | null = null) {
     const there = (await readSend())!;
@@ -536,6 +559,104 @@ describe('Send', () => {
     expect(why(await send(quoted.quote, deploy, () => {}))).toBe('sent');
     return [quoted.quote.fee, ...steps];
   }
+
+  it('to a name whose server says which memo to use, the check has that memo and the spending account signs it', async () => {
+    holds('20');
+    now.wallet.XLM = units('40');
+    named = { stellar_address: 'ada*bank.example', account_id: shop, memo_type: 'id', memo: '123456' };
+    const read = (await readTo('ada*bank.example')) as Extract<To, { is: 'ready' }>;
+    const there = (await readSend())!;
+    const quoted = (await quoteSend({ now: there, coin: there.coins[0], typed: '5', to: read.to, memo: read.asked.memo })) as { ok: true; quote: SendQuote };
+    expect(quoted).toMatchObject({ ok: true, quote: { from: 'spending', memo: { text: '123456', type: 'id' } } });
+    expect(why(await send(quoted.quote, deploy, () => {}))).toBe('sent');
+    expect([steps, memos]).toEqual([['5 XLM paid'], ['id 123456']]);
+  });
+
+  it.each(['wallet', 'spending'] as const)('looks at the account that is paid before anything is signed (out of: %s)', async (from) => {
+    holds('20');
+    if (from === 'wallet') now.wallet.XLM = units('40');
+    const said = async () => (await check('XLM', '5')).quoted;
+    expect(await said()).toMatchObject({ ok: true, quote: { from, note: null } });
+    shopIs = 'in need of a memo';
+    expect(await said()).toEqual({ ok: false, memo: true, why: 'This address needs a memo. Whoever gave you the address has given you one too.' });
+    shopIs = 'silent';
+    expect(await said()).toEqual({ ok: false, why: 'Stellar did not answer when Veil checked the address, so nothing was sent. Try again in a moment.' });
+    shopIs = 'not there';
+    expect(await said()).toMatchObject({ ok: true, quote: { from: 'spending', opens: true, note: 'This account is not on Stellar yet. Your payment opens it.' } });
+  });
+
+  it('never pays the contract of a coin, whoever gives it', async () => {
+    for (const [code, its] of [['XLM', XLM], ['USDC', new Asset('USDC', issuer).contractId(Networks.PUBLIC)]]) {
+      expect(await readTo(its)).toEqual({ is: 'no', why: `This is the address of the coin ${code} itself, not of a wallet. What is sent there is lost.` });
+    }
+    named = { stellar_address: 'coin*bank.example', account_id: XLM };
+    expect(await readTo('coin*bank.example')).toEqual({ is: 'no', why: 'coin*bank.example does not point to an address that can be paid.' });
+    expect(await readTo(contract)).toMatchObject({ is: 'ready', to: { kind: 'contract' } });
+  });
+
+  it('says that nobody has set up a wallet at a contract’s address, beside all else there is to know, and only when the network says so', async () => {
+    const nobody = 'Nobody has set up a wallet at this address on Stellar yet. If it was made for test money, what you send is lost. Ask whoever gave it to you first.';
+    const links = 'This first payment links your wallet to this app for good. The website can then no longer move what is in the wallet.';
+    const earlier = 'Your payment of 5 XLM to this address a moment ago went through. This is another one.';
+    const cases = [
+      ['not there', 0n, false, 'spending', nobody],
+      ['not there', units('40'), true, 'wallet', nobody],
+      ['not there', units('40'), false, 'wallet', `${nobody} ${links}`],
+      ['not there', units('40'), false, 'wallet', `${earlier} ${nobody} ${links}`],
+      ['silent', units('40'), false, 'wallet', links],
+      ['silent', units('40'), true, 'wallet', null],
+      ['there', units('40'), true, 'wallet', null],
+    ] as const;
+    for (const [is, inWallet, made, from, note] of cases) {
+      await AsyncStorage.clear();
+      forget();
+      if (note?.includes(earlier)) {
+        rememberPaid({ network: 'mainnet', address: contract, asset: 'XLM', amount: units('5'), hash: 'ab'.repeat(32), until: Math.floor(Date.now() / 1000) + 30 });
+        settlePaid('ab'.repeat(32), 'landed');
+      }
+      holds('20', { made });
+      now.wallet.XLM = inWallet;
+      contractIs = is;
+      expect((await check('XLM', '5', contract)).quoted).toMatchObject({ ok: true, quote: { from, note } });
+    }
+    // The same when a link brings the address and the sum.
+    contractIs = 'not there';
+    now.wallet.XLM = 0n;
+    const read = (await readTo(`web+stellar:pay?destination=${contract}&amount=5`)) as Extract<To, { is: 'ready' }>;
+    const there = (await readSend())!;
+    expect(await quoteSend({ now: there, coin: there.coins[0], typed: read.asked.amount!, to: read.to, memo: read.asked.memo })).toMatchObject({ ok: true, quote: { amount: units('5'), note: nobody } });
+  });
+
+  it('to one’s own wallet the spending account pays, whatever is in the wallet, and all of it is kept', async () => {
+    const note = 'This is your own wallet. The money moves there from your spending account, and only the network fee is spent.';
+    for (const [inWallet, made] of [[units('10'), true], [units('10'), false], [units('1'), true], [0n, false]] as const) {
+      holds('50', { usdc: units('8'), made });
+      now.wallet = { XLM: inWallet, USDC: inWallet };
+      expect((await check('XLM', '3', wallet)).quoted).toMatchObject({ ok: true, quote: { from: 'spending', keeps: now.xlm + inWallet, note } });
+      expect((await check('USDC', '3', wallet)).quoted).toMatchObject({ ok: true, quote: { from: 'spending', keeps: units('8') + inWallet, note } });
+    }
+    named = { stellar_address: 'me*bank.example', account_id: wallet };
+    const read = (await readTo('me*bank.example')) as Extract<To, { is: 'ready' }>;
+    const there = (await readSend())!;
+    expect(await quoteSend({ now: there, coin: there.coins[0], typed: '3', to: read.to, memo: null })).toMatchObject({ ok: true, quote: { from: 'spending', note } });
+  });
+
+  it('nothing is moved out of the wallet in order to go back into it', async () => {
+    holds('5', { usdc: units('5') });
+    now.wallet = { XLM: units('10'), USDC: units('10') };
+    for (const coin of ['XLM', 'USDC'] as const) expect((await check(coin, '12', wallet)).quoted).toEqual({ ok: false, why: 'That is more than you can send.' });
+  });
+
+  it('to one’s own spending address all of it is kept too', async () => {
+    holds('50');
+    now.wallet.XLM = units('10');
+    const note = 'This address is your own. The money goes out and comes straight back, so only the network fee is spent.';
+    for (const amount of ['3', '20']) expect((await check('XLM', amount, me.publicKey())).quoted).toMatchObject({ ok: true, quote: { keeps: now.xlm + units('10'), note } });
+    // Out of a wallet that was never used, also what that does.
+    await AsyncStorage.clear();
+    now.made = false;
+    expect((await check('XLM', '3', me.publicKey())).quoted).toMatchObject({ ok: true, quote: { from: 'wallet', note: expect.stringMatching(/^This address is your own\..* This first payment links your wallet/) } });
+  });
 
   it('says no in the check, before the passkey, when the XLM for all of a first payment is not free', async () => {
     for (const [address, needs] of [[shop, '0.15'], [contract, '0.2']] as const) {
@@ -588,6 +709,27 @@ describe('Send', () => {
       now.wallet.USDC = units('5');
       expect([(await readSend())!.unmade, (await readMoney())!.unmade]).toEqual([!made, !made]);
     }
+  });
+
+  it('knows whether the spending account is open, also of one with no XLM for which somebody else keeps the reserve', async () => {
+    holds('1');
+    now = { ...now, xlm: 0n };
+    expect(await readSend()).toMatchObject({ unopened: false, coins: [{ code: 'XLM', account: 0n }] });
+    open = false;
+    expect(await readSend()).toMatchObject({ unopened: true, coins: [{ code: 'XLM', account: 0n }] });
+  });
+
+  it('a coin whose sum in the wallet could not be read stays in the list', async () => {
+    holds('3');
+    const list = async () => {
+      const { coins, walletRead } = (await readSend())!;
+      return [walletRead, ...coins.map(({ code }) => code)];
+    };
+    // Nothing of it is anywhere.
+    expect(await list()).toEqual([true, 'XLM']);
+    // The account is looked at first, and then the wallet for each coin.
+    silentIn = 3;
+    expect(await list()).toEqual([false, 'XLM', 'USDC']);
   });
 
   it('does not refuse a made wallet with little XLM for an answer that did not come', async () => {

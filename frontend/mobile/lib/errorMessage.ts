@@ -129,7 +129,10 @@ function rawErrorMessage(error: unknown, depth = 0): string {
 
 /** Horizon or the RPC was too busy, down or out of reach. For that the Stellar SDK has its own words, and on a phone often none at all. */
 const noAnswer = (error: unknown): boolean =>
-  error instanceof NetworkError ? !(error instanceof NotFoundError) : error instanceof Error && /^Network Error$|status code (408|429|5\d\d)$/.test(error.message);
+  error instanceof NetworkError ? !(error instanceof NotFoundError) : error instanceof Error && /^Network Error$|^timeout (of \d+ms )?exceeded$|status code (408|429|5\d\d)$/.test(error.message);
+
+/** `fetch` got no answer, or none in time. It does not say who was asked: Veil's own server, or somebody else's. */
+const NOBODY_ANSWERED = 'There was no answer just now. Check your connection, then try again in a moment.';
 
 /**
  * A displayable message for any thrown value, in plain English where the error
@@ -143,6 +146,7 @@ export function errorMessage(error: unknown, depth = 0): string {
   if (depth > 0) return message;
   // An answer without a reason is as good as none.
   if (noAnswer(error) || /^Request failed with status code/.test(message)) return NO_ANSWER_MESSAGE;
+  if (/^Network request (failed|timed out)$/.test(message)) return NOBODY_ANSWERED;
   // What the SDK says of every account that it could not read.
   if (message.startsWith('Account not found: ')) return ACCOUNT_UNREAD_MESSAGE;
   return translateNetworkError(message);

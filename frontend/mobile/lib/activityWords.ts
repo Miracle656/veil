@@ -4,13 +4,13 @@
  * what a payment was for, the row says "Sent" or "Received", and to or from whom.
  */
 import { CCTP_STELLAR } from '../shared/lib/cctp';
-import { PERPS_MARKETS, pairOf } from '../shared/lib/perpsMarkets';
-import { BLEND_FIXED_V2, BLEND_FIXED_V21 } from '../shared/lib/yield/mainnet';
-import { BLEND_LENDING_POOLS_TESTNET, DEFINDEX_USDC_VAULT_TESTNET, SOROSWAP_ROUTER_TESTNET } from '../shared/lib/yield/testnet';
+import { SOROSWAP_ROUTER_TESTNET } from '../shared/lib/yield/testnet';
 import type { TxRecord } from './activityFeed';
+import { UNKNOWN_COIN } from './coinNames';
 import { DUST_AMOUNT_LABEL, isDustRecord } from './dust';
 import { BILL_TITLES, feeForWords, isBill, localPhone, nameOfNetwork, type KeptOrder } from './nairaWords';
 import type { VeilNetworkName } from './network';
+import { OWN_TOOLS } from './ownTools';
 import { isVeilFee } from './platformFee';
 
 /** The names a person's own phone knows. */
@@ -53,19 +53,6 @@ export interface Said {
 /** Stellar's own tap for test money. */
 const FAUCET = 'GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR';
 
-type Tool = { tool: 'Yield' | 'Perps' | 'Other chains'; place: string };
-const TOOLS: Record<VeilNetworkName, ReadonlyMap<string, Tool>> = {
-  testnet: new Map<string, Tool>([
-    ...[...BLEND_LENDING_POOLS_TESTNET, DEFINDEX_USDC_VAULT_TESTNET].map(({ id, name }): [string, Tool] => [id, { tool: 'Yield', place: name }]),
-    ...PERPS_MARKETS.map((market): [string, Tool] => [market.contract, { tool: 'Perps', place: pairOf(market) }]),
-    [CCTP_STELLAR.testnet.forwarder, { tool: 'Other chains', place: 'From another chain' }],
-  ]),
-  mainnet: new Map<string, Tool>([
-    ...[BLEND_FIXED_V21, BLEND_FIXED_V2].map(({ id, name }): [string, Tool] => [id, { tool: 'Yield', place: name }]),
-    [CCTP_STELLAR.mainnet.forwarder, { tool: 'Other chains', place: 'From another chain' }],
-  ]),
-};
-
 /** Dollars and euros have their cents. */
 const WITH_CENTS = /^(USD|EUR|GBP|NGN)/;
 /** "10,000", "4.00", "0.0217": the feed's own rounding, with cents where people expect them. */
@@ -77,11 +64,11 @@ export function amountWords(amount: string, asset: string): string {
 
 const short = (address: string): string => (address.length > 12 ? `${address.slice(0, 4)}…${address.slice(-4)}` : address);
 
-/** What Veil's fee was for: by the order that was paid with it, else by what the same transaction did. */
-function feeAbout(tx: TxRecord, names: Names, order: KeptOrder | undefined): string {
+/** What Veil's fee was for: by the order that was paid with it, else by what the same transaction did. Null when it belongs to nothing, and so is no fee. */
+function feeAbout(tx: TxRecord, names: Names, order: KeptOrder | undefined): string | null {
   if (order) return feeForWords(order);
   if (tx.feeFor === 'swap') return 'For the swap';
-  if (!tx.feeFor) return '';
+  if (!tx.feeFor) return null;
   return names.cashedOutTo.has(tx.feeFor.to) ? 'For the cash-out' : 'For a payment';
 }
 
@@ -96,57 +83,55 @@ const isAddress = (text: string) => /^[GCMW][A-Z2-7]{55,68}$/.test(text);
 
 /**
  * `known`: the name that Veil's directory gives for the other side, when it was looked up.
- * `of`: the coin whose own page this stands on. Of two sums, that coin's is told.
+ * `of`: the coin whose own page this stands on, by its issuer too. Of two sums, that coin's is told.
  */
 export function saysOf(tx: TxRecord, names: Names, network: VeilNetworkName, known?: string | null, of?: string): Said {
-  const { counterparty, asset } = tx;
+  const { counterparty } = tx;
+  // The indexer names a coin that nobody knows by a piece of its contract too. Beside a sum there is no room for that.
+  const asset = tx.asset.startsWith(UNKNOWN_COIN) ? UNKNOWN_COIN : tx.asset;
   const received = tx.type === 'received';
   const dust = isDustRecord(tx);
   const amount = dust ? DUST_AMOUNT_LABEL : amountWords(tx.amount, asset);
-  const sum = dust ? amount : `${received ? '+' : '−'}${amount}`;
-  const base = { sum, unit: asset, gain: received };
   const second = tx.destAmount && tx.destAsset ? { amount: amountWords(tx.destAmount, tx.destAsset), asset: tx.destAsset } : null;
 
-  if (tx.pool) {
-    // The row has the dollars, when one of the two is dollars. Opened, it has both.
-    const first = { amount, asset };
-    const theOther = second && (of ? of === second.asset && of !== asset : WITH_CENTS.test(second.asset) && !WITH_CENTS.test(asset));
-    const [shown, other] = theOther ? [second, first] : [first, second];
-    return {
-      kind: 'DeFi',
-      name: tx.pool === 'in' ? 'Put into a pool' : 'Took out of a pool',
-      about: second ? `${asset} and ${second.asset}` : asset,
-      sum: `${received ? '+' : '−'}${shown.amount}`,
-      unit: shown.asset,
-      gain: received,
-      ...(other && { other: { name: 'And', value: `${other.amount} ${other.asset}` } }),
-    };
-  }
   if (tx.type === 'swapped') {
     const paid = `${amount} ${asset}`;
     if (!second) return { kind: 'Swap', name: 'Swapped', about: paid, sum: `−${amount}`, unit: asset, gain: false };
-    if (of === asset) return { kind: 'Swap', name: 'Swapped', about: `${asset} to ${second.asset}`, sum: `−${amount}`, unit: asset, gain: false, other: { name: 'You got', value: `${second.amount} ${second.asset}` } };
+    if (of && of === tx.coin) return { kind: 'Swap', name: 'Swapped', about: `${asset} to ${second.asset}`, sum: `−${amount}`, unit: asset, gain: false, other: { name: 'You got', value: `${second.amount} ${second.asset}` } };
     return { kind: 'Swap', name: 'Swapped', about: `${asset} to ${second.asset}`, sum: `+${second.amount}`, unit: second.asset, gain: true, other: { name: 'You gave', value: paid } };
   }
 
-  const tool = TOOLS[network].get(counterparty);
-  if (tool) {
-    const name = tool.tool === 'Other chains' ? 'Brought in' : `${received ? 'Took out of' : 'Put into'} ${tool.tool}`;
-    return { kind: 'DeFi', name, about: tool.place, ...base };
-  }
+  // Of a pool the row has the dollars, when one of the two is dollars. Opened, it has both sums, as XLM that went or came with a coin.
+  const first = { amount, asset };
+  const isSecond = second && (of ? of === tx.destCoin && of !== tx.coin : tx.pool && WITH_CENTS.test(second.asset) && !WITH_CENTS.test(asset));
+  const [shown, other] = isSecond ? [second, first] : [first, second];
+  const base = { sum: dust && !isSecond ? amount : `${received ? '+' : '−'}${shown.amount}`, unit: shown.asset, gain: received, ...(other && { other: { name: 'And', value: `${other.amount} ${other.asset}` } }) };
+  if (tx.pool) return { kind: 'DeFi', name: tx.pool === 'in' ? 'Put into a pool' : 'Took out of a pool', about: second ? `${asset} and ${second.asset}` : asset, ...base };
+
+  const tool = OWN_TOOLS[network].get(counterparty);
+  if (tool) return { kind: 'DeFi', name: `${received ? 'Took out of' : 'Put into'} ${tool.tool}`, about: tool.place, ...base };
+  if (counterparty === CCTP_STELLAR[network].forwarder) return { kind: 'DeFi', name: 'Brought in', about: 'From another chain', ...base };
 
   const order = tx.hash ? names.orders.get(tx.hash) : undefined;
-  if (isVeilFee(tx)) return { kind: 'Sent', name: 'Veil’s fee', about: feeAbout(tx, names, order), ...base };
+  if (isVeilFee(tx)) {
+    const about = feeAbout(tx, names, order);
+    return about === null ? { kind: 'Sent', name: 'Paid to Veil', about: 'For a name or a Veil-ian', ...base } : { kind: 'Sent', name: 'Veil’s fee', about, ...base };
+  }
 
   const { wallet, account } = names.own;
   if (counterparty === wallet || counterparty === account) {
-    return { kind: 'Moved', name: 'Moved', about: counterparty === account ? 'To your spending account' : 'To your wallet’s own address', sum: amount, unit: asset, gain: false };
+    // What is told as received left the other side for the other of the two.
+    const toAccount = (counterparty === account) !== received;
+    return { kind: 'Moved', name: 'Moved', about: toAccount ? 'To your spending account' : 'To your wallet’s own address', sum: amount, unit: asset, gain: false };
   }
-  // XLM that went or came with a coin, in the same transaction.
-  const beside = second && { other: { name: 'And', value: `${second.amount} ${second.asset}` } };
-  if (names.links.made.has(counterparty)) return { kind: received ? 'Received' : 'Sent', name: received ? 'Money link taken back' : 'Money link', about: received ? 'It came back to you' : 'To whoever opens it', ...base, ...beside };
-  if (received && names.links.taken.has(counterparty)) return { kind: 'Received', name: 'From a money link', about: 'You opened it', ...base, ...beside };
   const who = isAddress(counterparty) ? { label: received ? ('From' as const) : ('To' as const), address: counterparty } : undefined;
+  if (received && tx.unknown) {
+    // Anybody can make a coin, call it anything and send it. So it does not stand here as money, whoever it is from.
+    const from = names.people.get(counterparty) ?? known ?? (who && short(counterparty));
+    return { kind: 'Received', name: UNKNOWN_COIN, about: from ? `From ${from}` : '', sum: dust ? amount : `+${tx.amount}`, unit: asset === UNKNOWN_COIN ? '' : asset, gain: false, who };
+  }
+  if (names.links.made.has(counterparty)) return { kind: received ? 'Received' : 'Sent', name: received ? 'Money link taken back' : 'Money link', about: received ? 'It came back to you' : 'To whoever opens it', ...base };
+  if (received && names.links.taken.has(counterparty)) return { kind: 'Received', name: 'From a money link', about: 'You opened it', ...base };
   if (received) {
     if (order && !isBill(order) && order.kind === 'buy') return { kind: 'Received', name: 'Bought with naira', about: 'By bank transfer', ...base };
     const label = tx.numbered ? names.numbered.get(tx.numbered) : undefined;
@@ -154,13 +139,13 @@ export function saysOf(tx: TxRecord, names: Names, network: VeilNetworkName, kno
     const person = names.people.get(counterparty) ?? known;
     if (person) return { kind: 'Received', name: `${person} paid you`, about: short(counterparty), ...base, who };
     if (network === 'testnet' && counterparty === FAUCET) return { kind: 'Received', name: 'Received', about: 'From the test faucet', ...base };
-    return { kind: 'Received', name: 'Received', about: who ? `From ${short(counterparty)}` : '', ...base, ...beside, who };
+    return { kind: 'Received', name: 'Received', about: who ? `From ${short(counterparty)}` : '', ...base, who };
   }
   if (order && isBill(order)) return { kind: 'Sent', ...boughtWords(order), ...base };
   if (order || names.cashedOutTo.has(counterparty)) return { kind: 'Sent', name: 'Sent to cash out', about: order && !isBill(order) && order.bankName ? `To ${order.bankName}` : 'For a bank account', ...base };
   const person = names.people.get(counterparty) ?? known;
   if (counterparty === SOROSWAP_ROUTER_TESTNET) return { kind: 'Swap', name: 'Swapped', about: asset, ...base };
-  return { kind: 'Sent', name: person ? `Sent to ${person}` : 'Sent', about: who ? `${person ? '' : 'To '}${short(counterparty)}` : '', ...base, ...beside, who };
+  return { kind: 'Sent', name: person ? `Sent to ${person}` : 'Sent', about: who ? `${person ? '' : 'To '}${short(counterparty)}` : '', ...base, who };
 }
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();

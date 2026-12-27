@@ -12,19 +12,20 @@
 import { Asset, Contract, Horizon, Keypair, Operation, StrKey, TransactionBuilder, nativeToScVal, rpc as SorobanRpc } from '@stellar/stellar-sdk';
 
 import { isFederatedAddress } from '../lib/address';
-import { verifiedAsset } from '../lib/assets';
-import { sendAssetFromContract } from '../lib/contractSpend';
+import { assetCodeForContractId, verifiedAsset } from '../lib/assets';
+import { isWalletDeployed, sendAssetFromContract } from '../lib/contractSpend';
 import { deployWalletIfNeeded, type DeployFn } from '../lib/deployWallet';
 import { XLM_FOR, assertFeePayerCanCoverFee } from '../lib/feePayerCheck';
 import { feeSaid } from '../lib/feeSaid';
 import { lookupName } from '../lib/nameLookup';
 import { buildInTime } from '../lib/networkTime';
+import { countAsTold } from '../lib/notifiedMovements';
 import { FIRST_SPEND_LIMITATION_MESSAGE, WRONG_PLATFORM_ERROR_MESSAGE, fetchContractOrigin, isFirstSpend, isWebOrigin, markFirstSpendCompleted } from '../lib/platformLimitation';
 import { resolveRequestedAsset } from '../lib/requestedAsset';
 import { buildStellarMemo, parseSep7Uri, validateMemo } from '../lib/sep7';
 import { getPasskeyId, getWalletAddress } from '../lib/walletStore';
 import { DEPOSIT_NETWORKS } from '../shared/lib/depositNetworks';
-import { inDoubt, rememberPaid, settlePaid } from '../shared/lib/depositsPaid';
+import { depositsPaidIn, depositsPaidText, inDoubt, rememberPaid, settlePaid, type PaidDeposit } from '../shared/lib/depositsPaid';
 import { asDepositAsset, issuerOf } from '../shared/lib/depositToPay';
 import { checkFee, freeForCall, inclusionFee } from '../shared/lib/fees';
 import { isHorizonNotFound, loadPayingAccount } from '../shared/lib/horizonError';
@@ -33,7 +34,7 @@ import { requirePasskey } from '../shared/lib/passkeyAuth';
 import { getFeePayerKeypair } from '../shared/lib/passkeySigner';
 import { signAndSubmitSorobanXdr } from '../shared/lib/sorobanTx';
 import { cannotTake, type PaidAsset } from '../shared/lib/spendingPayment';
-import { NEEDS_MEMO_MESSAGE, submitClassic } from '../shared/lib/submitClassic';
+import { MEMO_CHECK_FAILED_MESSAGE, NEEDS_MEMO_MESSAGE, submitClassic } from '../shared/lib/submitClassic';
 import { LOOK_LIMIT_MS, UnconfirmedTransactionError, withTimeLimit } from '../shared/lib/txUnconfirmed';
 import { TX_VALID_SECONDS, applyTxDeadline } from '../shared/lib/txValidity';
 import { balanceUnits, freeXlm, type HorizonAccount } from '../shared/lib/yield/spending';
@@ -49,7 +50,7 @@ export { formatUnits, parseUnits };
 export type { PaidAsset };
 
 const UNIT = 10_000_000n;
-const LEAST_TO_OPEN = UNIT;
+export const LEAST_TO_OPEN = UNIT;
 /**
  * In XLM. A payment out of an account to a contract that never held the coin asked for 0.0443
  * on Stellar's mainnet on 26 December 2026. This is that, the 0.01 Veil offers for a place in
@@ -96,6 +97,8 @@ export interface SendNow extends Ticket {
   callRoom: bigint;
   /** Moving something out of the wallet is its first use, which makes its contract. Also when the network did not say. */
   unmade?: boolean;
+  /** The spending account is not on Stellar yet: the first payment opens it, and `LEAST_TO_OPEN` of that stays in it. */
+  unopened?: boolean;
 }
 
 export const coinKey = ({ code, issuer }: PaidAsset): string => (issuer ? `${code}:${issuer}` : code);
@@ -140,11 +143,11 @@ export function readSend(): Promise<SendNow | null> {
           return BigInt(balanceEntry?.amount ?? 0);
         } catch {
           walletRead = false;
-          return 0n;
+          return null;
         }
       }),
     );
-    const some = inWallet.some((units) => units > 0n);
+    const some = inWallet.some((units) => units);
     const origin = some ? await fetchContractOrigin(network.rpcUrl, wallet) : null;
     // Without an answer it counts as not made: what is moved too much is still there.
     const unmade = some && (await isFirstSpend(wallet).catch(() => true));
@@ -158,15 +161,20 @@ export function readSend(): Promise<SendNow | null> {
       walletShut: origin && isWebOrigin(origin) ? WRONG_PLATFORM_ERROR_MESSAGE : null,
       walletRead,
       unmade,
+      unopened: !found,
       fee,
       callRoom: BigInt(Math.ceil(Math.max(freeForCall(), LEAST_CALL_ROOM) * 1e7)),
       lines: turnedOn,
       coins: coins
-        .map((coin, i) => ({ ...coin, name: coin.issuer ? (verifiedAsset(coin.code, coin.issuer, network.name)?.name ?? coin.code) : 'Stellar Lumens', wallet: inWallet[i], usd: worth(coin) }))
-        .filter((coin, i) => i === 0 || coin.account > 0n || coin.wallet > 0n),
+        .map((coin, i) => ({ ...coin, name: coin.issuer ? (verifiedAsset(coin.code, coin.issuer, network.name)?.name ?? coin.code) : 'Stellar Lumens', wallet: inWallet[i] ?? 0n, usd: worth(coin) }))
+        // Without those that are nowhere. What was not read is not known to be nowhere.
+        .filter((coin, i) => i === 0 || coin.account > 0n || inWallet[i] !== 0n),
     };
   });
 }
+
+/** What there is of a coin, for a list of them. Null for one that only the wallet's contract may hold, when that was not read. */
+export const allOf = ({ walletRead }: Pick<SendNow, 'walletRead'>, { account, wallet }: Held): string | null => (walletRead || account + wallet > 0n ? rounded(account + wallet) : null);
 
 /** Where a payment leaves from. */
 export type Source =
@@ -188,15 +196,32 @@ export function sourceOf(now: Pick<SendNow, 'walletShut' | 'unmade'>, coin: Held
 const callRoomFor = ({ network, callRoom }: Pick<SendNow, 'network' | 'callRoom'>, to: Recipient | null): bigint =>
   to?.address.startsWith('W') ? BigInt(Math.ceil(DEPOSIT_NETWORKS[network].room * 1e7)) : to?.kind === 'contract' ? callRoom : 0n;
 
-/** What the spending account can send to `to`: a contract is paid by a call, whose fee needs more room. */
-export function spendable(now: Pick<SendNow, 'network' | 'callRoom'>, coin: Held, to: Recipient | null): bigint {
+/** Whether `to` is the person's own wallet (C…). */
+const isOwnWallet = ({ wallet }: Pick<SendNow, 'wallet'>, to: Recipient | null): boolean => !!wallet && (to?.address === wallet || to?.behind === wallet);
+
+/**
+ * What of `coin` can go to `to`. A contract is paid by a call, whose fee needs more room in the spending account.
+ * And the person's own wallet is paid from there alone: from the wallet to itself nothing would move.
+ */
+export function heldFor(now: Pick<SendNow, 'network' | 'callRoom' | 'wallet'>, coin: Held, to: Recipient | null): Held {
   const room = coin.issuer ? 0n : callRoomFor(now, to);
-  return coin.spending > room ? coin.spending - room : 0n;
+  return { ...coin, spending: coin.spending > room ? coin.spending - room : 0n, wallet: isOwnWallet(now, to) ? 0n : coin.wallet };
 }
 
 /** What can be sent at once, without moving anything first. */
 export const mostOf = (now: Pick<SendNow, 'walletShut'>, coin: Held, alone: boolean): bigint =>
   !alone && !now.walletShut && coin.wallet > coin.spending ? coin.wallet : coin.spending;
+
+/** The XLM that "Max" leaves in the spending account in all, so that the next step still has its fee. */
+const MAX_LEAVES = 1_000_000n;
+
+/** What "Max" and its parts are taken from. A sum that is typed can be all of `mostOf`. */
+export function offered(now: Pick<SendNow, 'network' | 'callRoom' | 'wallet' | 'walletShut' | 'fee'>, coin: Held, to: Recipient | null, alone: boolean): bigint {
+  const held = heldFor(now, coin, to);
+  const rest = coin.spending + now.fee - MAX_LEAVES;
+  if (!coin.issuer && rest < held.spending) held.spending = rest > 0n ? rest : 0n;
+  return mostOf(now, held, alone);
+}
 
 /** What a move takes of the XLM that is moved: the spending account pays for it. */
 const moveTakes = (code: string, unmade?: boolean): bigint => (code === 'XLM' ? XLM_FOR.moving + (unmade ? XLM_FOR.making : 0n) : 0n);
@@ -230,7 +255,7 @@ export interface Recipient {
   behind: string | null;
 }
 
-/** What came with an address in a link or a code. */
+/** What came with an address in a link or a code, or from the server of a name. */
 export interface Asked {
   amount: string | null;
   /** Null: the request names none. */
@@ -274,13 +299,18 @@ export async function readTo(text: string): Promise<To> {
     }
     if (/^web\+stellar:/i.test(typed)) return await readRequest(typed);
     const kind = StrKey.isValidEd25519PublicKey(typed) ? 'account' : StrKey.isValidContract(typed) ? 'contract' : null;
+    const coin = kind === 'contract' ? assetCodeForContractId(typed, (await ready()).name) : null;
+    if (coin) return { is: 'no', why: `This is the address of the coin ${coin} itself, not of a wallet. What is sent there is lost.` };
     if (kind) return { is: 'ready', to: { address: typed, kind, name: null, request: null, behind: null }, asked: nothingAsked };
     if (isFederatedAddress(typed)) {
       const found = await lookupName(typed);
       if (found.status === 'not-found') return { is: 'no', why: `No wallet is registered for ${typed}.` };
       if (found.status !== 'resolved') return { is: 'no', why: `Could not look up ${typed} just now. The name server did not answer.` };
       const behind = await readTo(found.accountId);
-      return behind.is === 'ready' ? { ...behind, to: { ...behind.to, name: typed } } : { is: 'no', why: `${typed} does not point to an address that can be paid.` };
+      if (behind.is !== 'ready') return { is: 'no', why: `${typed} does not point to an address that can be paid.` };
+      const memo = found.memo ? { ...found.memo, type: typeOf(found.memo.type) } : null;
+      if (memoTrouble(memo, behind.to)) return { is: 'no', why: `${typed} asks for a memo that Veil cannot send with a payment. Ask for another address.` };
+      return { ...behind, to: { ...behind.to, name: typed }, asked: { ...behind.asked, memo } };
     }
   } catch (error) {
     return { is: 'no', why: say(error) };
@@ -313,7 +343,7 @@ async function readRequest(uri: string): Promise<To> {
   const elsewhere = named ? await forOtherNetwork(decodeURIComponent(named.replace(/\+/g, ' '))) : null;
   if (elsewhere) return { is: 'no', why: elsewhere };
   const read = await readTo(said.destination);
-  if (read.is !== 'ready') return { is: 'no', why: NOT_RIGHT };
+  if (read.is !== 'ready') return read.is === 'no' ? read : { is: 'no', why: NOT_RIGHT };
   return withAsked(read, { amount: said.amount, code: said.assetCode, issuer: said.assetIssuer, memo: said.memo, memoType: said.memoType });
 }
 
@@ -333,7 +363,7 @@ export async function withAsked(read: Extract<To, { is: 'ready' }>, said: { amou
     const no = memoTrouble(memo, read.to);
     if (no) return { is: 'no', why: no };
   }
-  return { ...read, asked: { amount: amount ?? read.asked.amount, asset: asset ?? read.asked.asset, memo } };
+  return { ...read, asked: { amount: amount ?? read.asked.amount, asset: asset ?? read.asked.asset, memo: memo ?? read.asked.memo } };
 }
 
 const typeOf = (type: string | undefined) => (type?.trim().toLowerCase().replace(/^memo_/, '') || 'text');
@@ -373,6 +403,10 @@ export type Quoted = { ok: true; quote: SendQuote } | { ok: false; why: string; 
 
 const together = (...notes: (string | null)[]): string | null => notes.filter(Boolean).join(' ') || null;
 
+/** The newest payment from this phone to `address`, when it went through in the last 15 minutes. What is written down of one is its last moment, not when it was sent. */
+const paidJustNow = (address: string, network: SendNow['network']): PaidDeposit | undefined =>
+  depositsPaidIn(depositsPaidText()).find((one) => one.address === address && one.network === network && one.is === 'landed' && one.until - TX_VALID_SECONDS > Date.now() / 1000 - 15 * 60);
+
 /** The XLM that has to be free for a payment out of the wallet, which its first one makes. Without an answer whether it is that one, what any payment needs: at the press it is looked for again. */
 function xlmOutOfWallet(first: boolean | null, toContract: boolean): bigint {
   const steps = (first ? XLM_FOR.making : 0n) + (toContract ? XLM_FOR.movingToContract : XLM_FOR.moving);
@@ -399,11 +433,13 @@ export function quoteSend({ now, coin, typed, to, memo }: { now: SendNow; coin: 
     if (to.kind === 'account' && to.address !== now.account) {
       const server = new Horizon.Server(network.horizonUrl);
       const there = await withTimeLimit(server.loadAccount(to.address), LOOK_LIMIT_MS).catch((error: unknown) => (isHorizonNotFound(error) ? ('missing' as const) : null));
+      // Whether it needs a memo is not known then.
+      if (!there) return no(MEMO_CHECK_FAILED_MESSAGE);
       if (there === 'missing') {
         if (asset.issuer) return no('This account is not on Stellar yet, so it has to receive XLM first before it can hold anything else.');
         if (amount < LEAST_TO_OPEN) return no('This account is not on Stellar yet. The first payment to it opens it, and has to be at least 1 XLM.');
         opens = true;
-      } else if (there) {
+      } else {
         const why = cannotTake(network.name, { is: 'there', account: to.address, balances: there.balances }, asset, amount);
         if (why) return no(why.replace('The account behind this address', 'This account'));
         const wants = (there as unknown as { data_attr?: Record<string, string> }).data_attr?.['config.memo_required'];
@@ -412,7 +448,7 @@ export function quoteSend({ now, coin, typed, to, memo }: { now: SendNow; coin: 
     }
 
     const alone = to.kind === 'numbered' || !!memo?.text.trim() || opens;
-    const source = sourceOf(now, { ...coin, spending: spendable(now, coin, to) }, amount, alone);
+    const source = sourceOf(now, heldFor(now, coin, to), amount, alone);
     if ('move' in source) return no(`${rounded(source.move)} ${coin.code} of this is still in your wallet. Move it first, then send.`, { move: source.move });
     if ('most' in source) return no('That is more than you can send.');
     // The spending account pays every fee, also when the money itself comes from the contract.
@@ -425,8 +461,18 @@ export function quoteSend({ now, coin, typed, to, memo }: { now: SendNow; coin: 
     }
 
     const all = coin.account + coin.wallet;
-    const mine = to.address === now.account || to.behind === now.account || (to.address === now.wallet && source.from === 'spending');
-    const earlier = before && became === 'went-through' ? `Your payment of ${figure(before.amount)} ${before.asset} to this address a moment ago went through. This is another one.` : null;
+    const own = isOwnWallet(now, to);
+    const mine = own || to.address === now.account || to.behind === now.account;
+    // Said and not refused, because a new wallet is not there before its first use either.
+    const nobody = toContract && !mine && (await withTimeLimit(isWalletDeployed(to.address), LOOK_LIMIT_MS).catch(() => null)) === false;
+    const last = before && became === 'went-through' ? before : mine ? undefined : paidJustNow(to.address, network.name);
+    const earlier = last ? `Your payment of ${figure(last.amount)} ${last.asset} to this address a moment ago went through. This is another one.` : null;
+    const about = own ? 'This is your own wallet. The money moves there from your spending account, and only the network fee is spent.'
+      : mine ? 'This address is your own. The money goes out and comes straight back, so only the network fee is spent.'
+      : opens ? 'This account is not on Stellar yet. Your payment opens it.'
+      : nobody ? `Nobody has set up a wallet at this address on Stellar yet. If it was made for ${network.name === 'mainnet' ? 'test' : 'real'} money, what you send is lost. Ask whoever gave it to you first.`
+      : null;
+    const links = first ? 'This first payment links your wallet to this app for good. The website can then no longer move what is in the wallet.' : first === null ? FIRST_SPEND_LIMITATION_MESSAGE : null;
     const quote: SendQuote = {
       network: network.name,
       account: now.account,
@@ -439,7 +485,7 @@ export function quoteSend({ now, coin, typed, to, memo }: { now: SendNow; coin: 
       fee: to.address.startsWith('W') ? DEPOSIT_NETWORKS[network.name].feeSaid : source.from === 'wallet' || toContract ? feeSaid({ first, toContract }) : `At most ${formatUnits(now.fee)} XLM`,
       keeps: all - (mine ? 0n : amount),
       opens,
-      note: together(earlier, mine ? 'This address is your own. The money goes out and comes straight back, so only the network fee is spent.' : opens ? 'This account is not on Stellar yet. Your payment opens it.' : null),
+      note: together(earlier, about, links),
       numbered: null,
       // When it cannot be read, the button promises the question rather than none.
       passkey: (await getPasskeyId().catch(() => 'unread')) !== null,
@@ -448,10 +494,6 @@ export function quoteSend({ now, coin, typed, to, memo }: { now: SendNow; coin: 
       const numbered = await quotePay({ request: to.request!, asset, typed });
       if (!numbered.ok) return no(numbered.why);
       return { ok: true, quote: { ...quote, numbered: numbered.quote } };
-    }
-    if (first !== false) {
-      const links = first ? 'This first payment links your wallet to this app for good. The website can then no longer move what is in the wallet.' : FIRST_SPEND_LIMITATION_MESSAGE;
-      return { ok: true, quote: { ...quote, note: together(earlier, links) } };
     }
     return { ok: true, quote };
   });
@@ -469,11 +511,13 @@ export function send(quote: SendQuote, deploy: DeployFn, told: Told): Promise<En
 const assetOf = ({ code, issuer }: PaidAsset): Asset => (issuer ? new Asset(code, issuer) : Asset.native());
 
 /** Keeps the payment on this phone until it is known what became of it, so that it is not made twice. */
-function keeping({ network, to, asset, amount }: SendQuote) {
+function keeping({ network, wallet, to, asset, amount }: SendQuote) {
   let sent: string | null = null;
   return {
     sending(hash: string, until: number | null) {
       rememberPaid({ network, address: to.address, asset: asset.code, amount, hash, until: until ?? Math.floor(Date.now() / 1000) + TX_VALID_SECONDS });
+      // Money that comes to one's own wallet from one's own account: nobody paid it.
+      if (isOwnWallet({ wallet }, to)) void countAsTold(hash);
       sent = hash;
     },
     landed: (hash: string) => settlePaid(hash, 'landed'),

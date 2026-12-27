@@ -101,8 +101,8 @@
 }
 .veil-point .veil-rows { margin-top: 6px; }
 /* A figure that does not fit beside its name goes under it whole, not cut in two. */
-:is(.veil-point, .veil-try, .veil-perps) .veil-rows > div { flex-wrap: wrap; row-gap: 2px; }
-:is(.veil-point, .veil-try, .veil-perps) .veil-rows dd { margin-left: auto; }
+:is(.veil-point, .veil-try, .veil-perps, .veil-swap) .veil-rows > div { flex-wrap: wrap; row-gap: 2px; }
+:is(.veil-point, .veil-try, .veil-perps, .veil-swap) .veil-rows dd { margin-left: auto; }
 .veil-today { max-width: 78ch; margin-top: 28px; }
 
 .veil-later { display: grid; gap: 14px; margin-top: 44px; }

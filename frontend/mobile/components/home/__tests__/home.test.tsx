@@ -97,6 +97,16 @@ beforeEach(async () => {
 });
 
 describe('Basic', () => {
+  it('draws the picture of a coin only beside that coin', async () => {
+    const strange = { key: 'USDC:X', code: 'USDC', name: 'Unknown token', about: 'Not verified by Veil, so not in the total', sum: '1,000.00', unknown: true };
+    mockHome = { ...READ, assets: [...READ.assets, strange] };
+    const tree = draw(<Home />, SMALL);
+    await settle();
+    expect(tree.root.findAll((node) => (node.type as { name?: string }).name === 'Coin' && node.props.code === 'USDC')).toHaveLength(1);
+    expect(byLabel(tree, 'Unknown token. 1,000.00. Not verified by Veil, so not in the total')).toBeDefined();
+    act(() => tree.unmount());
+  });
+
   it.each([PHONE, SMALL])('has the figure, what it is, the assets with their price and the last three of Activity', async (phone) => {
     const tree = draw(<Home />, phone);
     await settle();

@@ -1,7 +1,7 @@
 /** Send, as a person meets it: the amount, whom, the check, and each end of a payment. */
-import { act, byId, COMMON, draw, press, SMALL, textSize, wordsOf } from '../components/kit/testing';
+import { act, byId, COMMON, draw, PHONE, press, SMALL, textSize, wordsOf } from '../components/kit/testing';
 
-import { Keypair, MuxedAccount, Account, StrKey } from '@stellar/stellar-sdk';
+import { Account, Asset, Keypair, MuxedAccount, Networks, StrKey } from '@stellar/stellar-sdk';
 
 const mockMe = Keypair.random().publicKey();
 const mockAda = Keypair.random().publicKey();
@@ -41,8 +41,12 @@ jest.mock('../services/send', () => ({
   send: (...a: unknown[]) => mockSend(...a),
   settleSend: (...a: unknown[]) => mockSettle(...a),
 }));
+const mockMove = jest.fn();
+jest.mock('../services/money', () => ({ ...jest.requireActual('../services/money'), moveFromWallet: (...a: unknown[]) => mockMove(...a) }));
 jest.mock('../services/deposits', () => ({ ...jest.requireActual('../services/deposits'), readAlreadyPaid: jest.fn(async () => mockAlready) }));
 let mockAlready: unknown = null;
+const mockLookup = jest.fn();
+jest.mock('../lib/nameLookup', () => ({ ...jest.requireActual('../lib/nameLookup'), lookupName: (...a: unknown[]) => mockLookup(...a) }));
 
 import SendRoute from '../app/send';
 import { resolveDeepLink } from '../lib/deepLinks';
@@ -123,6 +127,24 @@ it.each([undefined, SMALL])('shows the whole of it before it is signed, and the 
   expect(mockSend).toHaveBeenCalledTimes(1);
 });
 
+it('says what has to be known under the address, and the sum makes room for it where a phone has little', async () => {
+  textSize(1);
+  const note = 'Nobody has set up a wallet at this address on Stellar yet.';
+  mockParams = { to: mockAda, amount: '25' };
+  const seen = async (phone: typeof SMALL, more: object) => {
+    mockQuote.mockResolvedValue({ ok: true, quote: quote(more) });
+    const tree = await open(phone);
+    press(tree, 'send-check');
+    await settle();
+    const words = wordsOf(tree);
+    const sum = tree.root.findAll((n) => n.type === 'Text' && n.children.includes('25'))[0];
+    return [Object.assign({}, ...[sum.props.style].flat(Infinity)).fontSize, words[words.lastIndexOf(mockAda.slice(-4)) + 1]];
+  };
+  expect(await seen(COMMON, { note })).toEqual([56, note]);
+  expect(await seen(COMMON, {})).toEqual([152, 'Network']);
+  expect(await seen(PHONE, { note })).toEqual([152, note]);
+});
+
 it('two quick presses pay once', async () => {
   mockParams = { to: mockAda, amount: '25' };
   const tree = await open();
@@ -162,8 +184,25 @@ it('never offers more than there is', async () => {
   type(tree, '9999');
   expect(wordsOf(tree)).toContain('More than you have');
   expect(disabled(tree, 'send-check')).toBe(true);
+  // The buttons leave 0.1 XLM for what comes next. Who types more than they give can send that too.
   press(tree, 'part-100');
-  expect(wordsOf(tree)).toContain('9984');
+  expect(wordsOf(tree)).toEqual(expect.arrayContaining(['9983.90001', '9,984 XLM available', 'Who is it for?']));
+  press(tree, 'part-50');
+  expect(wordsOf(tree)).toContain('4991.95');
+  mockParams = { amount: '9984' };
+  expect(wordsOf(await open())).toEqual(expect.arrayContaining(['9984', 'Who is it for?']));
+});
+
+it('offers no part of less XLM than has to stay, and all of what is in the wallet', async () => {
+  mockRead.mockResolvedValue(now({ coins: [{ ...xlm, account: units(1), spending: units(0.05) }] }));
+  let tree = await open();
+  expect(wordsOf(tree)).toContain('0.05 XLM available');
+  expect(disabled(tree, 'part-25')).toBe(true);
+  expect(disabled(tree, 'part-100')).toBe(true);
+  mockRead.mockResolvedValue(now({ wallet: mockWallet, coins: [{ ...xlm, account: units(1), spending: units(0.05), wallet: units(40) }] }));
+  tree = await open();
+  press(tree, 'part-100');
+  expect(wordsOf(tree)).toEqual(expect.arrayContaining(['40', '40 XLM available']));
 });
 
 it('a refusal says why and nothing moved; a closed prompt says nothing', async () => {
@@ -225,6 +264,23 @@ it('a request that opened the app has the memo it was made with', async () => {
   expect(mockQuote).toHaveBeenCalledWith(expect.objectContaining({ typed: '3', memo: expect.objectContaining({ text: 'INV&77 50%' }) }));
 });
 
+it('the memo of a name is on the check, and one that is taken out by hand is not put back', async () => {
+  mockLookup.mockResolvedValue({ status: 'resolved', name: 'ada*bank.example', accountId: mockAda, memo: { text: '123456', type: 'id' } });
+  mockQuote.mockImplementation(async ({ memo }) => ({ ok: true, quote: quote({ memo }) }));
+  mockParams = { to: 'ada*bank.example', amount: '5' };
+  const tree = await open();
+  press(tree, 'send-check');
+  await settle();
+  expect(mockQuote).toHaveBeenLastCalledWith(expect.objectContaining({ to: expect.objectContaining({ address: mockAda, name: 'ada*bank.example' }), memo: { text: '123456', type: 'id' } }));
+  expect(byId(tree, 'send-memo')!.props.accessibilityLabel).toBe('Memo: 123456');
+  press(tree, 'send-memo');
+  await settle(1);
+  press(tree, 'Take the memo out');
+  await settle();
+  expect(mockQuote).toHaveBeenLastCalledWith(expect.objectContaining({ memo: null }));
+  expect(byId(tree, 'send-memo')!.props.accessibilityLabel).toBe('Memo: Add one');
+});
+
 it('a link that is not right fills in nothing and says why', async () => {
   mockParams = { to: mockAda, amount: '5', asset: 'USDC' };
   const tree = await open();
@@ -244,6 +300,67 @@ it('money in the wallet pays a plain address, and is moved first for one with a 
   await settle();
   expect(wordsOf(tree)).toContain('Move 15.03 XLM?');
 });
+it('after a move the button waits for the balance, so that nothing is moved twice', async () => {
+  const has = (spending: number, wallet: number) => now({ wallet: mockWallet, coins: [{ ...xlm, account: units(spending + 1), spending: units(spending), wallet: units(wallet) }] });
+  let read = (_: object) => {};
+  mockRead.mockResolvedValueOnce(has(5, 40)).mockReturnValueOnce(new Promise((ok) => (read = ok)));
+  mockMove.mockResolvedValue({ is: 'sent' });
+  mockParams = { to: mockNumbered, amount: '20' };
+  const tree = await open();
+  press(tree, 'send-check');
+  await settle();
+  press(tree, 'move-first-go');
+  await settle();
+  expect(byId(tree, 'said')!.children.join('')).toBe('It is moved, and ready to send.');
+  expect(wordsOf(tree)).toContain('Reading your balance');
+  expect(disabled(tree, 'send-check')).toBe(true);
+  read(has(20.02, 24.97));
+  await settle();
+  expect(wordsOf(tree)).toContain('Check it');
+  expect(disabled(tree, 'send-check')).toBe(false);
+});
+
+it('one’s own wallet is paid from the spending account alone, and nothing is offered to be moved out of it for that', async () => {
+  mockRead.mockResolvedValue(now({ wallet: mockWallet, coins: [{ ...xlm, account: units(6), spending: units(5), wallet: units(40) }] }));
+  mockParams = { to: mockWallet, amount: '3' };
+  const tree = await open();
+  expect(wordsOf(tree)).toEqual(expect.arrayContaining(['4.95 XLM available', 'Check it']));
+  expect(byId(tree, 'send-move')).toBeUndefined();
+  type(tree, '0');
+  expect(wordsOf(tree)).toEqual(expect.arrayContaining(['30', 'More than you have']));
+  expect(disabled(tree, 'send-check')).toBe(true);
+  press(tree, 'part-100');
+  expect(wordsOf(tree)).toEqual(expect.arrayContaining(['4.90001', '4.95 XLM available', 'Check it']));
+});
+
+it('a contract’s address is not called a wallet, and the one of a coin cannot be used at all', async () => {
+  mockParams = { to: mockWallet, amount: '3' };
+  mockQuote.mockImplementation(async ({ to }) => ({ ok: true, quote: quote({ to }) }));
+  let tree = await open();
+  press(tree, 'send-check');
+  await settle();
+  expect(wordsOf(tree)).toEqual(expect.arrayContaining(['Check it', 'A contract’s address']));
+
+  const coin = Asset.native().contractId(Networks.TESTNET);
+  const no = 'This is the address of the coin XLM itself, not of a wallet. What is sent there is lost.';
+  mockParams = {};
+  tree = await open();
+  press(tree, 'send-to');
+  const types = async (text: string) => {
+    act(() => byId(tree, 'send-recipient')!.props.onChangeText(text));
+    await settle();
+  };
+  await types(mockWallet);
+  expect(wordsOf(tree)).toEqual(expect.arrayContaining(['This is a contract’s address. An exchange never gives you one like this.', 'Use it']));
+  await types(coin);
+  expect(wordsOf(tree)).toContain(no);
+  expect(byId(tree, 'to-use')).toBeUndefined();
+
+  mockParams = { to: coin, amount: '3' };
+  tree = await open();
+  expect(byId(tree, 'send-refused')).toBeDefined();
+  expect(wordsOf(tree)).toEqual(expect.arrayContaining([no, 'Name, address or code', 'Type an amount']));
+});
 
 it('says that the website holds the rest, instead of a way that cannot work', async () => {
   mockRead.mockResolvedValue(now({ wallet: mockWallet, walletShut: 'Open it on the website.', coins: [{ ...xlm, account: units(6), spending: units(5), wallet: units(40) }] }));
@@ -257,6 +374,20 @@ it('a balance that could not be read is not shown as nothing', async () => {
   const tree = await open();
   expect(byId(tree, 'send-trouble')).toBeDefined();
   expect(wordsOf(tree).some((w) => /available/.test(w))).toBe(false);
+});
+it('a balance that could not be read is read again by the button of the page', async () => {
+  let read = (_: object) => {};
+  mockRead.mockRejectedValueOnce(new Error('Network request failed')).mockReturnValueOnce(new Promise((ok) => (read = ok)));
+  mockParams = { to: mockAda, amount: '3' };
+  const tree = await open();
+  expect(wordsOf(tree).filter((w) => w === 'Try again')).toHaveLength(1);
+  expect(disabled(tree, 'send-check')).toBe(false);
+  press(tree, 'send-check');
+  await settle();
+  expect(wordsOf(tree)).toContain('Reading your balance');
+  read(now());
+  await settle();
+  expect(wordsOf(tree)).toContain('Check it');
 });
 
 it('a link for the other network fills nothing in, and says why', async () => {

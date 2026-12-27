@@ -1,4 +1,4 @@
-/** A payment whose answer got lost, seen after the app was closed: Send asks what became of it, and pays that address again once that is known. */
+/** A payment to an address that was paid a moment ago. One whose answer got lost: Send asks what became of it, and pays that address again once that is known. */
 import { Keypair } from '@stellar/stellar-sdk';
 
 const mockKey = Keypair.random();
@@ -7,8 +7,9 @@ jest.mock('../../lib/walletStore', () => ({ getWalletAddress: async () => null, 
 jest.mock('../../lib/passkey', () => ({ requirePasskey: async () => {}, assertWithPrf: jest.fn() }));
 
 import { hydrateNetwork } from '../../lib/network';
-import { inDoubt, rememberPaid } from '../../shared/lib/depositsPaid';
+import { inDoubt, rememberPaid, settlePaid, type PaidDeposit } from '../../shared/lib/depositsPaid';
 import { deviceStore } from '../../shared/lib/deviceStore';
+import { TX_VALID_SECONDS } from '../../shared/lib/txValidity';
 import { quoteSend, settleSend, type Held, type SendNow } from '../send';
 import { catchAll } from '../testing/http';
 
@@ -61,6 +62,47 @@ it('one that may still go in holds it back', async () => {
   node = null;
   expect(await quote()).toMatchObject({ ok: false });
   expect(inDoubt(other, 'testnet')).not.toBeNull();
+});
+
+describe('one that is known to have gone through', () => {
+  const said = (sum: string) => `Your payment of ${sum} to this address a moment ago went through. This is another one.`;
+  /** `ago`: the seconds since it was sent. */
+  const paid = (ago: number, { hash = HASH, is = 'landed', ...more }: Partial<Pick<PaidDeposit, 'network' | 'address' | 'asset' | 'amount' | 'hash' | 'is'>> = {}) => {
+    rememberPaid({ network: 'testnet', address: other, asset: 'XLM', amount: 40_000_000n, hash, until: seconds() - ago + TX_VALID_SECONDS, ...more });
+    if (is !== 'sent') settlePaid(hash, is);
+  };
+  const noteOf = async (address = other, name: string | null = null) => {
+    const quoted = await quoteSend({ now, coin: xlm, typed: '4', to: { address, kind: 'account', name, request: null, behind: null }, memo: null });
+    return quoted.ok ? quoted.quote.note : quoted;
+  };
+
+  it('is said for a quarter of an hour, also when the address is paid by its name', async () => {
+    paid(14 * 60);
+    expect(await noteOf()).toBe(said('4 XLM'));
+    expect(await noteOf(other, 'ada*bank.example')).toBe(said('4 XLM'));
+  });
+  it('is not said after that', async () => {
+    paid(16 * 60);
+    expect(await noteOf()).toBeNull();
+  });
+  it('is the newest one, to this address, on this network', async () => {
+    paid(600, { hash: '1'.repeat(64) });
+    paid(300, { hash: '2'.repeat(64), amount: 12_345_000_000n, asset: 'USDC' });
+    paid(200, { hash: '3'.repeat(64), amount: 10_000_000n, is: 'gone' });
+    paid(100, { hash: '4'.repeat(64), amount: 20_000_000n, network: 'mainnet' });
+    paid(10, { hash: '5'.repeat(64), amount: 30_000_000n, address: Keypair.random().publicKey() });
+    expect(await noteOf()).toBe(said('1,234.5 USDC'));
+  });
+  it('is said for the one that was in doubt until now, before an older one', async () => {
+    [node, kept] = ['SUCCESS', true];
+    paid(300, { hash: '1'.repeat(64), amount: 70_000_000n });
+    paid(200, { is: 'sent' });
+    expect(await noteOf()).toBe(said('4 XLM'));
+  });
+  it('is not said when one pays oneself', async () => {
+    paid(60, { address: now.account });
+    expect(await noteOf(now.account)).toBe('This address is your own. The money goes out and comes straight back, so only the network fee is spent.');
+  });
 });
 
 it('an old one that the nodes have forgotten is looked up where it is kept, and is not called lost when it arrived', async () => {

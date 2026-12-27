@@ -148,4 +148,18 @@ describe('RecoverySettingsScreen — move refusal and shortfall handling', () =>
     });
     expect(mockPush).toHaveBeenCalledWith('/settings/reveal-secret?subject=spending');
   });
+
+  it('goes on offering the check when its question was closed or lost, however often', async () => {
+    mockGetFeePayerInfo.mockResolvedValue({ address: mockSpendingAddress, source: 'unknown' });
+    mockCheckPasskeyRecoveryDetails.mockResolvedValue({ state: 'cancelled' });
+    const root = await open();
+    for (let i = 0; i < 3; i++) {
+      await renderer.act(async () => {
+        root.findByProps({ testID: 'recovery-prf-check' }).props.onPress();
+      });
+    }
+    expect(mockCheckPasskeyRecoveryDetails).toHaveBeenCalledTimes(3);
+    expect(text(root.findByProps({ testID: 'recovery-prf-detail' }))).toBe('The question got no answer. You can try again.');
+    expect(root.findAllByProps({ testID: 'recovery-stop' })).toHaveLength(0);
+  });
 });

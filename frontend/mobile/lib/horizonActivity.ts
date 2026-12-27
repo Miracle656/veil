@@ -2,9 +2,10 @@ import { Address, Asset, Horizon, StrKey, scValToNative, xdr, rpc as SorobanRpc 
 
 import { coinOf, exchangeFees, givenFor, isOwnSwap, sumOf } from '../shared/lib/exchangeFee';
 import { whatMoved, type Transfer } from '../shared/lib/whatMoved';
-import { getNetwork } from './network';
+import { getNetwork, type VeilNetworkName } from './network';
 import { getFeePayerAddress } from './activity';
 import { withVeilFees, type TxRecord } from './activityFeed';
+import { namedCoin } from './coinNames';
 import { DUST_AMOUNT_LABEL, isDustAmount } from './dust';
 
 /** Trim a Horizon amount ("2500.0000000") to a clean grouped number. */
@@ -14,8 +15,9 @@ function fmt(raw: string | undefined): string {
   return n.toLocaleString('en-US', { maximumFractionDigits: 4 });
 }
 
-function assetOf(type: string | undefined, code: string | undefined): string {
-  return type === 'native' || !type ? 'XLM' : code ?? 'XLM';
+/** A coin by its issuer too, "native" or "CODE:ISSUER". */
+function coinFrom(type: string | undefined, code = '', issuer = ''): string {
+  return type === 'native' || !type ? 'native' : `${code}:${issuer}`;
 }
 
 /**
@@ -38,10 +40,14 @@ const MAX_CACHED = 50;
 /** Events in one answer of the RPC. */
 const EVENTS_PAGE = 100;
 
-const sacScan: { key: string; lastLedger: number; records: TxRecord[] } = {
+/** The first and the last of some ledgers. */
+type Stretch = [first: number, last: number];
+
+const sacScan: { key: string; lastLedger: number; records: TxRecord[]; /** Ledgers that no node gave the events of. They are asked for again. */ missed: Stretch[] } = {
   key: '',
   lastLedger: 0,
   records: [],
+  missed: [],
 };
 
 /** The number of the network's last ledger. It is in what a node says of itself, which is a few bytes. Asked for the last ledger, the node sends all of it. */
@@ -153,10 +159,13 @@ function operationsOf(events: SorobanRpc.Api.EventResponse[], mine: Set<string>,
   return [...operations.values()].flatMap((legs) => inOne(legs, mine));
 }
 
-async function loadContractSacActivity(addresses: string[], limit: number): Promise<TxRecord[]> {
+/** `partly`: some of the last hours could not be read. */
+async function loadContractSacActivity(addresses: string[], limit: number): Promise<{ records: TxRecord[]; partly: boolean }> {
   const net = getNetwork();
   const key = `${net.name}|${[...addresses].sort().join(',')}`;
-  const cached = sacScan.key === key ? sacScan : null;
+  // As it is now: a look at the other network can end before this one does.
+  const cached = sacScan.key === key ? { ...sacScan } : null;
+  const asBefore = { records: cached ? upTo(limit, cached.records) : [], partly: true };
   try {
     const mine = new Set(addresses);
     const server = new SorobanRpc.Server(net.rpcUrl);
@@ -185,39 +194,41 @@ async function loadContractSacActivity(addresses: string[], limit: number): Prom
       events.push(...read.events);
       readTo = Math.min(readTo, read.latestLedger);
     };
+    const reads = (first: number, last: number) => scan(first, last).then(() => true, () => false);
+    const missed: Stretch[] = [];
     const incremental = !!cached && cached.lastLedger > 0 && latest - cached.lastLedger < CHUNK;
     if (incremental) {
-      if (latest > cached.lastLedger) {
-        // One small window since the last scan; on failure keep the cache and
-        // DON'T advance, so the next poll retries the same span.
-        try {
-          await scan(cached.lastLedger + 1, latest);
-        } catch {
-          return upTo(limit, cached.records);
-        }
+      // One small window since the last scan; on failure keep the cache and
+      // DON'T advance, so the next poll retries the same span.
+      if (latest > cached.lastLedger && !(await reads(cached.lastLedger + 1, latest))) return asBefore;
+      // Then what was missed, while it is not older than what a scan looks at.
+      // After one that fails again the others wait for the next poll.
+      for (const [first, last] of cached.missed) {
+        if (last <= latest - BACKSCAN_CHUNKS * CHUNK) continue;
+        if (missed.length > 0 || !(await reads(first, last))) missed.push([first, last]);
       }
     } else {
       // Full backscan, newest chunk first so partial coverage keeps the most
-      // recent activity. A failed chunk retries once at half width (the RPC's
-      // cost estimate varies with ledger contents), then concedes its slice.
+      // recent activity. A failed chunk is asked for in halves (the RPC's cost
+      // estimate varies with ledger contents), the older one only when the
+      // newer one is answered.
       for (let c = 0; c < BACKSCAN_CHUNKS; c++) {
         const endLedger = latest - c * CHUNK;
-        for (const width of [CHUNK, Math.floor(CHUNK / 2)]) {
-          try {
-            await scan(Math.max(1, endLedger - width + 1), endLedger);
-            break;
-          } catch {
-            // fall through to the narrower width, or concede the chunk
-          }
+        const first = Math.max(1, endLedger - CHUNK + 1);
+        if (!(await reads(first, endLedger))) {
+          const half = Math.max(first, endLedger - Math.floor(CHUNK / 2) + 1);
+          const answered = await reads(half, endLedger);
+          if (!answered) missed.push([half, endLedger]);
+          if (half > first && !(answered && (await reads(first, half - 1)))) missed.push([first, half - 1]);
         }
-        if (endLedger - CHUNK + 1 <= 1) break;
+        if (first === 1) break;
       }
     }
 
     const operations = operationsOf(events, mine, net.networkPassphrase);
     const fees = exchangeFees(operations, mine);
     const counted = new Set(fees.values());
-    const fresh = operations.filter((op) => !counted.has(op)).flatMap((op) => rowOf(op, mine, fees.get(op)) ?? []);
+    const fresh = operations.filter((op) => !counted.has(op)).flatMap((op) => rowOf(op, mine, net.name, fees.get(op)) ?? []);
 
     // Merge with the cache, newest first. A transaction that was read again is as it was read last.
     const again = new Set(fresh.map(({ hash }) => hash));
@@ -227,9 +238,10 @@ async function loadContractSacActivity(addresses: string[], limit: number): Prom
     sacScan.key = key;
     sacScan.lastLedger = readTo;
     sacScan.records = merged.slice(0, MAX_CACHED);
-    return upTo(limit, sacScan.records);
+    sacScan.missed = missed;
+    return { records: upTo(limit, sacScan.records), partly: missed.length > 0 };
   } catch {
-    return cached ? upTo(limit, cached.records) : [];
+    return asBefore;
   }
 }
 
@@ -260,19 +272,20 @@ export function invocationToRecords(
   changes: BalanceChange[],
   mine: Set<string>,
   base: { id: string; timestamp: number; hash?: string },
+  network: VeilNetworkName = getNetwork().name,
 ): TxRecord[] {
   const legs = changes.map((one): Operation => ({ ...one, id: base.id, type: 'payment', to_muxed_id: one.destination_muxed_id }));
   return whatMoved(legs, mine)
-    .flatMap((one) => rowOf(one, mine) ?? [])
+    .flatMap((one) => rowOf(one, mine, network) ?? [])
     .map((row, i) => ({ ...row, ...base, id: i ? `${base.id}.${i}` : base.id }));
 }
 
 type Reserve = { asset?: string; amount?: string };
 
 /** Putting two tokens into one of Stellar's own pools, or taking them out: one row, with both sums. */
-function poolMove(op: Record<string, unknown>, pool: 'in' | 'out', base: Pick<TxRecord, 'id' | 'timestamp' | 'hash'>): TxRecord | null {
+function poolMove(op: Record<string, unknown>, pool: 'in' | 'out', base: Pick<TxRecord, 'id' | 'timestamp' | 'hash'>, network: VeilNetworkName): TxRecord | null {
   const sums = (op[pool === 'in' ? 'reserves_deposited' : 'reserves_received'] as Reserve[] | undefined) ?? [];
-  const [first, second] = sums.map(({ asset = 'native', amount }) => ({ amount: fmt(amount), asset: asset === 'native' ? 'XLM' : asset.split(':')[0]! }));
+  const [first, second] = sums.map(({ asset = 'native', amount }) => ({ amount: fmt(amount), ...namedCoin(asset, network) }));
   if (!first || !second) return null;
   return {
     ...base,
@@ -283,6 +296,7 @@ function poolMove(op: Record<string, unknown>, pool: 'in' | 'out', base: Pick<Tx
     counterparty: String(op['liquidity_pool_id'] ?? 'unknown'),
     destAmount: second.amount,
     destAsset: second.asset,
+    destCoin: second.coin,
   };
 }
 
@@ -293,17 +307,17 @@ function poolMove(op: Record<string, unknown>, pool: 'in' | 'out', base: Pick<Tx
  * what left, and whoever was paid sees what arrived. It is a swap only when it came back to the
  * person. The exchange's `fee` for that is part of what was given.
  */
-function rowOf(op: Operation, mine: Set<string>, fee?: Operation): TxRecord | null {
+function rowOf(op: Operation, mine: Set<string>, network: VeilNetworkName, fee?: Operation): TxRecord | null {
   const { type } = op;
   const base = { id: String(op.id), timestamp: op.created_at ? Math.floor(new Date(op.created_at).getTime() / 1000) : 0, hash: op.transaction_hash };
-  if (type === 'liquidity_pool_deposit' || type === 'liquidity_pool_withdraw') return poolMove(op, type === 'liquidity_pool_deposit' ? 'in' : 'out', base);
+  if (type === 'liquidity_pool_deposit' || type === 'liquidity_pool_withdraw') return poolMove(op, type === 'liquidity_pool_deposit' ? 'in' : 'out', base, network);
   if (type !== 'payment' && !type.startsWith('path_payment')) return null;
 
   const sent = !!op.from && mine.has(op.from);
-  const arrived = { sum: op.amount, asset: assetOf(op.asset_type, op.asset_code) };
-  const left = op.source_amount === undefined ? arrived : { sum: givenFor(op, fee), asset: assetOf(op.source_asset_type, op.source_asset_code) };
-  const { sum, asset } = sent ? left : arrived;
-  const row = { ...base, amount: fmt(sum), isDust: isDustAmount(sum), asset, counterparty: String((sent ? op.to : op.from) ?? 'unknown') };
+  const arrived = { sum: op.amount, ...namedCoin(coinFrom(op.asset_type, op.asset_code, op.asset_issuer), network) };
+  const left = op.source_amount === undefined ? arrived : { sum: givenFor(op, fee), ...namedCoin(coinFrom(op.source_asset_type, op.source_asset_code, op.source_asset_issuer), network) };
+  const { sum, ...coin } = sent ? left : arrived;
+  const row = { ...base, amount: fmt(sum), isDust: isDustAmount(sum), ...coin, counterparty: String((sent ? op.to : op.from) ?? 'unknown') };
   if (isOwnSwap(op, mine)) {
     return {
       ...row,
@@ -311,7 +325,8 @@ function rowOf(op: Operation, mine: Set<string>, fee?: Operation): TxRecord | nu
       ...(op.through && { counterparty: op.through }),
       destAmount: fmt(arrived.sum),
       destAsset: arrived.asset,
-      ...(fee && { exchangeFee: { amount: isDustAmount(fee.amount) ? DUST_AMOUNT_LABEL : fmt(fee.amount), asset } }),
+      destCoin: arrived.coin,
+      ...(fee && { exchangeFee: { amount: isDustAmount(fee.amount) ? DUST_AMOUNT_LABEL : fmt(fee.amount), asset: coin.asset } }),
     };
   }
   // The number in the address that was paid: which of the person's deposit addresses it was.
@@ -330,6 +345,8 @@ export type HorizonActivityPage = {
   nextCursor: string | null;
   /** There is nothing before these: the account has no older operation. */
   ended?: boolean;
+  /** Some of what a smart wallet itself was paid and paid in the last hours could not be read. */
+  partly?: boolean;
 };
 
 /**
@@ -384,7 +401,8 @@ async function loadClassicActivity(
   loud = false,
   answers = 1,
 ): Promise<ClassicActivityPage> {
-  const server = new Horizon.Server(getNetwork().horizonUrl);
+  const { horizonUrl, name: network } = getNetwork();
+  const server = new Horizon.Server(horizonUrl);
   let answer: Operation[];
   const asked = Math.min(200, Math.max(limit, limit * 4));
   try {
@@ -441,7 +459,7 @@ async function loadClassicActivity(
         id: String(r['id'] ?? ''),
         timestamp: createdAt ? Math.floor(new Date(createdAt).getTime() / 1000) : 0,
         hash: r['transaction_hash'] ? String(r['transaction_hash']) : undefined,
-      }));
+      }, network));
     } else {
       const type = String(r['type'] ?? '');
       const id = String(r['id'] ?? '');
@@ -457,6 +475,7 @@ async function loadClassicActivity(
           amount: fmt(r['starting_balance'] as string),
           isDust: isDustAmount(r['starting_balance'] as string),
           asset: 'XLM',
+          coin: 'native',
           counterparty: String((sent ? r['account'] : r['funder']) ?? 'unknown'),
           timestamp,
           hash,
@@ -465,11 +484,11 @@ async function loadClassicActivity(
       } else if (type === 'account_merge' && r['into'] === account) {
         const amount = await leftIn(server, id);
         if (amount !== null) {
-          out.push({ id, type: 'received', amount: fmt(amount), isDust: isDustAmount(amount), asset: 'XLM', counterparty: String(r['account'] ?? 'unknown'), timestamp, hash, step: 'closed' });
+          out.push({ id, type: 'received', amount: fmt(amount), isDust: isDustAmount(amount), asset: 'XLM', coin: 'native', counterparty: String(r['account'] ?? 'unknown'), timestamp, hash, step: 'closed' });
         }
       } else {
         // A swap has the exchange's fee in it, so the payment itself is not told besides.
-        const record = counted.has(r) ? null : rowOf(r, mine, fees.get(r));
+        const record = counted.has(r) ? null : rowOf(r, mine, network, fees.get(r));
         if (record) out.push(record);
       }
     }
@@ -549,7 +568,7 @@ export async function loadHorizonActivityPage(
     return { records: page.records, nextCursor: page.nextCursor, ended: page.ended };
   }
 
-  const [contractRecords, classic] = await Promise.all([
+  const [{ records: contractRecords, partly }, classic] = await Promise.all([
     loadContractSacActivity([...mine], limit),
     feePayer
       ? loadClassicActivity(feePayer, mine, limit, undefined, loud).then((page) => {
@@ -559,7 +578,7 @@ export async function loadHorizonActivityPage(
       : Promise.resolve<ClassicActivityPage>({ records: [], nextCursor: null, ended: true, rowTokens: new Map() }),
   ]);
 
-  if (contractRecords.length === 0) return { records: classic.records, nextCursor: classic.nextCursor, ended: classic.ended };
+  if (contractRecords.length === 0) return { records: classic.records, nextCursor: classic.nextCursor, ended: classic.ended, partly };
   // Merge classic + contract records, deduped by tx hash. Horizon is the
   // richer source (a swap arrives as one 'swapped' row rather than a bare
   // outgoing transfer), so where both describe the same transaction Horizon's
@@ -593,7 +612,8 @@ export async function loadHorizonActivityPage(
     }
   }
   const ended = classic.ended && classic.records.every((r) => kept.includes(r));
-  return { records: kept, nextCursor, ended };
+  // A fee that only the events know is told of what it was for here.
+  return { records: withVeilFees(kept), nextCursor, ended, partly };
 }
 
 /**

@@ -11,6 +11,7 @@ import { processNotificationSnapshot } from '../../hooks/useNotifications';
 import { catchAll } from '../../services/testing/http';
 import { hydrateActivityFeed, subscribeActivityFeed, type TxRecord } from '../activityFeed';
 import { NO_NAMES, saysOf } from '../activityWords';
+import { AQUA_MAINNET_ISSUER } from '../assets';
 import { loadHorizonActivityPage } from '../horizonActivity';
 import { hydrateNetwork, setNetwork } from '../network';
 import { VEIL_FEE_ACCOUNT } from '../platformFee';
@@ -105,7 +106,7 @@ const look = async (now: { horizon?: Told[]; events?: Told[]; behind?: number })
 const says = () =>
   feed().map((tx) => {
     const { name, sum, unit, other } = saysOf(tx, { ...NO_NAMES, own: { wallet, account: people.me } }, 'mainnet');
-    return [name, `${sum} ${unit}`, other ? `${other.name} ${other.value}` : null, tx.exchangeFee ? `${tx.exchangeFee.amount} ${tx.exchangeFee.asset}` : null].filter(Boolean).join(', ');
+    return [name, [sum, unit].filter(Boolean).join(' '), other ? `${other.name} ${other.value}` : null, tx.exchangeFee ? `${tx.exchangeFee.amount} ${tx.exchangeFee.asset}` : null].filter(Boolean).join(', ');
   });
 const told = () => mockTold.mock.calls.map(([{ type }]) => type);
 
@@ -126,7 +127,10 @@ beforeEach(() => {
   hydrateActivityFeed([]);
   stop = catchAll(async ({ url, body }) => ({ status: 200, body: JSON.stringify(answer(url, body)) }));
 });
-afterEach(() => stop());
+afterEach(async () => {
+  stop();
+  await setNetwork('mainnet');
+});
 
 /** Both alone, then both together, and each of them a look ahead of the other. */
 const ORDERS: [string, (one: Told) => { horizon?: Told[]; events?: Told[] }[]][] = [
@@ -170,15 +174,15 @@ describe.each(ORDERS)('told by %s', (_, looks) => {
 
   it.each([undefined, 'path_payment_strict_receive'])('has what arrived, and from whom, when somebody pays by way of another coin (%s)', async (kind) => {
     await show(byWayOfAnotherCoin({ ...people, from: people.friend, to: people.me }, undefined, kind));
-    expect(says()).toEqual(['Received, +24.6443 USDZ']);
-    expect(feed()[0]).toMatchObject({ counterparty: people.friend });
-    expect(told()).toEqual(['received']);
+    expect(says()).toEqual(['Unknown token, +24.6443 USDZ']);
+    expect(feed()[0]).toMatchObject({ counterparty: people.friend, coin: `USDZ:${people.issuer}` });
+    expect(told()).toEqual([]);
   });
 
   it.each([undefined, 'path_payment_strict_receive'])('has what left, and who got it, when the person pays by way of another coin (%s)', async (kind) => {
     await show(byWayOfAnotherCoin({ ...people, from: people.me, to: people.friend }, undefined, kind));
     expect(says()).toEqual(['Sent, −22.82 EURZ']);
-    expect(feed()[0]).toMatchObject({ counterparty: people.friend });
+    expect(feed()[0]).toMatchObject({ counterparty: people.friend, coin: `EURZ:${people.issuer}` });
     expect(told()).toEqual(['sent']);
   });
 
@@ -187,8 +191,9 @@ describe.each(ORDERS)('told by %s', (_, looks) => {
     await show(byWayOfThreeCoins({ ...people, from: me, to: friend }));
     await show(byWayOfThreeCoins({ ...people, from: friend, to: me }, 66_000_601));
     await show(byWayOfThreeCoins({ ...people, from: me, to: me }, 66_000_602));
-    expect(says().sort()).toEqual(['Received, +88.6316 ZARZ', 'Sent, −10,005 BTCZ', 'Swapped, +88.6316 ZARZ, You gave 10,005 BTCZ']);
-    expect(told().sort()).toEqual(['received', 'sent']);
+    expect(says().sort()).toEqual(['Sent, −10,005 BTCZ', 'Swapped, +88.6316 ZARZ, You gave 10,005 BTCZ', 'Unknown token, +88.6316 ZARZ']);
+    expect(feed().find(({ type }) => type === 'swapped')).toMatchObject({ coin: `BTCZ:${people.issuer}`, destCoin: `ZARZ:${people.issuer}` });
+    expect(told()).toEqual(['sent']);
   });
 
   // The sums of the first two are those of real calls.
@@ -204,7 +209,7 @@ describe.each(ORDERS)('told by %s', (_, looks) => {
     ['a row for where it came from, and one for where it went', CALLS.movesOn, ['Received, +0.2108 USDC', 'Sent, −0.2108 USDC'], []],
     ['both ways of what went and came back', CALLS.givesAllBack, ['Sent, −4.4812 XLM', 'Received, +4.4812 XLM'], []],
   ])('is %s, in a contract call', async (_, moves, rows, news) => {
-    const all = { ...people, other: contract() };
+    const all = { ...people, other: contract(), issuer: AQUA_MAINNET_ISSUER };
     await show(contractCall(people.me, moves(all)));
     expect(says()).toEqual(rows);
     expect(told()).toEqual(news);
@@ -233,8 +238,9 @@ describe.each(ORDERS)('told by %s', (_, looks) => {
     ['in', 'Put into a pool, −1.6334 XLM, And 999.9999 AQUA'],
     ['out', 'Took out of a pool, +4.1055 XLM, And 2,499.2962 AQUA'],
   ] as const)('is one row for the two coins of a pool (%s)', async (way, row) => {
-    await show(poolMove(people, StrKey.encodeLiquidityPool(Buffer.alloc(32, 7)), way));
+    await show(poolMove({ ...people, issuer: AQUA_MAINNET_ISSUER }, StrKey.encodeLiquidityPool(Buffer.alloc(32, 7)), way));
     expect(says()).toEqual([row]);
+    expect(feed()[0]).toMatchObject({ coin: XLM, destCoin: `AQUA:${AQUA_MAINNET_ISSUER}` });
     expect(told()).toEqual([]);
   });
 });
@@ -278,7 +284,7 @@ describe('what is beside a swap', () => {
   });
 
   it('is a payment of its own in a coin that has only the name of the one that was swapped', async () => {
-    expect(await both(beside(234_339n, { coin: `USDC:${people.issuer}` }))).toEqual(['Sent, −0.0234 USDC', 'Swapped, +80.6626 XLM, You gave 9.3501 USDC']);
+    expect(await both(beside(234_339n, { coin: `USDC:${people.issuer}` }))).toEqual(['Sent, −0.0234 Unknown token', 'Swapped, +80.6626 XLM, You gave 9.3501 USDC']);
     expect(told()).toEqual(['sent']);
   });
 
@@ -345,10 +351,10 @@ describe('a payment to the wallet’s own address, which the events alone know',
 });
 
 describe('money that the events tell of', () => {
-  /** One event says that a friend paid this to the wallet's own address. */
-  const cameIn = async (transfer: { coin: string; by?: string }) => {
+  /** The events say that a friend paid this to the wallet's own address, in one transaction. */
+  const cameIn = async (...transfers: { coin: string; from?: string; by?: string; units?: bigint }[]) => {
     const [{ ledger, hash, at }] = [swapByContract(people)];
-    await look({ events: [{ ledger, hash, at, operations: [], transfers: [{ operation: 0, from: people.friend, to: wallet, units: 10_000_000_000n, ...transfer }] }] });
+    await look({ events: [{ ledger, hash, at, operations: [], transfers: transfers.map((one) => ({ operation: 0, from: people.friend, to: wallet, units: 10_000_000_000n, ...one })) }] });
     return says();
   };
 
@@ -375,8 +381,71 @@ describe('money that the events tell of', () => {
     expect(told()).toEqual([]);
   });
 
-  it('is told by the name of the coin, whoever its issuer is', async () => {
-    expect(await cameIn({ coin: `USDC:${people.issuer}` })).toEqual(['Received, +1,000.00 USDC']);
+  // Anybody can make a coin and give it any name, so Veil knows a coin by its code and its issuer.
+  it.each([
+    ['of dollars', 'USDC', 'Unknown token, +1,000'],
+    ['of dollars, in other capitals', 'Usdc', 'Unknown token, +1,000'],
+    ['of XLM', 'XLM', 'Unknown token, +1,000'],
+    ['of another coin that Veil knows', 'AQUA', 'Unknown token, +1,000'],
+    ['of its own', 'USDT', 'Unknown token, +1,000 USDT'],
+  ])('is an unknown token, and is not told, when an issuer that Veil does not know made the coin and gave it a name %s', async (_, code, row) => {
+    expect(await cameIn({ coin: `${code}:${people.issuer}` })).toEqual([row]);
+    expect(told()).toEqual([]);
+  });
+
+  it.each([
+    [USDC, 'Received, +1,000.00 USDC'],
+    [`USDC:${account()}`, 'Unknown token, +1,000'],
+  ])('goes by the issuer too when it waited to be claimed: %s', async (coin, row) => {
+    expect(await cameIn({ coin, from: StrKey.encodeClaimableBalance(Buffer.alloc(33, 7).fill(0, 0, 1)) })).toEqual([row]);
+  });
+
+  it('is an entry for each coin, also when Veil knows none of them and the sums are the same', async () => {
+    expect(await cameIn({ coin: `USDC:${people.issuer}` }, { coin: `EURC:${people.issuer}` }, { coin: `USDC:${people.other}` })).toEqual(['Unknown token, +1,000', 'Unknown token, +1,000', 'Unknown token, +1,000']);
+  });
+
+  it('is told when XLM came, whatever came with it', async () => {
+    expect((await cameIn({ coin: `USDC:${people.issuer}` }, { coin: XLM, units: 50_000_000n })).sort()).toEqual(['Received, +5 XLM', 'Unknown token, +1,000']);
+    expect(told()).toEqual(['received']);
+  });
+});
+
+describe('real money and test money', () => {
+  it('have their own payments each, also when a look at one of them ends after a look at the other', async () => {
+    const cameIn = (ledger: number, transfer: { coin: string; units: bigint; by?: string }) => ({
+      horizon: [], latest: ledger + 1, events: [{ ...swapByContract(people, ledger), operations: [], transfers: [{ operation: 0, from: people.friend, to: wallet, ...transfer }] }],
+    });
+    const [real, test] = [cameIn(66_000_300, { coin: USDC, units: 30_000_000n }), cameIn(4_000_300, { coin: XLM, units: 100_000_000_000n, by: Asset.native().contractId(Networks.TESTNET) })];
+    const rows = async () => (await loadHorizonActivityPage(wallet, 25)).records.map(({ amount, asset }) => `${amount} ${asset}`);
+    known = real;
+    expect(await rows()).toEqual(['3 USDC']);
+
+    // The next look at real money has to wait for the events.
+    let answered = () => {};
+    const waits = new Promise<void>((done) => (answered = done));
+    const isAsked = new Promise<void>((asksForEvents) => {
+      stop();
+      stop = catchAll(async ({ url, body }) => {
+        if (`${body}`.includes('getEvents') && known !== test) {
+          asksForEvents();
+          await waits;
+        }
+        return { status: 200, body: JSON.stringify(answer(url, body)) };
+      });
+    });
+    known = { ...real, latest: real.latest + 1 };
+    const late = rows();
+    await isAsked;
+    await setNetwork('testnet');
+    known = test;
+    expect(await rows()).toEqual(['10,000 XLM']);
+    known = { ...real, latest: real.latest + 1 };
+    answered();
+    expect(await late).toEqual(['3 USDC']);
+
+    await setNetwork('mainnet');
+    known = { ...real, latest: real.latest + 2 };
+    expect(await rows()).toEqual(['3 USDC']);
   });
 });
 
@@ -392,7 +461,7 @@ describe('what a contract does', () => {
     const made = ['0.6701753', '0.7443343', '0.7663684'].map((amount) => ({ asset_type: 'credit_alphanum4', asset_code: 'KALE', asset_issuer: people.issuer, type: 'mint', to: people.me, amount }));
     const one = contractCall(people.me, []);
     await look({ horizon: [{ ...one, operations: [{ ...one.operations[0], asset_balance_changes: made }] }] });
-    expect(says()).toEqual(['Received, +2.1809 KALE']);
+    expect(says()).toEqual(['Unknown token, +2.1809 KALE']);
   });
 });
 
@@ -435,6 +504,13 @@ describe('on pages', () => {
     known = { ...known, horizon: [one], events, latest: 66_000_310 };
     const { records } = await loadHorizonActivityPage(wallet, 2);
     expect(records.map(({ type }) => type)).toEqual([...events.map(() => 'swapped'), 'sent', 'swapped']);
+  });
+
+  it('says of a fee that only the events know what it was for', async () => {
+    const one = swapByContract({ ...people, me: wallet, other: people.friend });
+    const paid = one.transfers[0]!;
+    known = { ...known, events: [{ ...one, transfers: [paid, { ...paid, to: VEIL_FEE_ACCOUNT, units: 36_000n }] }], latest: 66_000_310 };
+    expect((await loadHorizonActivityPage(wallet, 25)).records).toMatchObject([{ amount: '18', veilFee: { amount: '0.0036', asset: 'XLM' } }, { amount: '0.0036', feeFor: { to: people.friend } }]);
   });
 
   it('has all of a transaction that only the events know, although the page ends there', async () => {

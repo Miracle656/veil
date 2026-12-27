@@ -74,6 +74,17 @@ describe('useRead', () => {
     expect(now).toMatchObject({ is: 'ready', value: 'other' });
   });
 
+  // Breaks: "Try again" is pressed on a bad connection, and nothing on the page moves.
+  it('says that it reads as soon as it is asked for again after a failure', async () => {
+    const read = jest.fn().mockRejectedValueOnce(new Error('The pools could not be read just now.')).mockResolvedValue('two');
+    await show(<Screen read={read} />);
+    expect(now.is).toBe('failed');
+    act(() => now.again());
+    expect(now.is).toBe('reading');
+    await settle();
+    expect(now).toMatchObject({ is: 'ready', value: 'two' });
+  });
+
   it('shows what a card read a moment ago while it reads again, and forgets it when money moves, with time and on the other network', async () => {
     jest.useFakeTimers();
     const read = jest.fn().mockResolvedValue('one');

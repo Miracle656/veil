@@ -472,6 +472,52 @@ describe('a smart wallet', () => {
     expect((await loadHorizonActivityPage(contract, 25)).records.map(({ amount }) => amount)).toEqual(['16']);
   });
 
+  describe('when the node does not give all of its events', () => {
+    const LATEST = 5_000_000;
+    /** Which ledgers it gives none for, from the first to the last, and the ledger of the one event that it has. */
+    let refuses: (first: number, last: number) => boolean;
+    let inLedger: number;
+    let contract: string;
+    const look = async () => {
+      rpcGetEvents.mockClear();
+      const { records, partly } = await loadHorizonActivityPage(contract, 25, undefined, { loud: true });
+      return { rows: records.map(({ id }) => id), partly: !!partly, asked: rpcGetEvents.mock.calls.length };
+    };
+    beforeEach(() => {
+      contract = contractAddress();
+      const event = sacEvent({ id: 'event-1', txHash: 'hash-event-1', from: randomAccount(), to: contract, amount: 250_000_000, ledgerClosedAt: '2026-01-01T00:00:00Z' });
+      rpcGetEvents.mockImplementation(async ({ startLedger, endLedger }: { startLedger: number; endLedger: number }) => {
+        if (refuses(startLedger, endLedger - 1)) throw new Error('Request failed with status code 503');
+        return answer(startLedger <= inLedger && inLedger < endLedger ? [event] : [], 'end');
+      });
+    });
+
+    it.each([600, 2_000, 8_000])('says so, and asks for them again until it has them (%s ledgers ago)', async (ago) => {
+      [inLedger, refuses] = [LATEST - ago, () => true];
+      expect(await look()).toMatchObject({ rows: [], partly: true });
+      // One that is refused is enough: the others wait for the next look.
+      expect(await look()).toEqual({ rows: [], partly: true, asked: 1 });
+      refuses = () => false;
+      expect(await look()).toMatchObject({ rows: ['event-1'], partly: false });
+      expect(await look()).toEqual({ rows: ['event-1'], partly: false, asked: 0 });
+    });
+
+    it('reads them all from a node that gives fewer ledgers at once', async () => {
+      [inLedger, refuses] = [LATEST - 2_000, (first, last) => last - first >= 1_450];
+      expect(await look()).toMatchObject({ rows: ['event-1'], partly: false });
+    });
+
+    it('has what the others hold, and says that one part is missing', async () => {
+      [inLedger, refuses] = [LATEST - 600, (first) => first < LATEST - 6_000];
+      expect(await look()).toMatchObject({ rows: ['event-1'], partly: true });
+    });
+
+    it('says so when it does not answer at all', async () => {
+      MockRpcServer.mockImplementation(() => ({ getHealth: async () => Promise.reject(new Error('no')), getLatestLedger: async () => Promise.reject(new Error('no')), getEvents: rpcGetEvents }));
+      expect(await look()).toMatchObject({ rows: [], partly: true });
+    });
+  });
+
   it('hands over the payments of the spending account while the events are still read', async () => {
     const contract = contractAddress();
     const feePayer = randomAccount();

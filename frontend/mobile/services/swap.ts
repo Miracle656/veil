@@ -299,8 +299,10 @@ export function swap(price: Price, told: Told<bigint | null>, moved: (now: Price
           onSending,
         });
       }
+      const value = await gotFrom(hash, price, network.horizonUrl);
+      // Not before that: until the page tells of it, only this says that it went through.
       forgetTrade(name, account, hash, 'swap');
-      return { hash, value: await gotFrom(hash, price, network.horizonUrl) };
+      return { hash, value };
     } catch (error) {
       if (error instanceof UnconfirmedTransactionError) throw error;
       const out = sent as { hash: string; until: number | null } | null;

@@ -10,6 +10,7 @@
 import type { TxRecord } from './activityFeed';
 import { isDustRecord } from './dust';
 import { loadNotifiedMovements, notifiedMovements, notifiedSince, saveNotifiedMovements } from './notifiedMovements';
+import { isOwnTool } from './ownTools';
 import { isVeilFee } from './platformFee';
 
 const DAY = 24 * 60 * 60;
@@ -51,7 +52,9 @@ export function newsIn(records: TxRecord[], seen: Set<string>, since: number): N
     const payments = rows.filter((tx): tx is News => (tx.type === 'received' || tx.type === 'sent') && !tx.pool && !isVeilFee(tx));
     // Money that came for money that left is a swap too, as the indexer tells it.
     if (payments.some(({ type }) => type !== payments[0]!.type)) return [];
-    return payments.filter((tx) => !isDustRecord(tx)).slice(0, 1);
+    // Of what came in, only money is told: a coin that Veil does not know can be anybody's. And what the
+    // person took out of Yield or Perps was theirs already.
+    return payments.filter((tx) => !isDustRecord(tx) && !(tx.type === 'received' && (tx.unknown || isOwnTool(tx.counterparty)))).slice(0, 1);
   });
 }
 

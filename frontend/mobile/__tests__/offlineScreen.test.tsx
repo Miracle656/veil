@@ -168,6 +168,13 @@ it('waits for the answer on Try again, and says when there is still nothing', as
   expect(JSON.stringify(tree.toJSON())).toContain('Still no connection');
 });
 
+it('says what it knows of a payment that was on its way: that it shows itself later', async () => {
+  await open(['/dashboard', '/send'], false);
+  const words = JSON.stringify(tree.toJSON());
+  expect(words).toContain('Veil needs the internet to show your money and to send it. If you were just sending something, you will see what became of it when the connection is back.');
+  expect(words).not.toContain('Your money is where it was');
+});
+
 it('goes back one screen, not two, when Try again finds a connection', async () => {
   await open(['/dashboard', '/send'], true);
   await reports(false);

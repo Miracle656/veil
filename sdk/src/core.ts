@@ -663,16 +663,39 @@ const USER_ID_KEY = 'invisible_wallet_user_id';
  */
 async function waitForTransaction(
     server: SorobanRpc.Server,
-    hash: string
+    hash: string,
+    attempts = POLL_MAX_ATTEMPTS
 ): Promise<SorobanRpc.Api.GetTransactionResponse> {
-    for (let i = 0; i < POLL_MAX_ATTEMPTS; i++) {
+    for (let i = 0; i < attempts; i++) {
         const result = await server.getTransaction(hash);
         if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
             return result;
         }
         await new Promise(r => setTimeout(r, POLL_INTERVAL_MS));
     }
-    throw new Error(`Transaction ${hash} not confirmed after ${POLL_MAX_ATTEMPTS} attempts`);
+    throw new Error(`Transaction ${hash} not confirmed after ${attempts} attempts`);
+}
+
+/** For how many seconds a ledger may take the transaction that makes a wallet. */
+const DEPLOY_VALID_SECONDS = 90;
+
+/** How long to wait for the network's time before the device's is taken. */
+const NETWORK_TIME_WAIT_MS = 2_500;
+
+/** `seconds` from now by the network's own clock, in Unix seconds, or null when it does not say. */
+async function networkTimeIn(seconds: number, horizon: Horizon.Server): Promise<number | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), NETWORK_TIME_WAIT_MS);
+    });
+    try {
+        const bounds = await Promise.race([horizon.fetchTimebounds(seconds), tooLong]);
+        return Number(bounds?.maxTime) || null;
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 /**
@@ -1143,7 +1166,12 @@ export class InvisibleWalletCore {
                 )
             );
 
-            const tx = txBuilder.setTimeout(30).build();
+            // By the network's clock: a device's own can be minutes slow, and what is
+            // signed by it is then too late when it arrives.
+            const last = await networkTimeIn(DEPLOY_VALID_SECONDS, horizon);
+            if (last) txBuilder.setTimebounds(0, last);
+            else txBuilder.setTimeout(DEPLOY_VALID_SECONDS);
+            const tx = txBuilder.build();
 
             // Decode the envelope here before asking the RPC to.
             //
@@ -1190,7 +1218,7 @@ export class InvisibleWalletCore {
                 throw rejected(sendResult, submissionTx);
             }
 
-            const txResult = await waitForTransaction(server, sendResult.hash);
+            const txResult = await waitForTransaction(server, sendResult.hash, DEPLOY_VALID_SECONDS);
             if (txResult.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
                 throw new Error(`Transaction failed with status: ${txResult.status}`);
             }

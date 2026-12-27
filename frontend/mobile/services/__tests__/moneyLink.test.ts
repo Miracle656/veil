@@ -2,6 +2,7 @@
  * Money links on a small ledger of their own: what is signed for each, that no key is
  * kept, and that an answer that got lost makes no second link and takes nothing twice.
  */
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Asset, Keypair, Networks, StrKey, TransactionBuilder, type Transaction } from '@stellar/stellar-sdk';
 
 const mockSender = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7));
@@ -18,6 +19,7 @@ const mockForget = jest.fn(async (_key: string) => {});
 jest.mock('expo-secure-store', () => ({ getItemAsync: async (key: string) => (key.includes('money_link_sent') ? mockUnshared : null), setItemAsync: async () => {}, deleteItemAsync: (key: string) => mockForget(key) }));
 
 import { hydrateNetwork, setNetwork } from '../../lib/network';
+import { NOTIFIED_MOVEMENTS_KEY, __resetNotifiedMovementsForTest } from '../../lib/notifiedMovements';
 import { USDC_TESTNET_ISSUER } from '../../shared/lib/assets';
 import { deviceStore } from '../../shared/lib/deviceStore';
 import { inLink, resolveDeepLink } from '../../lib/deepLinks';
@@ -80,6 +82,7 @@ function land(tx: Transaction) {
       const at = balances.findIndex(({ id }) => id === op.balanceId);
       const [{ asset, amount }] = balances.splice(at, 1);
       into(from, asset === 'native' ? Asset.native() : new Asset('USDC', USDC_TESTNET_ISSUER), amount);
+      note(op.balanceId, { type: 'claim_claimable_balance', source_account: from });
     } else if (op.type === 'accountMerge') {
       into(op.destination, Asset.native(), accounts.get(from)!.balances.find((one) => one.asset_type === 'native')!.balance);
       accounts.delete(from);
@@ -135,7 +138,7 @@ beforeEach(() => {
       const one = balances.find((balance) => balance.id === id);
       return one ? { status: 200, body: JSON.stringify(one) } : missing;
     }
-    if (what === 'accounts' && rest === 'operations') {
+    if (rest === 'operations') {
       const all = operations.get(id) ?? [];
       return page(searchParams.get('order') === 'desc' ? [...all].reverse().slice(0, 1) : all);
     }
@@ -314,6 +317,16 @@ describe('taking one', () => {
     answers = ['refused'];
     expect(await taking.takeLink(refOf(url), ticket(T), quiet)).toMatchObject({ is: 'refused', message: expect.stringContaining('still in the link') });
   });
+  it('that is one’s own: it came back, also when the answer got lost, and whoever opens it later is told who has it', async () => {
+    const { url } = await make();
+    answers = ['lost'];
+    expect(await taking.takeLink(refOf(url), ticket(), quiet)).toMatchObject({ is: 'sent', value: { amount: 50_000_000n } });
+    expect(await taking.lookAtLink(refOf(url), S)).toMatchObject({ is: 'taken-back', byMe: true });
+    expect(await taking.takeLink(refOf(url), ticket(), quiet)).toEqual({ is: 'refused', message: 'You took it back. The money is in your account.' });
+    mockMe = mockTaker;
+    expect(await taking.lookAtLink(refOf(url), T)).toEqual({ is: 'taken-back', hash: expect.any(String) });
+    expect(await taking.takeLink(refOf(url), ticket(T), quiet)).toEqual({ is: 'refused', message: taking.TAKEN_BACK });
+  });
   it('a link that is damaged is not asked about', async () => {
     await expect(taking.lookAtLink({ network: 'testnet', secret: 'SABC' }, null)).rejects.toThrow('not right');
   });
@@ -359,6 +372,9 @@ describe('an older link', () => {
     expect(row.xlm).toBe(0n);
     expect(await taking.takeOldBack(ticket(), row, quiet)).toMatchObject({ is: 'sent', value: { coin: 'USDC', amount: 10_000_000n } });
     expect(balances).toEqual([]);
+    // Whoever opens it now is told so, and its sender that they have it.
+    expect(await taking.lookAtLink(ref, S)).toMatchObject({ is: 'taken-back', byMe: true });
+    expect(await taking.lookAtLink(ref, T)).toEqual({ is: 'taken-back', hash: expect.any(String) });
   });
   it('comes back to an account with USDC off when the XLM for turning it on is free, and says so before the passkey', async () => {
     balances = [balance(soon - 172_800)];
@@ -416,5 +432,53 @@ describe('an older link', () => {
     balances = [balance()];
     await expect(taking.lookAtLink({ ...ref, secret: mockTaker.secret() }, null)).rejects.toThrow('not right');
     expect(StrKey.isValidEd25519PublicKey(link.publicKey())).toBe(true);
+  });
+});
+
+describe('money of one’s own that comes back', () => {
+  const link = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 13));
+  const over: links.OldRecord = {
+    id: '00000000da0d57da7d4850e7fc10d2a9d0ebc731f7afb40574c03395b17d49149b91f5be', asset: `USDC:${USDC_TESTNET_ISSUER}`, amount: '1.0000000',
+    claimants: [{ destination: S, predicate: { not: { abs_before_epoch: '1' } } }, { destination: link.publicKey(), predicate: { unconditional: true } }],
+  };
+  /** What counts as told on this phone, which knew of one payment before it was opened. */
+  const told = async () => {
+    await new Promise((done) => setTimeout(done, 5));
+    return JSON.parse((await AsyncStorage.getItem(NOTIFIED_MOVEMENTS_KEY))!) as string[];
+  };
+  const sent = (from: number) => posted.slice(from).map((tx) => tx.hash().toString('hex'));
+  beforeEach(async () => {
+    __resetNotifiedMovementsForTest();
+    await AsyncStorage.setItem(NOTIFIED_MOVEMENTS_KEY, JSON.stringify(['before']));
+  });
+
+  it('is no news when a link is taken back, also when it was sent twice', async () => {
+    await make();
+    const { links: [row] } = (await links.readLinks())!;
+    answers = ['fee'];
+    expect(await links.takeBack(ticket(), row, quiet)).toMatchObject({ is: 'sent' });
+    expect(sent(1)).toHaveLength(2);
+    expect(await told()).toEqual(['before', ...sent(1)]);
+  });
+  it('is no news when the one who made the link opens it', async () => {
+    const { url } = await make();
+    expect(await taking.takeLink(refOf(url), ticket(), quiet)).toMatchObject({ is: 'sent' });
+    expect(await told()).toEqual(['before', ...sent(1)]);
+  });
+  it('is no news when it was in an older link', async () => {
+    balances = [over];
+    expect(await taking.takeOldBack(ticket(), (await links.readLinks())!.old[0], quiet)).toMatchObject({ is: 'sent' });
+    expect(await told()).toEqual(['before', ...sent(0)]);
+    // The same with the link itself.
+    balances = [over];
+    open(link.publicKey(), [native('3.5000000')], { sequence: '1' });
+    expect(await taking.takeLink({ network: 'testnet', secret: link.secret(), balanceId: over.id }, ticket(), quiet)).toMatchObject({ is: 'sent' });
+    expect(await told()).toEqual(['before', ...sent(0)]);
+  });
+  it('is news when somebody else made the link', async () => {
+    const { url } = await make();
+    mockMe = mockTaker;
+    expect(await taking.takeLink(refOf(url), ticket(T), quiet)).toMatchObject({ is: 'sent' });
+    expect(await told()).toEqual(['before']);
   });
 });

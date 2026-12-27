@@ -34,6 +34,7 @@ jest.mock('../network', () => ({
 
 jest.mock('../activity', () => ({ getFeePayerAddress: jest.fn() }));
 
+import { BLEND_TEST_USDC_ISSUER, EURC_TESTNET_ISSUER, USDC_TESTNET_ISSUER } from '../../shared/lib/assets';
 import { getFeePayerAddress } from '../activity';
 import { invocationToRecords, loadHorizonActivity } from '../horizonActivity';
 
@@ -93,11 +94,11 @@ describe('invocationToRecords', () => {
     const feePayer = randomAccount();
     const recipient = randomAccount();
     const [row, ...others] = invocationToRecords(
-      [{ asset_type: 'credit_alphanum4', asset_code: 'USDC', from: contract, to: recipient, amount: '25.0000000' }],
+      [{ asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USDC_TESTNET_ISSUER, from: contract, to: recipient, amount: '25.0000000' }],
       new Set([contract, feePayer]),
       base,
     );
-    expect(row).toEqual({ ...base, type: 'sent', amount: '25', isDust: false, asset: 'USDC', counterparty: recipient });
+    expect(row).toEqual({ ...base, type: 'sent', amount: '25', isDust: false, asset: 'USDC', coin: `USDC:${USDC_TESTNET_ISSUER}`, counterparty: recipient });
     expect(others).toEqual([]);
   });
 
@@ -109,7 +110,7 @@ describe('invocationToRecords', () => {
       new Set([contract]),
       base,
     );
-    expect(row).toEqual({ ...base, type: 'received', amount: '2.5', isDust: false, asset: 'XLM', counterparty: sender });
+    expect(row).toEqual({ ...base, type: 'received', amount: '2.5', isDust: false, asset: 'XLM', coin: 'native', counterparty: sender });
     expect(others).toEqual([]);
   });
 
@@ -285,7 +286,7 @@ describe('classic operations', () => {
     const [me, link] = [randomAccount(), randomAccount()];
     const op = (id: string, more: Record<string, unknown>) => ({ id, transaction_hash: 'one', created_at: '2026-01-01T00:00:00Z', ...more });
     const opened = (starting_balance: string, to = link) => op('open', { type: 'create_account', funder: to === link ? me : link, account: to, starting_balance });
-    const usdc = (from: string, to: string) => op('pay', { type: 'payment', from, to, amount: '5.0000000', asset_type: 'credit_alphanum4', asset_code: 'USDC' });
+    const usdc = (from: string, to: string) => op('pay', { type: 'payment', from, to, amount: '5.0000000', asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USDC_TESTNET_ISSUER });
     const closed = op('close', { type: 'account_merge', account: link, into: me });
     const rows = async (records: unknown[], left = '3.4999400') => {
       horizonCall.mockResolvedValueOnce({ records });
@@ -303,8 +304,52 @@ describe('classic operations', () => {
       expect(await rows([{ ...closed, id: 'close-1' }, usdc(link, me), opened('1.5000000', me)], '1.9999400')).toMatchObject([{ type: 'received', amount: '5', asset: 'USDC', destAmount: '3.4999', destAsset: 'XLM', counterparty: link }]));
     it('XLM alone is counted together', async () =>
       expect(await rows([{ ...closed, id: 'close-2' }, opened('1.0000000', me)], '5.4999700')).toMatchObject([{ type: 'received', amount: '6.5', asset: 'XLM' }]));
+    it('XLM keeps a row of its own beside a coin that Veil does not know', async () =>
+      expect(await rows([{ ...closed, id: 'close-3' }, { ...usdc(link, me), asset_issuer: randomAccount() }])).toMatchObject([{ type: 'received', amount: '3.4999', asset: 'XLM' }, { type: 'received', amount: '5', unknown: true }]));
     it('two payments to one person in one transaction stay two', async () =>
       expect(await rows([usdc(me, link), { ...usdc(me, link), id: 'pay-2', asset_code: undefined, asset_type: 'native' }])).toHaveLength(2));
+  });
+
+  describe('the coin of a row', () => {
+    const [me, other, issuer] = [randomAccount(), randomAccount(), randomAccount()];
+    const [KALE, USDC] = [`KALE:${issuer}`, `USDC:${USDC_TESTNET_ISSUER}`];
+    const credit = (coin: string, prefix = '') => ({ [`${prefix}asset_type`]: 'credit_alphanum4', [`${prefix}asset_code`]: coin.split(':')[0], [`${prefix}asset_issuer`]: coin.split(':')[1] });
+    const read = async (operation: Record<string, unknown>) => {
+      horizonCall.mockResolvedValueOnce({ records: [{ id: `op-${operation.type}`, transaction_hash: 'one', created_at: '2026-01-01T00:00:00Z', amount: '2.0000000', ...operation }] });
+      MockHorizonServer.mockImplementation(() => ({
+        operations: () => ({ forAccount: () => ({ order: () => ({ limit: () => ({ call: horizonCall }) }) }) }),
+        effects: () => ({ forOperation: () => ({ call: async () => ({ records: [{ type: 'account_credited', amount: '1.0000000' }] }) }) }),
+      }));
+      const [row] = await loadHorizonActivity(me, 10);
+      return row;
+    };
+
+    it('is its code and its issuer together, however it moved', async () => {
+      expect(await read({ type: 'payment', from: other, to: me, ...credit(KALE) })).toMatchObject({ type: 'received', coin: KALE });
+      const byAnother = { type: 'path_payment_strict_send', source_amount: '9.0000000', ...credit(KALE, 'source_'), ...credit(USDC) };
+      expect(await read({ ...byAnother, from: me, to: other })).toMatchObject({ type: 'sent', coin: KALE });
+      expect(await read({ ...byAnother, from: other, to: me })).toMatchObject({ type: 'received', coin: USDC });
+      expect(await read({ ...byAnother, from: me, to: me })).toMatchObject({ type: 'swapped', coin: KALE, destCoin: USDC });
+      expect(await read({ type: 'invoke_host_function', asset_balance_changes: [{ from: other, to: me, amount: '2.0000000', ...credit(KALE) }] })).toMatchObject({ type: 'received', coin: KALE });
+      const reserves = [{ asset: 'native', amount: '1.0000000' }, { asset: KALE, amount: '7.0000000' }];
+      expect(await read({ type: 'liquidity_pool_deposit', reserves_deposited: reserves })).toMatchObject({ pool: 'in', coin: 'native', destCoin: KALE });
+      expect(await read({ type: 'liquidity_pool_withdraw', reserves_received: [...reserves].reverse() })).toMatchObject({ pool: 'out', coin: KALE, destCoin: 'native' });
+      expect(await read({ type: 'create_account', funder: other, account: me, starting_balance: '3.0000000' })).toMatchObject({ type: 'received', coin: 'native' });
+      expect(await read({ type: 'account_merge', account: other, into: me })).toMatchObject({ type: 'received', coin: 'native' });
+    });
+
+    it.each([
+      ['Circle’s dollars', 'USDC', USDC_TESTNET_ISSUER],
+      ['Blend’s dollars', 'USDC', BLEND_TEST_USDC_ISSUER],
+      ['Circle’s euros', 'EURC', EURC_TESTNET_ISSUER],
+    ])('keeps its name on the test network when Veil offers it there: %s', async (_, code, from) => {
+      const row = await read({ type: 'payment', from: other, to: me, ...credit(`${code}:${from}`) });
+      expect([row.asset, row.unknown]).toEqual([code, undefined]);
+    });
+
+    it('is not known on the test network either when somebody else made it', async () => {
+      expect(await read({ type: 'payment', from: other, to: me, ...credit(`USDC:${issuer}`) })).toMatchObject({ asset: 'USDC', unknown: true });
+    });
   });
 
   // A payment by way of another coin has two sums: what left whoever paid, and what arrived.

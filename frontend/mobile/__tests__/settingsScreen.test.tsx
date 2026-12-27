@@ -31,8 +31,10 @@ jest.mock('../lib/onramp', () => ({ isNairaVerified: async () => false, isNairaK
 jest.mock('../lib/whatsNew', () => ({ ...jest.requireActual('../lib/whatsNew'), askForWhatsNew: () => mockAsk() }));
 
 const settle = () => act(async () => new Promise((ok) => setTimeout(ok, 5)));
+const drawn: ReturnType<typeof draw>[] = [];
 const show = async (phone?: typeof SMALL) => {
   const tree = draw(<SettingsScreen />, phone);
+  drawn.push(tree);
   await settle();
   return tree;
 };
@@ -45,6 +47,8 @@ beforeEach(() => {
   mockPush.mockClear();
   mockSetNetwork.mockClear();
 });
+// What is said in passing goes away after 2.6 seconds, when this file is long over.
+afterEach(() => act(() => drawn.splice(0).forEach((tree) => tree.unmount())));
 
 const ROWS = ['Passkeys', 'Ways back in', 'Lock', 'Apps with permission', 'Address book', 'What’s new', 'Look', 'Money shown in', 'Notifications', 'Help and about', 'Remove this wallet'];
 
@@ -111,6 +115,7 @@ it('says what notifications are on', () => {
 it('leads to the pages of Settings, from its first page and from Help and about', async () => {
   const main = await show();
   const about = draw(<AboutScreen />);
+  drawn.push(about);
   await settle();
   for (const [id, to] of [
     ['about-profile', '/settings/profile'],

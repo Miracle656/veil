@@ -1,66 +1,101 @@
 # Veil Mobile
 
-Expo (expo-router + TypeScript) mobile app for Veil. The screens are still
-placeholders — no wallet SDK is wired up yet — but the routes exist so deep
-links have somewhere to land.
+The Veil app for Android, built with Expo (expo-router and TypeScript). It opens a
+wallet with a passkey, sends and receives, swaps, makes money links, holds a Veil name,
+buys airtime, cashes out to a Nigerian bank, and has Pools, Yield, Perps, agent limits
+and dollars from other chains on its DeFi side. People get it as one file from this
+repository's releases. There is no iOS release.
 
 ## Getting started
 
 ```bash
 cd frontend/mobile
 npm install
-npx expo start
+npx expo run:android     # builds the app and puts it on the emulator or the phone
+npx expo start           # from then on, while that build is installed
 ```
 
-Then press `i` for the iOS simulator, `a` for the Android emulator, or `w` for web.
+Passkeys and links from outside need such a build; Expo Go has neither. The build also
+compiles `modules/spp-native`, for which it needs Rust: see its
+[README](modules/spp-native/README.md).
+
+An emulator has no passkey. On the test network a wallet can be made without one: "Make
+a wallet", then "Try it without a passkey". `EXPO_PUBLIC_NETWORK` (`testnet` or
+`mainnet`) says which network a new installation starts on.
 
 ## Checks
 
 ```bash
 npm run typecheck
+npm run lint
 npm test
+node scripts/copy-shared.mjs --check    # the code that comes from the website is the same there
 ```
 
-`npm test` runs Jest through the `jest-expo` preset. Suites live next to the code
-they cover, in `lib/__tests__/`.
+`npm test` runs Jest through the `jest-expo` preset. Suites live in `__tests__` folders
+next to the code they cover, and those of whole pages in `__tests__/`. The
+[walks on an emulator](.maestro/README.md) run on GitHub.
 
-## Theming
+## Structure
 
-The app ships light and dark modes. `lib/theme.ts` holds the palette — a
-`ThemeColors` record per theme — plus the active selection, persisted to
-AsyncStorage under the same `veil_theme` key the web wallet uses.
+| Folder | What is in it |
+| --- | --- |
+| `app/` | The pages. `app/(tabs)/` has the four places of the bottom bar: Home (`dashboard.tsx`), Services, Activity and Agent. |
+| `components/kit/` | The parts that every page is built from. |
+| `components/<name>/` | What belongs to one page or one card. `components/home/tools.tsx` lists the DeFi cards on Home. |
+| `services/` | What pages call to read and to pay, one file for each thing: `send.ts`, `swap.ts`, `moneyLink.ts`, `pools.ts`. |
+| `lib/` | What lies under that: the network, keys and storage, links from outside, notifications, sums. |
+| `shared/` | Copies of the website's code. Change the website, never these: see [DeFi](#defi-the-websites-code-and-the-services). |
+| `theme/` | Colours, measures and type. |
+| `modules/` | Our own native code: `spp-native`, and `veil-cover`, which covers the money in the list of recent apps. |
+| `plugins/` | What is changed in the Android project when it is made. |
+| `scripts/` | The copy of the shared code, the icons and fonts, a run on the test network. |
+| `.maestro/` | Walks through the app on an emulator. |
 
-Screens read colours through the `useTheme` hook and build their styles from
-them:
+Native `ios/` and `android/` folders are generated on demand (via prebuild/EAS) and
+are gitignored, along with `node_modules/` and `.expo/`.
 
-```tsx
-const { colors } = useTheme();
-const styles = useMemo(() => createStyles(colors), [colors]);
-```
+## DeFi: the website's code, and the services
 
-Drop `<ThemeToggle />` anywhere to let the user switch; no provider is needed,
-matching the web wallet's standalone `useTheme`. New screens should style from
-`ThemeColors` roles rather than literal hex values, so light mode cannot be
-forgotten.
+- `shared/lib` and `shared/hooks` are copies of the website's `frontend/wallet/lib` and `hooks`.
+  Change the website, then run `node scripts/copy-shared.mjs`. A test fails while the two differ.
+  The files that the app has of its own (network, storage, passkey, key, server) are listed in
+  the script as `OURS`.
+- `services/` is what screens call: one file for each feature. Wrap a DeFi screen in
+  `services/OnNetwork.tsx`, read with `useRead`, and act with `useDoing`.
+- `node scripts/live-testnet.mjs` tries all of it on testnet with keys made for the run.
+  `--record` writes the answers down for the tests.
+
+## Look
+
+Pages are built from the parts in `components/kit`. A part takes its colours from what
+it stands on: `On` names the ground (the page, or a block of one colour), and
+`useGround()` gives the colours that belong on it. `theme/` holds the grounds, the
+measures and the type. Take colours from there, never as literal hex values, so that
+light mode cannot be forgotten.
+
+The app is light, dark, or as the phone is (Settings, Look). `lib/theme.ts` keeps the
+choice in AsyncStorage, under the name that the web wallet uses for its own
+(`veil_theme`). `useTheme()` reads it anywhere; no provider is needed.
 
 ## App lock
 
-`/settings/security` controls the lock policy: how long the app may sit idle
-before it locks (5 / 15 / 30 minutes, or never) and whether unlocking must
-present a biometric factor. The timeout is stored under the same
-`veil_idle_lock_minutes` key the web wallet uses, so the choice carries between
-clients.
+Veil asks for the phone's lock every time it is opened (`components/StartGate.tsx`), and
+again after more than a minute in the background or an idle time without a touch
+(`hooks/useInactivityLock.ts`, which leads to `app/lock.tsx`). The money is covered the
+moment the app is left (`lib/cover.ts`). A phone without a lock is never asked, and
+neither is somebody who has no wallet yet.
 
-`lib/appLock.ts` holds both the policy and `createIdleWatcher`, the countdown the
-lock screen (backlog #28) wires to. Changing the timeout applies immediately —
+`/settings/security` sets the idle time: 5, 15 or 30 minutes, or never. `lib/appLock.ts`
+holds the choice and `createIdleWatcher`, the countdown. A change applies at once:
 watchers subscribe to the settings store and reschedule, including shortening a
 countdown that is already past its new deadline.
 
-Two things differ from the web wallet's `lib/idle-lock.ts`. Activity is reported
-explicitly through `noteActivity()`, since React Native has no global
-mouse/keyboard stream. And backgrounding is not treated as activity: JS timers
-do not run reliably while the app is away, so the watcher records when it left
-the foreground and locks on return if the idle period already elapsed.
+Two things differ from the web wallet's `lib/idle-lock.ts`. Touches are reported through
+`noteTouch()` from the root layout, since React Native has no global mouse/keyboard
+stream. And backgrounding is not treated as activity: JS timers do not run reliably
+while the app is away, so the watcher records when it left the foreground and locks on
+return if the idle period already elapsed.
 
 ## Notifications
 
@@ -76,6 +111,8 @@ unlock.
 | Payment received | Payment received | A payment arrived. |
 | Payment sent | Payment sent | A payment was sent. |
 | Transaction confirmed | Transaction confirmed | A transaction was confirmed. |
+| A cash-out went on | Your cash-out | For example "The naira are in the account." |
+| Airtime went on | Your airtime | For example "It is sent to the phone." |
 
 `lib/notifications.ts` posts them. Earlier versions also scheduled greetings for
 Christmas Day and New Year's Day; `lib/oldGreetings.ts` takes back any that are
@@ -83,6 +120,25 @@ still waiting on the phone, at the first start. The data of a transfer
 notification holds a route, the event type and the activity record id.
 `__tests__/notificationTexts.test.ts` goes over every text and lists the files
 that may post one, so a new notification is added there too.
+
+## Without a connection
+
+`<ConnectivityProvider>` subscribes to `@react-native-community/netinfo` and exposes
+the current network state through `useConnectivity()`. When NetInfo positively
+reports no usable connection, `components/ConnectivityGate.tsx` pushes `/offline`; when
+connectivity returns it pops back to the screen the user was on. "Go on anyway" leaves
+the offline screen for good, because a check can be wrong. An unknown state
+(`isInternetReachable: null`, common while NetInfo is still probing) is treated as
+online, so the screen never flashes on a healthy connection.
+
+`lib/outbox.ts` can keep an action and do it when the connection is back:
+`registerOutboxHandler(type, handler)` says how it is done, and `enqueue(type, payload)`
+from `useConnectivity()` puts one in. The queue is persisted to `AsyncStorage` and
+flushed on the offline → online transition, one action at a time in the order it was
+queued. An action that throws stays queued and is retried on the next flush; after
+`MAX_ATTEMPTS` (5) it is dropped so one permanently broken action cannot wedge
+everything behind it. Actions whose `type` has no registered handler are dropped for
+the same reason. No page puts anything into it today.
 
 ## Encrypted backups
 
@@ -101,24 +157,6 @@ rejects the metadata before encryption if it finds a secret-looking field.
 Every field of the envelope is authenticated. A backup opened with the wrong
 passphrase, or altered by so much as a bit, fails with `BackupTamperError` and
 changes nothing on the device — there is no partial restore.
-## Agent chat
-
-`/agent` is the mobile client for the Claude-powered assistant in
-`packages/agent`. It speaks the same protocol as the web wallet's
-`/agent` page — `chat` and `clear_history` out, `thinking` / `response` /
-`error` / `history_cleared` back — and shares its storage keys, so the profile
-you set up in the browser carries over.
-
-Point it at a server with `EXPO_PUBLIC_AGENT_URL` (defaults to
-`https://app.useveilapp.xyz/api/agent`).
-
-The transport lives in `lib/agentClient.ts`, separated from the screen because a
-phone's network connection drops constantly — backgrounding the app is enough. It
-sends one HTTPS POST per message, carrying the recent conversation, and waits for
-the reply. There is no retry and no queue: the agent server keeps no outbox, so a
-request interrupted by a drop has failed, and the screen says so instead of
-spinning forever, leaving the user to send it again. The external dependencies
-are injectable, which is how the failure paths are tested.
 
 ## Recovery (SEP-30)
 
@@ -155,211 +193,138 @@ rotation.
 
 SEP-10 authentication is out of scope here, as it is in `sdk/src/recovery`: each
 server's session token is pasted into the screen and kept in memory only.
-## Agent
 
-`/agent` is the chat surface for the Claude-powered agent in `packages/agent`. Point
-it at the service before running:
+## Multisig
 
-```bash
-# frontend/mobile/.env.local
-EXPO_PUBLIC_AGENT_URL=https://app.useveilapp.xyz/api/agent
-```
+`/multisig` (Settings, Passkeys, "Several people approve") connects to a deployed
+M-of-N wallet
+(`contracts/multisig-wallet`) and runs the full lifecycle: an owner raises a
+transfer, owners approve it, and the approval that reaches the threshold
+executes it.
 
-The agent can read, explain, and propose — it cannot move funds. Each message type
-renders differently: prose from the agent (with `**bold**` and `` `code` `` shown as
-styled text, never as interpreted markup), the user's own messages, service errors,
-app notices, and transaction proposals.
+There is no Execute button, because the contract has no `execute` entry point —
+`sign_transaction` performs the transfer in the same invocation that reaches the
+threshold. The screen names that approval for what it is ("Approve and execute")
+rather than implying a separate step that does not exist.
 
-A proposal is decoded from its XDR here, so the amounts and destinations on screen
-come from the transaction itself; the agent's own summary is shown beneath them,
-labelled as the agent's words. An operation the app cannot describe is called out
-rather than passed over, and a proposal whose XDR will not decode cannot be
-approved at all.
+Deployment stays on the desktop wizard; the contract address is stored under the
+same `veil_multisig_contract` key the web wallet uses. Point the screen at a
+network with `EXPO_PUBLIC_SOROBAN_RPC_URL` and `EXPO_PUBLIC_NETWORK_PASSPHRASE`
+(defaults to Soroban testnet).
 
-Approving requires the device passkey. The prompt is over the transaction's own
-hash, so the biometric is bound to the transaction being approved; only after it
-clears is the fee-payer key read from the keychain and the transaction signed and
-submitted. Dismissing the prompt is a decline, not an error. A transaction sourced
-from any account other than this wallet's fee payer is refused before the prompt
-is ever raised.
+`lib/multisig.ts` holds the rules the screen applies before touching the chain —
+amount conversion, owner and duplicate-approval checks, and whether the next
+approval is the deciding one — so a rejection arrives immediately instead of as
+a contract panic after a fee.
 
-## SPP native module
+## The assistant
 
-`modules/spp-native/` is the native boundary to Nethermind/SDF's
-`stellar-private-payments` SDK: SPP's note model, transaction graph and sync
-state, exposed to JS through uniffi and an Expo Android module. **Proving is
-not wired through it yet** — `prove`/`verify` fail closed until callers send
-the SDK's own `TransactParams` witness and the pool's published circuit
-artifacts reach its `CircuitStore` on the device. Veil owns no SPP circuit,
-setup or verifier, so that is a prerequisite, not a TODO. The module's own
-[README](modules/spp-native/README.md) has the build wiring and the full
-blocker list.
+The Agent tab, `app/(tabs)/agent.tsx`, is the app's side of the Claude-powered assistant
+in `packages/agent`, which runs inside the web wallet's deployment.
+`EXPO_PUBLIC_AGENT_URL` points it somewhere else (the default is
+`https://app.useveilapp.xyz/api/agent`).
 
-The app treats the module as optional everywhere. `lib/sppProver.ts` loads
-it with `requireOptionalNativeModule` and returns typed `E_UNAVAILABLE`
-errors when the binary does not carry it, so a build without the module
-still launches — the same contract the background task follows with
-`expo-background-task`. Screens that need a proof still use the WASM path,
-and `lib/privacy.ts` keeps refusing to shield, send or unshield with
-`ENGINE_PENDING_MESSAGE`.
+The transport lives in `lib/agentClient.ts`, separated from the screen because a phone's
+network connection drops constantly. It sends one HTTPS POST per message, carrying the
+recent conversation, and waits for the reply. There is no retry and no queue: the agent
+server keeps no outbox, so a request interrupted by a drop has failed, and the screen
+says so, leaving the user to send it again. The external dependencies are injectable,
+which is how the failure paths are tested.
 
-`/privacy/benchmark` (from Settings → Privacy) calls the real module and times
-whatever it returns, which today is the `prover` refusal. That is the input
-the native-vs-WASM decision record still needs; the fixture lives in
-`lib/sppBenchmark.ts` alone, since the Rust-side twin left with the deleted
-local circuit.
+The assistant can read, explain and prepare. It cannot move money. Its prose is shown as
+words (`**bold**` and `` `code` `` as letters of another kind, never as markup that does
+something). What it prepares either opens the page it is for, filled in, or is a
+transaction to approve on the spot.
 
-## Size of the Android download
+Such a transaction is decoded from its XDR here (`lib/agentMessages.ts`), so what the
+screen says comes from the transaction itself, never from the assistant's words. One
+that cannot be read, that holds an operation the app cannot show, that uses a coin Veil
+does not know, or that is not from this wallet's own spending account cannot be approved
+at all (`services/proposal.ts`).
 
-People get Veil as one APK from GitHub, many of them on paid mobile data, so the
-file carries only what a phone needs. `node scripts/apk-size.mjs app.apk` (from
-the root of the repository) lists what is inside; the community build runs it and
-stops above 40 MB.
+Approving asks for the passkey over the transaction's own hash, so the approval holds
+for what was on the screen and nothing else. Only then is the spending account's key
+read, and the transaction signed and sent. Closing the prompt is a no, not an error.
 
-- `plugins/withAndroidSmallApk.js`: R8, packed libraries, and in builds for people
-  (`APP_ENV` is `production` or `preview`) only the processors of phones and no
-  development launcher.
-- `plugins/veil-proguard-rules.pro`: what R8 must not remove. **A new native
-  package that is called by name needs a line here.** R8 gives no error; the
-  feature fails on the phone. Try it in a release build.
-- `metro.slim.js`: packages of which the app uses one function, or none, and
-  packages npm installed several times in the same version.
-- `assets/fonts/`: Latin letters only, made by `scripts/subset-fonts.sh`. Import a
-  font from its own folder, never from the index of the package: that one brings
-  every cut.
+## Deep linking
 
-To see on a computer what people will get:
+Three URL families open the app, and all three resolve to the same in-app routes:
 
-```bash
-APP_ENV=production npx expo prebuild --platform android   # also edits package.json: do not commit that
-cd android && ./gradlew assembleRelease
-```
+| Incoming URL | Resolves to |
+| --- | --- |
+| `veil://pay?to=G…&amount=10` | `/pay` → `/send`, prefilled |
+| `https://app.useveilapp.xyz/pay/M…?asset=XLM&amount=10` | `/send`, with the whole pay link of a deposit address |
+| `https://app.useveilapp.xyz/m#<code>` and `/mt#<code>` | `/claim`, a [money link](../../docs/MONEY_LINKS.md) |
+| `https://app.useveilapp.xyz/receive` | `/receive` |
+| `web+stellar:pay?destination=G…&amount=10` | `/pay`, raw URI preserved as `uri` |
+| `veil://pools`, `/yield`, `/perps`, `/agent-limits` | Home, with that card open |
+| `veil://create-wallet`, `/link-discord?code=…`, `/token/XLM` | the page of that name |
+| a page that only the website has, such as `/vault` | `/not-here`, which says so |
+| anything else | `/` |
 
-That file carries a public key and is for emulators. Passkeys work only in a build
-with Veil's own key, which the workflow `Mobile APK (community)` makes:
+`app/+native-intent.ts` is called by expo-router for every inbound link, on a
+cold start (`initial: true`) and on a warm resume (`initial: false`) alike, which
+is what makes the two behave identically. It delegates to `resolveDeepLink()` in
+`lib/deepLinks.ts`.
 
-```bash
-gh workflow run mobile-apk.yml --ref <branch> -f audience=test      # a draft release, only for people who can write here
-gh workflow run mobile-apk.yml --ref main -f audience=everyone      # public: the app and the website offer it at once
-```
+Inbound links are untrusted — any app, web page, or QR code can send one — so the
+resolver matches a fixed allowlist of routes and copies only the query parameters
+each route declares. Foreign hosts, unknown schemes, unknown paths, and
+over-long URLs all fall back to `/` instead of navigating.
 
-A test build installs over the published app. The way back is to remove it, and
-with it goes every key that lives only on that phone.
+A SEP-7 request goes to Send as it came. `services/send.ts` reads it with `lib/sep7.ts`,
+the way it reads a scanned one, and takes all of it or none.
 
-### Reading a crash report
+The key in a money link is kept in memory only, never in a route and never on the disk.
 
-A report names our classes, but its line numbers belong to the finished file. The
-community build keeps the two maps of that build for 90 days, under **Artifacts**
-of the run, as `veil-crash-maps-<run>`. They fit only the build they came with.
+### Testing links locally
+
+The schemes are only registered in a dev-client or standalone build — deep links
+do not reach the app through Expo Go.
 
 ```bash
-# Java and Kotlin; the command is in the Android SDK (cmdline-tools)
-retrace mapping.txt report.txt
-# JavaScript; `node_modules/.bin/metro-symbolicate` came with React Native
-metro-symbolicate index.android.bundle.map < report.txt
+# Android (emulator or device)
+adb shell am start -W -a android.intent.action.VIEW \
+  -d "veil://pay?to=GABC&amount=10" xyz.veil.wallet
+adb shell am start -W -a android.intent.action.VIEW \
+  -d "https://app.useveilapp.xyz/receive" xyz.veil.wallet
+
+# iOS simulator
+xcrun simctl openurl booted "veil://pay?to=GABC&amount=10"
+xcrun simctl openurl booted "https://app.useveilapp.xyz/receive"
 ```
 
-## Branded assets
+Run each command twice: once with the app force-quit (cold start) and once with
+it backgrounded (warm resume). Both must land on the same screen.
 
-`assets/images/` holds the app icon, the Android adaptive icon layers
-(foreground, background, monochrome), the splash picture, the notification icon
-and the web favicon: the gold (`#FDDA24`) mark of three bars on near-black
-(`#0F0F0F`). `scripts/generate-icons.mjs` draws them, and `app.config.ts` wires
-them in. The splash takes its width and its colour from `lib/splash.json`, for
-the native splash and for `components/BrandSplash.tsx` alike.
+### Universal / app link setup
 
-## Structure
+Two verification files are served by the wallet web app from
+`frontend/wallet/public/.well-known/`:
 
-- `app/_layout.tsx` — root Stack navigator (expo-router) wrapped in the connectivity provider.
-- `app/index.tsx` — placeholder home route.
-- `app/offline.tsx` — offline screen, shown automatically when connectivity drops.
-- `lib/connectivity.tsx` — NetInfo-backed provider, `useConnectivity()` hook.
-- `lib/outbox.ts` — durable queue of actions taken while offline.
-- `hooks/useTheme.ts`, `components/ThemeToggle.tsx`, `lib/theme.ts` — theming.
-- `app/_layout.tsx` — root Stack navigator (expo-router).
-- `app/index.tsx` — placeholder home route, with the Connect dApp entry point.
-- `components/ConnectDAppModal.tsx` — scan or paste a WalletConnect URI.
-- `hooks/useWalletConnect.ts` — React binding over the WalletConnect store.
-- `lib/walletConnect.ts` — WalletConnect client, pairing, sessions and signing.
-- `lib/walletConnectHelpers.ts` — pure parsing/validation helpers (unit-tested).
-- `app/_layout.tsx` — root Stack navigator (expo-router), with the approval modal.
-- `app/index.tsx` — placeholder home route, with the Connect dApp entry point.
-- `components/ConnectDAppModal.tsx` — scan or paste a WalletConnect URI.
-- `components/WalletConnectApprovalModal.tsx` — approve or reject dApp requests.
-- `hooks/useWalletConnect.ts` — React binding over the WalletConnect store.
-- `lib/walletConnect.ts` — WalletConnect client, pairing, sessions and signing.
-- `lib/walletConnectHelpers.ts` — pure parsing/validation helpers (unit-tested).
-- `app/recover.tsx` — SEP-30 recovery screen.
-- `lib/recovery.ts` — SEP-30 client, recovery transactions, pending-recovery state (unit-tested).
-- `app/agent.tsx` — agent chat, with passkey-gated transaction proposals.
-- `lib/agentMessages.ts` — agent frame parsing and transaction review (unit-tested).
-- `lib/passkey.ts` — device passkey signer for dApp requests.
-- `lib/webauthn.ts` — WebAuthn encoding and DER signature conversion (unit-tested).
-- `lib/polyfills.ts` — React Native shims WalletConnect and the Stellar SDK need.
-- `app/dapps.tsx` — the dApp directory; the only way into the in-app browser.
-- `app/dapp.tsx` — the browser shell: allow-list gate, origin chrome, injected provider, approval queue.
-- `lib/dappAllowlist.ts` — the origins Veil will load, with their display names.
-- `lib/dappNavigation.ts` — pure navigation/popup decisions for that shell (unit-tested).
-- `lib/dappProvider.ts` — the SEP-43 script injected into the page, plus the request envelope it speaks (unit-tested).
-- `lib/dappProviderBridge.ts` — the app side of that envelope: origin checks, approval, signing, replies (unit-tested).
-- `lib/transactionRequestDetails.ts` — decodes a transaction or auth entry far enough to show it honestly (unit-tested).
-- `components/DappApprovalModal.tsx` — the sheet that answers a provider request.
+- `assetlinks.json` holds the SHA-256 fingerprint of the certificate that signs the
+  published Android app. A build signed with another key, which every local build is,
+  gets neither the `https://` links nor the wallet's passkeys. If the app is ever
+  distributed through Google Play, the Play App Signing fingerprint goes in beside it.
+- `apple-app-site-association` still has the placeholder `APPLE_TEAM_ID`. Before an iOS
+  build it needs the Apple Developer Team ID that signs `xyz.veil.wallet`, or iOS will
+  silently keep opening links in the browser. The file must be served over HTTPS as
+  `application/json`, with no redirect and no `.json` extension.
 
-Native `ios/` and `android/` folders are generated on demand (via prebuild/EAS) and
-are gitignored, along with `node_modules/` and `.expo/`.
+`frontend/wallet/next.config.js` pins the `Content-Type` on both files. After
+deploying, verify with Apple's CDN
+(`https://app-site-association.cdn-apple.com/a/v1/app.useveilapp.xyz`) and Google's
+[Digital Asset Links API](https://developers.google.com/digital-asset-links/tools/generator).
 
-## Tests
-
-```bash
-npm test        # jest-expo
-npm run typecheck
-```
-
-## Connectivity and the offline outbox
-
-`<ConnectivityProvider>` subscribes to `@react-native-community/netinfo` and exposes
-the current network state through `useConnectivity()`. When NetInfo positively
-reports no usable connection, the root layout pushes `/offline`; when connectivity
-returns it pops back to the screen the user was on, so navigation state survives
-the interruption. An unknown state (`isInternetReachable: null`, common while
-NetInfo is still probing) is treated as online, so the offline screen never
-flashes on a healthy connection.
-
-Rather than letting a network call fail while offline, a screen queues the action:
-
-```ts
-import { useConnectivity } from '../lib/connectivity';
-
-const { isOnline, enqueue } = useConnectivity();
-
-if (!isOnline) {
-  await enqueue('payment.send', { destination, amount });
-  return;
-}
-```
-
-Feature code registers the handler that actually performs the action. Registering
-at module scope (or in a provider effect) means the handler is present whenever a
-flush runs:
-
-```ts
-import { registerOutboxHandler } from '../lib/outbox';
-
-registerOutboxHandler('payment.send', async (payload) => {
-  await sendPayment(payload as SendPaymentInput);
-});
-```
-
-The queue is persisted to `AsyncStorage`, so it survives an app restart. It is
-flushed automatically on the offline → online transition, one action at a time in
-the order it was queued. An action that throws stays queued with its attempt count
-bumped and is retried on the next flush; after `MAX_ATTEMPTS` (5) it is dropped so
-one permanently broken action cannot wedge everything behind it. Actions whose
-`type` has no registered handler are dropped for the same reason.
 ## WalletConnect
 
-The app pairs with external dApps over WalletConnect v2 so a user can approve web
-app transactions from their phone. Set the project id from
+`lib/walletConnect.ts` can pair with external dApps over WalletConnect v2, keep their
+sessions and answer their requests. **No page leads to pairing today:**
+`components/ConnectDAppModal.tsx`, which scans or takes a `wc:` address, is opened by
+nothing. People reach apps through the directory and [the browser](#the-dapp-browser-provider)
+inside Veil, which ask for approval in the same way.
+
+To work on it, set the project id from
 [WalletConnect Cloud](https://cloud.walletconnect.com) before running:
 
 ```bash
@@ -367,14 +332,13 @@ app transactions from their phone. Set the project id from
 EXPO_PUBLIC_WC_PROJECT_ID=your_project_id
 EXPO_PUBLIC_NETWORK=testnet                   # or mainnet
 EXPO_PUBLIC_SOROBAN_RPC_URL=https://soroban-testnet.stellar.org
-EXPO_PUBLIC_PASSKEY_RP_ID=veil.app            # domain the passkey is registered against
+EXPO_PUBLIC_PASSKEY_RP_ID=app.useveilapp.xyz  # the default: the domain the passkey is registered against
 ```
 
-Tap **Connect dApp** on the home screen, then either scan the dApp's QR code or
-paste its `wc:` URI. A pasted or scanned deep link that wraps the pairing URI in a
-query parameter is unwrapped automatically. Once the dApp sends its session
-proposal the sheet shows who is asking and what they get, and the session is only
-established after an explicit approve.
+The sheet scans the dApp's QR code or takes its `wc:` URI. A pasted or scanned deep
+link that wraps the pairing URI in a query parameter is unwrapped automatically. Once
+the dApp sends its session proposal the sheet shows who is asking and what they get,
+and the session is only established after an explicit approve.
 
 Sessions are namespaced to `stellar:testnet` or `stellar:pubnet` depending on
 `EXPO_PUBLIC_NETWORK`, and advertise `stellar_signXDR` and
@@ -446,6 +410,8 @@ the same relying-party id the wallet's passkey was registered against.
 
 ## The dApp browser provider
 
+`app/dapps.tsx`, the directory, is the only way into the browser, and
+`lib/dappAllowlist.ts` lists what it may open.
 `app/dapp.tsx` loads one allow-listed origin at a time, and a dApp in that page
 finds a wallet the way it does anywhere else: `window.freighterApi`, plus
 `window.veil` as the same object. The script in `lib/dappProvider.ts` is injected
@@ -502,100 +468,87 @@ sheet is shown per call, and every entry in an accepted batch is signed with the
 same ceremony `signXdrPayload` uses, because the contract's `__check_auth` cannot
 tell the two doors apart.
 
-## Deep linking
+## SPP native module
 
-Three URL families open the app, and all three resolve to the same in-app routes:
+`modules/spp-native/` is the native boundary to Nethermind/SDF's
+`stellar-private-payments` SDK: SPP's note model, transaction graph and sync
+state, exposed to JS through uniffi and an Expo Android module. **Proving is
+not wired through it yet** — `prove`/`verify` fail closed until callers send
+the SDK's own `TransactParams` witness and the pool's published circuit
+artifacts reach its `CircuitStore` on the device. Veil owns no SPP circuit,
+setup or verifier, so that is a prerequisite, not a TODO. The module's own
+[README](modules/spp-native/README.md) has the build wiring and the full
+blocker list.
 
-| Incoming URL | Resolves to |
-| --- | --- |
-| `veil://pay?to=G…&amount=10` | `/pay` → `/send`, prefilled |
-| `https://app.useveilapp.xyz/receive` | `/receive` |
-| `web+stellar:pay?destination=G…&amount=10` | `/pay`, raw URI preserved as `uri` |
-| anything else | `/` |
+The app treats the module as optional everywhere. `lib/sppProver.ts` loads
+it with `requireOptionalNativeModule` and returns typed `E_UNAVAILABLE`
+errors when the binary does not carry it, so a build without the module
+still launches — the same contract the background task follows with
+`expo-background-task`. Private payments are not in the app: `lib/privacy.ts`
+refuses to shield, send or unshield with `ENGINE_PENDING_MESSAGE`, no page leads
+to `app/privacy/`, and a link to them says that they are in the web wallet.
 
-`app/+native-intent.ts` is called by expo-router for every inbound link, on a
-cold start (`initial: true`) and on a warm resume (`initial: false`) alike, which
-is what makes the two behave identically. It delegates to `resolveDeepLink()` in
-`lib/deepLinks.ts`.
+`/privacy/benchmark`, a page for developers, calls the real module and times
+whatever it returns, which today is the `prover` refusal. That is the input
+the native-vs-WASM decision record still needs; the fixture lives in
+`lib/sppBenchmark.ts` alone, since the Rust-side twin left with the deleted
+local circuit.
 
-Inbound links are untrusted — any app, web page, or QR code can send one — so the
-resolver matches a fixed allowlist of routes and copies only the query parameters
-each route declares. Foreign hosts, unknown schemes, unknown paths, and
-over-long URLs all fall back to `/` instead of navigating.
+## Size of the Android download
 
-Full SEP-7 validation (address checksums, amount ranges, hostile callbacks) is
-the job of the handler in backlog #38. `sdk/src/sep7.ts` already implements it
-for the web wallet; the raw URI is forwarded to `/pay` as `uri` so that handler
-can parse the original request unmodified.
+People get Veil as one APK from GitHub, many of them on paid mobile data, so the
+file carries only what a phone needs. `node scripts/apk-size.mjs app.apk` (from
+the root of the repository) lists what is inside; the community build runs it and
+stops above 40 MB.
 
-### Testing links locally
+- `plugins/withAndroidSmallApk.js`: R8, packed libraries, and in builds for people
+  (`APP_ENV` is `production` or `preview`) only the processors of phones and no
+  development launcher.
+- `plugins/veil-proguard-rules.pro`: what R8 must not remove. **A new native
+  package that is called by name needs a line here.** R8 gives no error; the
+  feature fails on the phone. Try it in a release build.
+- `metro.slim.js`: packages of which the app uses one function, or none, and
+  packages npm installed several times in the same version.
+- `assets/fonts/`: Latin letters only, made by `scripts/subset-fonts.sh`. Import a
+  font from its own folder, never from the index of the package: that one brings
+  every cut.
 
-The schemes are only registered in a dev-client or standalone build — deep links
-do not reach the app through Expo Go.
+To see on a computer what people will get:
 
 ```bash
-# Android (emulator or device)
-adb shell am start -W -a android.intent.action.VIEW \
-  -d "veil://pay?to=GABC&amount=10" xyz.veil.wallet
-adb shell am start -W -a android.intent.action.VIEW \
-  -d "https://app.useveilapp.xyz/receive" xyz.veil.wallet
-
-# iOS simulator
-xcrun simctl openurl booted "veil://pay?to=GABC&amount=10"
-xcrun simctl openurl booted "https://app.useveilapp.xyz/receive"
+APP_ENV=production npx expo prebuild --platform android   # also edits package.json: do not commit that
+cd android && ./gradlew assembleRelease
 ```
 
-Run each command twice: once with the app force-quit (cold start) and once with
-it backgrounded (warm resume). Both must land on the same screen.
+That file carries a public key and is for emulators. Passkeys work only in a build
+with Veil's own key, which the workflow `Mobile APK (community)` makes:
 
-### Universal / app link setup
+```bash
+gh workflow run mobile-apk.yml --ref <branch> -f audience=test      # a draft release, only for people who can write here
+gh workflow run mobile-apk.yml --ref main -f audience=everyone      # public: the app and the website offer it at once
+```
 
-Two verification files are served by the wallet web app from
-`frontend/wallet/public/.well-known/`. Both currently carry placeholders that
-must be replaced before a store build, or the platforms will silently keep
-opening links in the browser:
+A test build installs over the published app. The way back is to remove it, and
+with it goes every key that lives only on that phone.
 
-- `apple-app-site-association` — replace `APPLE_TEAM_ID` with the Apple Developer
-  Team ID that signs `xyz.veil.wallet`. The file must be served over HTTPS as
-  `application/json`, with no redirect and no `.json` extension.
-- `assetlinks.json` — replace `ANDROID_RELEASE_CERT_SHA256_FINGERPRINT` with the
-  SHA-256 fingerprint of the release signing certificate
-  (`keytool -list -v -keystore <keystore> -alias <alias>`). Add the Play App
-  Signing fingerprint too if the app is distributed through Google Play.
+### Reading a crash report
 
-`frontend/wallet/next.config.js` pins the `Content-Type` on both files. After
-deploying, verify with Apple's CDN
-(`https://app-site-association.cdn-apple.com/a/v1/app.useveilapp.xyz`) and Google's
-[Digital Asset Links API](https://developers.google.com/digital-asset-links/tools/generator).
-## Multisig
+A report names our classes, but its line numbers belong to the finished file. The
+community build keeps the two maps of that build for 90 days, under **Artifacts**
+of the run, as `veil-crash-maps-<run>`. They fit only the build they came with.
 
-`/multisig` connects to a deployed M-of-N wallet
-(`contracts/multisig-wallet`) and runs the full lifecycle: an owner raises a
-transfer, owners approve it, and the approval that reaches the threshold
-executes it.
+```bash
+# Java and Kotlin; the command is in the Android SDK (cmdline-tools)
+retrace mapping.txt report.txt
+# JavaScript; `node_modules/.bin/metro-symbolicate` came with React Native
+metro-symbolicate index.android.bundle.map < report.txt
+```
 
-There is no Execute button, because the contract has no `execute` entry point —
-`sign_transaction` performs the transfer in the same invocation that reaches the
-threshold. The screen names that approval for what it is ("Approve and execute")
-rather than implying a separate step that does not exist.
+## Branded assets
 
-Deployment stays on the desktop wizard; the contract address is stored under the
-same `veil_multisig_contract` key the web wallet uses. Point the screen at a
-network with `EXPO_PUBLIC_SOROBAN_RPC_URL` and `EXPO_PUBLIC_NETWORK_PASSPHRASE`
-(defaults to Soroban testnet).
-
-`lib/multisig.ts` holds the rules the screen applies before touching the chain —
-amount conversion, owner and duplicate-approval checks, and whether the next
-approval is the deciding one — so a rejection arrives immediately instead of as
-a contract panic after a fee.
-
-## DeFi: the website's code, and the services
-
-- `shared/lib` and `shared/hooks` are copies of the website's `frontend/wallet/lib` and `hooks`.
-  Change the website, then run `node scripts/copy-shared.mjs`. A test fails while the two differ.
-  The files that the app has of its own (network, storage, passkey, key, server) are listed in
-  the script as `OURS`.
-- `services/` is what screens call: one file for each feature. Wrap a DeFi screen in
-  `services/OnNetwork.tsx`, read with `useRead`, and act with `useDoing`.
-- `node scripts/live-testnet.mjs` tries all of it on testnet with keys made for the run.
-  `--record` writes the answers down for the tests.
+`assets/images/` holds the app icon, the Android adaptive icon layers
+(foreground, background, monochrome), the splash picture, the notification icon
+and the web favicon: the gold (`#FDDA24`) mark of three bars on near-black
+(`#0F0F0F`). `scripts/generate-icons.mjs` draws them, and `app.config.ts` wires
+them in. The splash takes its width and its colour from `lib/splash.json`, for
+the native splash and for `components/BrandSplash.tsx` alike.

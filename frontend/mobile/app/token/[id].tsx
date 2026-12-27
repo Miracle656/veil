@@ -10,16 +10,19 @@ import { useCurrency } from '../../hooks/useCurrency';
 import { useHiddenAmounts } from '../../hooks/useHiddenAmounts';
 import type { TxRecord } from '../../lib/activityFeed';
 import { fetchIssuerFlags, getAssetControlDisclosure, verifiedAsset } from '../../lib/assets';
-import { loadHorizonActivity } from '../../lib/horizonActivity';
+import { loadHorizonActivityPage } from '../../lib/horizonActivity';
 import { swapDestinations } from '../../lib/swapAssets';
 import { parseAssetId } from '../../lib/token';
 import { getWalletAddress } from '../../lib/walletStore';
 import { OnNetwork } from '../../services/OnNetwork';
 import { reading } from '../../services/read';
-import { readSend, rounded, type Held } from '../../services/send';
+import { NO_ANSWER } from '../../services/say';
+import { readSend, rounded, type Held, type SendNow } from '../../services/send';
 import { useRead } from '../../services/useRead';
 
 const SHOWN = 20;
+/** 1 XLM, in its smallest units. */
+const ONE = 10_000_000n;
 
 export default function TokenRoute() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -42,6 +45,8 @@ export default function TokenRoute() {
 /** One coin: how much of it there is and where, what may happen to it, and what came and went. */
 function Token({ asset, network }: { asset: { code: string; issuer: string | null }; network: 'mainnet' | 'testnet' }) {
   const { code, issuer } = asset;
+  // By its issuer too, as the rows have it: another coin can have the same code.
+  const coinId = code === 'XLM' && !issuer ? 'native' : `${code}:${issuer}`;
   const router = useRouter();
   const { small } = useMeasures();
   const { hidden, mask } = useHiddenAmounts();
@@ -54,9 +59,13 @@ function Token({ asset, network }: { asset: { code: string; issuer: string | nul
         reading(async () => {
           const wallet = await getWalletAddress();
           if (!wallet) return [];
-          return (await loadHorizonActivity(wallet, 50)).filter((tx) => tx.asset === code || tx.destAsset === code).slice(0, SHOWN);
+          const { records, partly } = await loadHorizonActivityPage(wallet, 50, undefined, { loud: true });
+          const rows = records.filter((tx) => tx.coin === coinId || tx.destCoin === coinId).slice(0, SHOWN);
+          // What was not read may have been in this coin.
+          if (partly && !rows.length) throw new Error(NO_ANSWER);
+          return rows;
         }),
-      [code],
+      [coinId],
     ),
   );
   const control = useRead(useMemo(() => (issuer ? async () => getAssetControlDisclosure(await fetchIssuerFlags(issuer)) : null), [issuer]));
@@ -97,7 +106,7 @@ function Token({ asset, network }: { asset: { code: string; issuer: string | nul
                 {hidden ? '••••' : rounded(all)}
               </Figure>
               <Words as="label" style={styles.plain}>
-                {test ? (issuer || coin?.usd == null ? 'Test money, no value' : `Test money. 1 ${code} is ${format(coin.usd)}`) : worth === null ? 'No price for it just now' : `≈ ${mask(format(worth))}. 1 ${code} is ${format(coin!.usd)}`}
+                {test ? (issuer || coin?.usd == null ? 'Test money, no value' : `Test money. 1 ${code} is ${format(coin.usd)}`) : worth === null ? (issuer && !known ? 'No price, because Veil does not know this coin' : 'No price for it just now') : `≈ ${mask(format(worth))}. 1 ${code} is ${format(coin!.usd)}`}
               </Words>
             </>
           )}
@@ -108,7 +117,8 @@ function Token({ asset, network }: { asset: { code: string; issuer: string | nul
         </Silver>
         {canSwap ? <TextLink label={`Swap ${code}`} icon="go" onPress={() => router.push({ pathname: '/swap', params: { from: code } } as never)} testID="token-swap" /> : null}
 
-        {coin ? <Where coin={coin} shut={now!.walletShut} mask={mask} /> : null}
+        {now && !now.walletRead ? <Words as="detail" muted style={styles.said}>What is in your wallet could not be read just now.</Words> : null}
+        {coin ? <Where coin={coin} now={now!} mask={mask} /> : null}
         {issuer ? <Line name="Issued by" value={known ? `${known.issuerName}, ${short(issuer)}` : short(issuer)} mono={!known} /> : null}
         {issuer && !known ? <Words as="detail" style={styles.said}>Veil does not know who issues this coin. Anybody can give a coin any name.</Words> : null}
         {control.is === 'ready' && control.value ? <Words as="detail" muted style={styles.said}>{control.value}</Words> : null}
@@ -133,7 +143,7 @@ function Token({ asset, network }: { asset: { code: string; issuer: string | nul
               first={!i}
               hidden={hidden}
               withDay
-              of={code}
+              of={coinId}
               onPress={(one) => {
                 setOpen(one);
                 setThere(true);
@@ -141,7 +151,7 @@ function Token({ asset, network }: { asset: { code: string; issuer: string | nul
             />
           ))
         ) : (
-          <Words muted>{`Nothing has come or gone in ${code} yet.`}</Words>
+          <Words muted>{`Nothing lately in ${code}.`}</Words>
         )}
       </View>
       <PaymentSheet tx={open} visible={there} onClose={() => setThere(false)} names={names} network={network} hidden={hidden} />
@@ -149,19 +159,41 @@ function Token({ asset, network }: { asset: { code: string; issuer: string | nul
   );
 }
 
+/**
+ * What Stellar keeps so much XLM for. The account's other coins are known here, and a passkey's
+ * wallet has two notes (lib/walletBreadcrumbs.ts). What is kept besides can be for any of the rest.
+ */
+function whyKept(kept: bigint, { lines, wallet, fee }: SendNow): string {
+  const besides = kept - ONE - (ONE / 2n) * BigInt(lines.length);
+  const noted = !!wallet && besides >= ONE;
+  // When nothing can be sent, up to one fee is left over that nobody keeps.
+  const more = besides - (noted ? ONE : 0n) > fee;
+  const reasons = [
+    '1 XLM to keep your account open',
+    lines.length && '0.5 for each other coin in it',
+    more && lines.length && '1 for each pool you are in',
+    noted && '1 for the note that lets your passkey find this wallet on a new phone',
+    more && 'up to 2 for each money link that waits',
+    more && 'what your open offers hold',
+  ].filter(Boolean);
+  const last = reasons.pop();
+  return `Stellar holds ${reasons.length ? `${reasons.join(', ')}, and ${last}` : last}. It is yours, and it cannot be sent.`;
+}
+
 /** Where it is, when it is in two places, and what of it cannot be sent. */
-function Where({ coin, shut, mask }: { coin: Held; shut: string | null; mask: (words: string) => string }) {
-  const kept = coin.account - coin.spending;
+function Where({ coin, now, mask }: { coin: Held; now: SendNow; mask: (words: string) => string }) {
+  // What can be sent of XLM is without the fee of a payment, and nobody keeps that.
+  const kept = coin.account - coin.spending - (!coin.issuer && coin.spending > 0n ? now.fee : 0n);
   return (
     <View>
       {coin.wallet > 0n ? <Line name="In your wallet" value={mask(`${rounded(coin.wallet)} ${coin.code}`)} /> : null}
       {coin.wallet > 0n ? <Line name="In your spending account" value={mask(`${rounded(coin.account)} ${coin.code}`)} /> : null}
-      {coin.wallet > 0n && shut ? <Words as="detail" muted style={styles.said}>{shut}</Words> : null}
+      {coin.wallet > 0n && now.walletShut ? <Words as="detail" muted style={styles.said}>{now.walletShut}</Words> : null}
       {!coin.issuer && kept > 0n ? (
         <>
           <Line first={coin.wallet === 0n} name="Kept by Stellar" value={mask(`${rounded(kept)} XLM`)} testID="token-kept" />
           <Words as="detail" muted style={styles.said}>
-            Stellar holds 1 XLM to keep an account open, 0.5 more for each other coin it holds, and 1 more for each pool you are in. It is yours, and it cannot be sent.
+            {whyKept(kept, now)}
           </Words>
         </>
       ) : null}

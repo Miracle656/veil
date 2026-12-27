@@ -1,5 +1,6 @@
 /** What each service does around the sending: what it keeps, how it ends, and what it says. */
-import { Keypair } from '@stellar/stellar-sdk';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Account, Horizon, Keypair, StrKey, rpc } from '@stellar/stellar-sdk';
 
 const mockKey = Keypair.random();
 let mockAccount: string | null = mockKey.publicKey();
@@ -33,6 +34,7 @@ jest.mock('../../shared/lib/v2/agentLimits', () => ({
 }));
 
 import { hydrateNetwork } from '../../lib/network';
+import { NOTIFIED_MOVEMENTS_KEY, __resetNotifiedMovementsForTest } from '../../lib/notifiedMovements';
 import { deviceStore } from '../../shared/lib/deviceStore';
 import { VEIL_SERVER } from '../../shared/lib/onPhone';
 import { requirePasskey } from '../../shared/lib/passkeyAuth';
@@ -40,6 +42,7 @@ import { TransactionFailedError } from '../../shared/lib/txFailed';
 import { UnconfirmedTransactionError } from '../../shared/lib/txUnconfirmed';
 import * as agent from '../agent';
 import * as perps from '../perps';
+import { send, type SendQuote } from '../send';
 import * as lending from '../yield';
 
 const HASH = 'cd'.repeat(32);
@@ -107,6 +110,30 @@ describe('a trade', () => {
       message: 'The pool cannot back a position this large right now. Put in less, or choose lower leverage.',
     });
     expect(deviceStore.keys()).toEqual([]);
+  });
+});
+
+describe('a payment', () => {
+  const [wallet, somebody] = [3, 4].map((of) => StrKey.encodeContract(Buffer.alloc(32, of)));
+  const pay = (address: string) => {
+    const to = { address, kind: 'contract', name: null, request: null, behind: null };
+    return send({ ...ticket, wallet, to, asset: { code: 'XLM', issuer: null }, amount: 50_000_000n, memo: null, from: 'spending', opens: false, numbered: null } as unknown as SendQuote, jest.fn(), nothing);
+  };
+
+  it('into one’s own wallet is no news, whoever tells of it first, and one to somebody else is', async () => {
+    const told = async () => {
+      await new Promise((done) => setTimeout(done, 5));
+      return JSON.parse((await AsyncStorage.getItem(NOTIFIED_MOVEMENTS_KEY))!) as string[];
+    };
+    __resetNotifiedMovementsForTest();
+    await AsyncStorage.setItem(NOTIFIED_MOVEMENTS_KEY, JSON.stringify(['before']));
+    jest.spyOn(rpc.Server.prototype, 'getAccount').mockImplementation(async () => new Account(ticket.account, '1'));
+    jest.spyOn(Horizon.Server.prototype, 'fetchTimebounds').mockResolvedValue({ minTime: 0, maxTime: 1_900_000_000 });
+    mockSend.mockImplementation(sending(() => HASH));
+    expect(await pay(somebody)).toMatchObject({ is: 'sent', hash: HASH });
+    expect(await told()).toEqual(['before']);
+    expect(await pay(wallet)).toMatchObject({ is: 'sent', hash: HASH });
+    expect(await told()).toEqual(['before', HASH]);
   });
 });
 

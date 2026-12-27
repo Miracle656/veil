@@ -74,7 +74,11 @@ export function useRead<T>(
     };
   }, [read, every, pause, asked, network, last, before]);
 
-  const again = useCallback(() => setAsked((times) => times + 1), []);
+  const again = useCallback(() => {
+    // Where nothing could be read, the press is seen at once: it reads.
+    setState((state) => (state.now.is === 'failed' ? { ...state, now: { is: 'reading' } } : state));
+    setAsked((times) => times + 1);
+  }, []);
   const now: Read<T> = state.of === read ? state.now : { is: 'reading' };
   if (now.is === 'reading' && before && before.network === network) return { is: 'ready', value: before.value, at: before.at, trouble: null, again };
   return { ...now, again };

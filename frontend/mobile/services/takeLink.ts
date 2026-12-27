@@ -18,7 +18,7 @@ import { freeXlm, type HorizonAccount } from '../shared/lib/yield/spending';
 import { formatUnits } from '../shared/lib/yield/units';
 import { act, type Ended, type Ticket, type Told } from './act';
 import { accountNow, askList, baseReserve, bidOn, knownCoin, passphraseOf, sendLink, whoHasIt } from './linkLedger';
-import { claimOldBack, oldLinkIn, rememberTaken, unsharedRef, type CameBack, type LinkCoin, type OldLinkRow, type OldRecord } from './moneyLink';
+import { claimOldBack, oldLinkIn, ownComesBack, rememberTaken, unsharedRef, type CameBack, type LinkCoin, type OldLinkRow, type OldRecord } from './moneyLink';
 import type { VeilNetworkName } from './read';
 
 /** What stands in a link. The key is held in memory only (lib/deepLinks.ts). */
@@ -78,12 +78,15 @@ function isOver({ old }: Found, me: string | null): boolean {
   return !!old && now >= old.until && (old.sender !== me || (old.keyUntil !== null && now >= old.keyUntil));
 }
 
+/** Whether the wallet of `me` made the link. */
+const isOwn = ({ account, old }: Found, me: string | null): boolean => me !== null && (old?.sender === me || !!account?.signers.some(({ key }) => key === me && key !== account.account_id));
+
 /** What became of an older link whose balance is gone and whose account is not open. */
 async function oldGone(network: VeilNetworkName, balanceId: string, link: string, me: string | null): Promise<Gone> {
   const [claim] = await askList<{ type: string; source_account?: string; transaction_hash?: string }>(network, `/claimable_balances/${encodeURIComponent(balanceId)}/operations?order=desc&limit=1`);
   if (claim?.type !== 'claim_claimable_balance') return { is: 'nothing' };
   const hash = claim.transaction_hash ?? null;
-  if (claim.source_account !== link) return { is: 'taken-back', hash };
+  if (claim.source_account !== link) return { is: 'taken-back', hash, ...(claim.source_account === me && { byMe: true }) };
   const gone = await whoHasIt(network, link, me);
   return gone.is === 'mine' ? gone : { is: 'taken', hash };
 }
@@ -123,7 +126,7 @@ export async function lookAtLink(ref: LinkRef, me: string | null): Promise<Look>
     beside: native ? 0n : inIt.xlm,
     forNew,
     lend: old && !account ? (native ? OLD_LINK_START.xlm : OLD_LINK_START.coin) : 0n,
-    own: me !== null && (old?.sender === me || !!account?.signers.some(({ key }) => key === me && key !== account.account_id)),
+    own: isOwn(found, me),
   };
 }
 
@@ -191,12 +194,12 @@ export function takeLink(ref: LinkRef, ticket: Ticket, told: Told<Took>, { justM
       : { coin: 'USDC', amount: (found.old?.amount ?? 0n) + (inIt.coin?.amount ?? 0n), xlm: lend ? 0n : inIt.xlm };
     rememberTaken(network, me, at);
     try {
-      const hash = await sendLink(network, (fee, until) => signLink(takeTx({ link: from, taker: mine, to: me, base, feeEach: fee, passphrase: passphraseOf(network), until, old: found.old }), link, spending));
+      const hash = await sendLink(network, (fee, until) => signLink(takeTx({ link: from, taker: mine, to: me, base, feeEach: fee, passphrase: passphraseOf(network), until, old: found.old }), link, spending), isOwn(found, me) ? ownComesBack : undefined);
       return { hash, value };
     } catch (error) {
       // Of two who send at once one is refused, and may get no answer that says so. The ledger knows.
       const gone = await whereNow(ref, at, me).catch(() => null);
-      if (gone?.is === 'mine') return { hash: gone.hash, value };
+      if (gone?.is === 'mine' || gone?.byMe) return { hash: gone.hash, value };
       if (gone) return already(ref, at, me);
       // What Stellar refused, in words that say where the money is.
       const refused = !(error instanceof UnconfirmedTransactionError) && !!(error as { response?: unknown }).response;
@@ -220,7 +223,7 @@ async function whereNow(ref: LinkRef, at: string, me: string): Promise<Exclude<G
 }
 async function already(ref: LinkRef, at: string, me: string): Promise<never> {
   const gone = await whereNow(ref, at, me);
-  throw new Error(!gone ? NOTHING : gone.is === 'mine' ? 'You have it already. It came to your wallet with this link.' : gone.is === 'taken-back' ? TAKEN_BACK : TAKEN_BY_ANOTHER);
+  throw new Error(!gone ? NOTHING : gone.is === 'mine' ? 'You have it already. It came to your wallet with this link.' : gone.byMe ? 'You took it back. The money is in your account.' : gone.is === 'taken-back' ? TAKEN_BACK : TAKEN_BY_ANOTHER);
 }
 function mayTake(answer: ReturnType<typeof takes>): void {
   if (answer === 'too-little') throw new Error(TOO_LITTLE);

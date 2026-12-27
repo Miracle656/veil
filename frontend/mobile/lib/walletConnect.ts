@@ -35,6 +35,7 @@ import { getAssetIssuer } from './assets';
 import { assertFeePayerCanCoverFee } from './feePayerCheck';
 import { getNetwork } from './network';
 import { inclusionFee } from './fees';
+import { SEND_LIMIT_MS, sequenceUsed, withTimeLimit } from '../shared/lib/txUnconfirmed';
 import { applyTxDeadline } from '../shared/lib/txValidity';
 import {
   PASSKEY_CANCELLED_MESSAGE,
@@ -607,19 +608,21 @@ export async function signAuthEntryPayload(authEntryXdr: string): Promise<string
   return entry.toXDR('base64');
 }
 
+/**
+ * Signs and sends, and gives the hash that the app looks it up by. Without an answer to
+ * sending it, it may be in the ledger too: it is refused only when a node says so.
+ */
 async function signAndSubmitXdr(xdrString: string, asked: ApprovedForApp): Promise<string> {
   const network = getNetwork();
   const rpc = getRpcServer();
   const signedXDR = await signXdrPayload(xdrString, asked);
   const signedTx = TransactionBuilder.fromXDR(signedXDR, network.networkPassphrase);
 
-  const sendResult = await rpc.sendTransaction(signedTx);
-  if (sendResult.status === 'ERROR') {
-    throw new Error(
-      rejectionFromResult(sendResult.errorResult)
-    );
+  const sent = await withTimeLimit(rpc.sendTransaction(signedTx), SEND_LIMIT_MS).catch(() => null);
+  if (sent?.status === 'ERROR' && !sequenceUsed(sent)) {
+    throw new Error(rejectionFromResult(sent.errorResult));
   }
-  return sendResult.hash;
+  return signedTx.hash().toString('hex');
 }
 
 // ── Request handling ──────────────────────────────────────────────────────────
@@ -670,9 +673,9 @@ export async function approveWalletConnectRequest(request: WalletConnectRequest,
   const client = await getWalletConnectClient();
   const { topic, id, method, params } = request;
 
+  let result: unknown;
   try {
     if (!WALLET_CONNECT_METHODS.includes(method)) throw new Error(`Veil does not sign this kind of request: ${method}`);
-    let result: unknown;
     if (signsSomething(method)) {
       await checkRequestSession(request);
       const xdrString = extractRequestXdr(params);
@@ -698,9 +701,12 @@ export async function approveWalletConnectRequest(request: WalletConnectRequest,
       isUserRejection(error) || isPasskeyCancellation(error)
         ? getSdkError('USER_REJECTED')
         : null;
-    const response = reason
-      ? buildWcError(id, reason.code, reason.message)
-      : buildWcError(id, WALLET_CONNECT_METHODS.includes(method) ? 5000 : 10001, errorMessage(error));
+    // What was signed or sent already stays so when only the telling failed.
+    const response = result
+      ? buildWcResult(id, result)
+      : reason
+        ? buildWcError(id, reason.code, reason.message)
+        : buildWcError(id, WALLET_CONNECT_METHODS.includes(method) ? 5000 : 10001, errorMessage(error));
 
     await client.respondSessionRequest({ topic, response }).catch(() => {});
     removePendingRequest(id, topic);
@@ -708,14 +714,20 @@ export async function approveWalletConnectRequest(request: WalletConnectRequest,
   }
 }
 
-/** Answer an incoming request with an explicit user rejection. */
+/**
+ * Answer an incoming request with an explicit user rejection. It leaves the queue
+ * also when the app cannot be told: a request that has ended takes no answer any
+ * more, and its sheet closes with this no only.
+ */
 export async function rejectWalletConnectRequest(request: WalletConnectRequest): Promise<void> {
   const client = await getWalletConnectClient();
   const reason = getSdkError('USER_REJECTED');
-  await client.respondSessionRequest({
-    topic: request.topic,
-    response: buildWcError(request.id, reason.code, reason.message),
-  });
+  await client
+    .respondSessionRequest({
+      topic: request.topic,
+      response: buildWcError(request.id, reason.code, reason.message),
+    })
+    .catch(() => {});
   removePendingRequest(request.id, request.topic);
 }
 

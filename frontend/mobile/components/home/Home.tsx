@@ -250,16 +250,16 @@ function Assets({ assets, trouble, slow, again, hidden, onOpen }: { assets: Asse
       </Words>
       {assets ? (
         assets.length > 0 ? (
-          assets.map(({ key, code, name, about, sum }, i) => (
+          assets.map(({ key, code, name, about, sum, unknown }, i) => (
             <Row
               key={key}
               first={i === 0}
               arrow={false}
-              left={<Coin code={code} />}
+              left={unknown ? undefined : <Coin code={code} />}
               name={name}
               detail={about}
               sum={hidden ? '••' : sum}
-              label={`${name}. ${hidden ? 'The amount is hidden' : `${sum} ${code}`}. ${about}`}
+              label={`${name}. ${hidden ? 'The amount is hidden' : unknown ? sum : `${sum} ${code}`}. ${about}`}
               onPress={() => onOpen(key)}
               testID={`asset-${code}`}
             />

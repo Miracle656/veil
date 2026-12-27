@@ -125,7 +125,7 @@ function prfDetail(
     case 'unverified':
       return 'Not checked yet. Ask your passkey once, and it says whether it can restore this wallet by itself.';
     case 'cancelled':
-      return 'You closed the question. You can try again.';
+      return 'The question got no answer. You can try again.';
     case 'failed':
       return 'Could not check this passkey. Try again.';
     case 'random':

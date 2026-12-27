@@ -62,8 +62,13 @@ function passkeys(): PasskeysNativeModule {
     return m;
 }
 
+import { AppState } from 'react-native';
 import type { WebAuthnProvider, WebAuthnCreateResult, WebAuthnAssertResult } from './webauthn';
+import { answerOrLost } from './lostQuestion';
 import { derToRawSignature } from './utils';
+
+/** Closed, or lost: see lostQuestion.ts. */
+const NO_ANSWER = 'The question about your passkey got no answer. Try again.';
 
 /**
  * react-native-passkeys speaks the JSON WebAuthn dialect: every binary field
@@ -137,7 +142,7 @@ export const webAuthnProvider: WebAuthnProvider = {
     async create({ challenge, rpId, rpName, userId, userName, authenticatorAttachment, excludeCredentials }): Promise<WebAuthnCreateResult> {
         const roaming = authenticatorAttachment === 'cross-platform';
 
-        const result = await passkeys().create({
+        const result = await answerOrLost(passkeys().create({
             challenge: uint8ArrayToB64url(challenge),
             rp:   { id: rpId, name: rpName },
             user: {
@@ -166,9 +171,9 @@ export const webAuthnProvider: WebAuthnProvider = {
             // PRF output is what deterministically derives the fee-payer key, so
             // it is the difference between a recoverable and a device-bound wallet.
             extensions: { prf: {} },
-        });
+        }), AppState);
 
-        if (!result) throw new Error('Passkey creation failed or was cancelled');
+        if (!result) throw new Error(NO_ANSWER);
 
         // getPublicKey() returns the DER SubjectPublicKeyInfo as a base64url
         // string, or null when the platform will not surface it.
@@ -204,7 +209,7 @@ export const webAuthnProvider: WebAuthnProvider = {
     async authenticate({ challenge, credentialId, rpId, transports }): Promise<WebAuthnAssertResult> {
         const challengeArr = new Uint8Array(challenge);
 
-        const result = await passkeys().get({
+        const result = await answerOrLost(passkeys().get({
             challenge:         uint8ArrayToB64url(challengeArr),
             allowCredentials:  [{
                 id: credentialId,
@@ -213,9 +218,9 @@ export const webAuthnProvider: WebAuthnProvider = {
             }],
             userVerification:  'required',
             ...(rpId ? { rpId } : {}),
-        });
+        }), AppState);
 
-        if (!result) throw new Error('Passkey authentication failed or was cancelled');
+        if (!result) throw new Error(NO_ANSWER);
 
         const derSig = b64urlToUint8Array(result.response.signature);
 

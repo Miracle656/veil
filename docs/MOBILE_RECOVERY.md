@@ -1,6 +1,6 @@
 # Mobile recovery & migration — how "your passkey is your account" works
 
-_Last updated: 2026-10-16 (Scenario 4, the classic keypair wallet — #1041). Passkey model: `frontend/mobile`, commit 8ce5bdb._
+_Last updated: 2026-12-27 (names of the pages, breadcrumbs without the address, known limits). Scenario 4, the classic keypair wallet: #1041._
 
 ## The model
 
@@ -12,15 +12,18 @@ A Veil mobile wallet is three linked facts:
 | **Fee-payer** (G…) | ed25519 account **deterministically derived from the passkey's PRF output** (salt `invisible-wallet/prf/feepayer/v1`); holds classic funds, pays fees | Re-derived from the passkey on any device |
 | **Smart wallet** (C…) | Soroban contract whose address = f(passkey public key, factory); `__check_auth` verifies passkey signatures | Read from on-chain **breadcrumbs** (below) |
 
-**Breadcrumbs**: at creation, the app writes manage-data entries on the fee-payer
-account — `veil:wallet` (the C-address) and `veil:pk1`/`veil:pk2` (the 64-byte
-uncompressed passkey public key, split). The fee-payer is derivable from the
-passkey alone, so these entries make the whole wallet discoverable from just a
-fingerprint. Serverless, seedless.
+**Breadcrumbs**: the app writes two manage-data entries on the fee-payer account,
+`veil:pk1` and `veil:pk2` (the 64-byte uncompressed passkey public key, split).
+The C-address follows from that key, so it is not written; accounts that still
+carry the older third entry, `veil:wallet`, are read from it. The fee-payer is
+derivable from the passkey alone, so these entries make the whole wallet
+discoverable from just the passkey. Serverless, seedless. Each entry locks 0.5 XLM
+for as long as it stands. They are written at creation, and Home writes them later
+when they are missing (`lib/walletBreadcrumbs.ts`).
 
 ## Scenario 1 — same device, app reinstalled or storage cleared
 
-Welcome → **I already have a wallet** → **Sign in with passkey**.
+Welcome → **I already have one**, and the phone's passkeys come up at once.
 The wallet is usually still in the OS keychain (survives reinstall on Android
 via keystore, not always — so the flow falls through): local fast-path returns
 instantly; otherwise one passkey prompt runs the full recovery below. Either
@@ -32,17 +35,17 @@ Preconditions: the passkey synced to the new phone (Google Password Manager on
 Android — on by default for platform passkeys; iCloud Keychain on iOS), and the
 Veil app is installed.
 
-1. **Sign in with passkey** → the platform sheet lists the synced Veil passkeys; pick one. **(one biometric)**
+1. **I already have one** → the platform sheet lists the synced Veil passkeys; pick one. **(one biometric)**
 2. The same gesture returns the **PRF output** → the app re-derives the fee-payer keypair.
 3. Horizon lookup of the fee-payer's data entries → C-address + passkey public key.
 4. Everything is re-persisted (app secure store + SDK storage) — balances, send, swap, and `__check_auth` signing all work immediately.
 
-What the user experiences: install app → tap "Sign in with passkey" → touch
-sensor → wallet is back. That's the whole migration.
+What the user experiences: install app → tap "I already have one" → the passkey →
+wallet is back. That's the whole migration.
 
 ### Caveats
 - **PRF must sync with the passkey.** Google Password Manager syncs hmac-secret/PRF for platform passkeys; a device-bound key (e.g. some security-key setups) won't produce the same PRF elsewhere → fall back to Scenario 3.
-- Breadcrumbs are written best-effort at creation (needs the fee-payer funded). If they're missing, sign-in says so; re-creating them is a single manage-data transaction.
+- Breadcrumbs are written best-effort (needs the fee-payer funded). If they're missing, sign-in says so. A phone that still holds the wallet writes them when Home opens.
 
 ## Scenario 3 — passkey lost (phone gone, no sync)
 
@@ -69,9 +72,9 @@ None of the scenarios above can restore that wallet:
 | Encrypted backup file | No | Refuses key material by design, and correctly so. |
 
 So the keychain held the wallet's only copy, and an uninstall destroyed the
-wallet silently. Settings → **Reveal secret key**
-(`app/settings/reveal-secret.tsx`, decisions in `lib/secretExport.ts`) is the
-way to take that copy off the phone on purpose:
+wallet silently. Settings → **Ways back in** leads to
+`app/settings/reveal-secret.tsx` (decisions in `lib/secretExport.ts`), the way to
+take that copy off the phone on purpose:
 
 - **Behind the device lock** — `expo-local-authentication`, the same factor
   `app/lock.tsx` uses. `requirePasskey()` cannot be the gate here: it no-ops
@@ -83,9 +86,10 @@ way to take that copy off the phone on purpose:
   the key, so every reveal passes the lock again. A device with no passcode or
   biometric enrolled is refused outright rather than shown the key "behind" a
   gate with nothing on the other side.
-- **Only for classic wallets** — a smart wallet is not offered this, because its
-  key never left the passkey. Its stored signer secret is the *fee-payer*, and
-  the screen does not read it.
+- **Only keys that nothing else brings back** — a classic wallet's, and the key
+  of a spending account that was made at random (`?subject=spending`, rules in
+  `lib/spendingKeyExport.ts`). A smart wallet's own key never left the passkey,
+  and a spending account whose key comes from the passkey needs no copy.
 - **Writes nothing** — the reveal touches no log, no AsyncStorage key and no
   backup envelope. The scrubber is unchanged; the backup stays safe to put in a
   cloud drive.
@@ -97,13 +101,10 @@ same derivation the import path performs. That round trip — reveal, wipe the
 keychain, import, same wallet — is exercised end to end in
 `lib/__tests__/secretExport.test.ts`.
 
-
 ## Spending model after login (who signs what)
 
 - **Fee-payer funds** (classic G balance): fee-payer keypair signs; a passkey **presence gate** (fresh-challenge assertion) is demanded first whenever a passkey is registered.
-- **Contract funds** (C-address balance): native-SAC `transfer(from=C…)` with the passkey signing the Soroban authorization preimage; the wallet contract's `__check_auth` verifies the WebAuthn signature **on-chain**. The Send flow auto-routes here when the fee-payer can't cover the amount but the contract can.
+- **Contract funds** (C-address balance): the coin's own contract, `transfer(from=C…)`, with the passkey signing the Soroban authorization preimage; the wallet contract's `__check_auth` verifies the WebAuthn signature **on-chain**. The Send flow auto-routes here when the fee-payer can't cover the amount but the contract can.
 
 ## Known limits / next steps
-- USDC held *by the contract* isn't spendable yet (only native XLM has the contract-spend path).
 - `login()` in the SDK is storage-bound; the mobile breadcrumb flow supersedes it for fresh devices — worth upstreaming into the SDK.
-- Breadcrumb writes should be retried from Settings when they failed at creation (not yet surfaced in UI).

@@ -80,6 +80,42 @@ describe('wallet fetchPrice - USDT0 & dollar stablecoins (Issue #790)', () => {
   })
 })
 
+// Anybody can make a coin and give it any code. Only XLM itself has no issuer.
+describe('a coin that only has the code of XLM', () => {
+  const realFetch = global.fetch
+  let asked: string[]
+  beforeEach(() => {
+    asked = []
+    // At Lens and on the exchange only XLM itself has a price.
+    global.fetch = jest.fn(async (url: unknown) => {
+      asked.push(decodeURIComponent(String(url)))
+      const has = String(url).includes('native')
+      const offers = has ? [{ price: '0.1' }] : []
+      return String(url).includes('/order_book')
+        ? { ok: true, json: async () => ({ bids: offers, asks: offers }) }
+        : { ok: has, json: async () => ({ price: 0.1 }) }
+    }) as unknown as typeof fetch
+  })
+  afterEach(() => {
+    global.fetch = realFetch
+  })
+
+  it.each(['XLM', 'xlm'])('is asked for by its issuer, and has no part in the price of XLM: %s', async (code) => {
+    const issuer = Keypair.random().publicKey()
+    await expect(fetchPrice(code, issuer)).resolves.toBeNull()
+    expect(asked).toEqual([
+      expect.stringContaining(`/price/${code}:${issuer}/`),
+      expect.stringContaining(`selling_asset_code=${code}&selling_asset_issuer=${issuer}`),
+    ])
+    await expect(fetchPrice('XLM', null)).resolves.toBe(0.1)
+  })
+
+  it('is no reason either to price another coin as XLM when nobody says its issuer', async () => {
+    await expect(fetchPrice('EURC', null)).resolves.toBeNull()
+    expect(asked).toEqual([])
+  })
+})
+
 /**
  * What happens when the oracle is not there.
  *

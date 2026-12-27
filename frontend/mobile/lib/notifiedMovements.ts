@@ -78,6 +78,14 @@ export async function saveNotifiedMovements(): Promise<void> {
   }
 }
 
+/** Counts a transaction as told. It is the person's own, and what comes back with it is no news to them. */
+export async function countAsTold(hash: string): Promise<void> {
+  // Without what is on disk, the list that is saved would forget all that was told before.
+  await loadNotifiedMovements();
+  seen.add(hash);
+  await saveNotifiedMovements();
+}
+
 /** Test-only: forget the in-memory state. */
 export function __resetNotifiedMovementsForTest(): void {
   seen.clear();

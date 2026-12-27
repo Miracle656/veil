@@ -97,14 +97,22 @@ export async function whatBecame(network: VeilNetworkName, hash: string, until: 
   }
 }
 
+/** Why no other swap is made now: the last one may still go through, or it did. */
+export class LastSwapError extends Error {
+  constructor(message: string, readonly wentThrough: boolean) {
+    super(message)
+    this.name = 'LastSwapError'
+  }
+}
+
 /** Throws while a swap of before may still go through, and once when it did: the person may be making it a second time. */
 export async function settleSwapBefore(network: VeilNetworkName, account: string): Promise<void> {
   const before = sentTrade(network, account, 'swap')
   if (!before) return
   const became = await tradeOutcome(network, before)
-  if (!became) throw new Error('Your last swap is not confirmed yet, so nothing more was swapped. Wait until Veil knows what became of it.')
+  if (!became) throw new LastSwapError('Your last swap is not confirmed yet, so nothing more was swapped. Wait two minutes, then try again.', false)
   forgetTrade(network, account, before.hash, 'swap')
   if (became === 'went-through') {
-    throw new Error(`Your last swap went through: ${before.what}. Nothing more was swapped now. Look at what you have, then swap again if you still want to.`)
+    throw new LastSwapError(`Your last swap went through: ${before.what}. Nothing more was swapped now. Look at what you have, then swap again if you still want to.`, true)
   }
 }

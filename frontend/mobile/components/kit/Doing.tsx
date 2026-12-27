@@ -124,12 +124,12 @@ export function ActionButton({
   );
 }
 
-/** A reading that failed: the sentence of the service, and another try. */
-export function Trouble({ children, again, testID }: { children: string; again: () => void; testID?: string }) {
+/** A reading that failed: the sentence of the service, and another try, unless the button of the page is that. */
+export function Trouble({ children, again, testID }: { children: string; again?: () => void; testID?: string }) {
   return (
     <View style={styles.trouble} testID={testID}>
       <Words live>{children}</Words>
-      <SmallButton label="Try again" outline onPress={again} style={styles.start} testID={testID && `${testID}-again`} />
+      {again ? <SmallButton label="Try again" outline onPress={again} style={styles.start} testID={testID && `${testID}-again`} /> : null}
     </View>
   );
 }

@@ -36,7 +36,7 @@ import { createHash, generateKeyPairSync, verify } from 'crypto';
 import { say } from '../../services/say';
 import { errorMessage } from '../errorMessage';
 import { registerPasskeySigner } from '../passkey';
-import { readAskedCall, signXdrPayload } from '../walletConnect';
+import { approveWalletConnectRequest, readAskedCall, signXdrPayload } from '../walletConnect';
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -65,7 +65,17 @@ const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63255
 jest.mock('../polyfills', () => ({}));
 jest.mock('@walletconnect/core', () => ({ Core: jest.fn() }));
 jest.mock('@walletconnect/utils', () => ({ getSdkError: jest.fn() }));
-jest.mock('@reown/walletkit', () => ({ WalletKit: { init: jest.fn() } }));
+/** What a connected app is told. */
+const mockAnswer = jest.fn();
+jest.mock('@reown/walletkit', () => ({
+  WalletKit: {
+    init: async () => ({
+      on: () => undefined,
+      getActiveSessions: () => ({ t: { topic: 't', namespaces: { stellar: { accounts: [`stellar:testnet:${require('@stellar/stellar-sdk').StrKey.encodeContract(Buffer.alloc(32, 0x11))}`] } } } }),
+      respondSessionRequest: async ({ response }: { response: unknown }) => mockAnswer(response),
+    }),
+  },
+}));
 
 jest.mock('expo-crypto', () => ({
   CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
@@ -787,6 +797,45 @@ describe('a call that another app asks for', () => {
     needs(call(native, 'transfer', args(2n)));
     await expect(signXdrPayload(dappTransaction(), { connected: true, digest })).rejects.toThrow('changed while you were reading it');
     expect(mockCeremonies).toHaveLength(0);
+  });
+
+  describe('and has sent', () => {
+    let sent: Transaction[];
+    const hashOf = (tx: Transaction) => tx.hash().toString('hex');
+    const taken = async (tx: Transaction) => ({ status: 'PENDING', hash: hashOf(tx) });
+    const send = async (answer: (tx: Transaction) => Promise<unknown>) => {
+      process.env['EXPO_PUBLIC_WC_PROJECT_ID'] = 'x';
+      sent = [];
+      jest.spyOn(SorobanRpc.Server.prototype, 'sendTransaction').mockImplementation((async (tx: Transaction) => (sent.push(tx), answer(tx))) as never);
+      needs(call(native, 'transfer', args(1n)));
+      const asked = dappTransaction();
+      const { digest } = await readAskedCall(asked, true);
+      await approveWalletConnectRequest({ id: 7, topic: 't', method: 'stellar_signAndSubmitXDR', params: { xdr: asked }, chainId: 'stellar:testnet', raw: null }, digest);
+    };
+    const refused = (name: string) => async () => ({ status: 'ERROR', errorResult: { result: () => ({ switch: () => ({ name }) }) } });
+    const lookItUp = () => ({ id: 7, jsonrpc: '2.0', result: { txHash: hashOf(sent[0]) } });
+    beforeEach(() => mockAnswer.mockReset());
+
+    it.each([
+      ['it was taken', taken],
+      ['the answer to sending it is lost', async () => Promise.reject(new Error('Network request failed'))],
+      ['its number is used, maybe by itself', refused('txBadSeq')],
+    ])('is told by its hash when %s, because it may be in the ledger', async (_what, answer) => {
+      await send(answer);
+      expect(sent).toHaveLength(1);
+      expect(mockAnswer.mock.calls).toEqual([[lookItUp()]]);
+    });
+
+    it('is told as refused only when it was', async () => {
+      await expect(send(refused('txInsufficientBalance'))).rejects.toThrow();
+      expect(mockAnswer.mock.calls).toEqual([[{ id: 7, jsonrpc: '2.0', error: { code: 5000, message: expect.any(String) } }]]);
+    });
+
+    it('is told by its hash also when the app could not be told at once', async () => {
+      mockAnswer.mockRejectedValueOnce(new Error('Failed to publish payload'));
+      await expect(send(taken)).rejects.toThrow('Failed to publish payload');
+      expect(mockAnswer.mock.calls).toEqual([[lookItUp()], [lookItUp()]]);
+    });
   });
 
   it.each([true, false])('is refused with a call of the wallet itself in it (connected: %s)', async (connected) => {

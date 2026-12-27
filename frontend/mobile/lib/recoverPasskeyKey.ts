@@ -35,6 +35,7 @@ import { fetchContractXlm, getFeePayerAddress } from './activity';
 import { isWalletDeployed } from './contractSpend';
 import { getNetwork } from './network';
 import { assertForKeyRecovery, type RecoveryAssertion } from './passkey';
+import { PASSKEY_LOST_MESSAGE, PasskeyCeremonyError } from './passkeyOutcome';
 import { SDK_ADDRESS, SDK_KEY_ID, SDK_PUBLIC_KEY, setSdkItems } from './sdkStorage';
 import { writeBreadcrumbs } from './walletBreadcrumbs';
 import { getPasskeyId, getSignerSecret, setPasskeyCredential } from './walletStore';
@@ -195,7 +196,7 @@ export async function recoverWalletFromAssertion(
   // challenge, the candidate sets are identical (shared.length > 1) and this
   // function safely returns null rather than guessing.
   const second = await assertForKeyRecovery(assertion.credentialId);
-  if (!second) return null;
+  if (!second) throw new PasskeyCeremonyError('failed', PASSKEY_LOST_MESSAGE);
   const seen = new Set(
     recoverPublicKeyCandidates(second).map((key) => Buffer.from(key).toString('hex')),
   );

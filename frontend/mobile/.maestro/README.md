@@ -61,12 +61,11 @@ install has no wallet address and no `veil_seen_welcome`, so `app/index.tsx`
 routes it to the welcome screen — that is the fixed starting point.
 
 **Reaching the dashboard means creating a wallet.** `app/index.tsx` routes to
-`/dashboard` only once an address *and* a signer exist in secure storage, and
-`/dashboard` is not one of the deep-linkable routes (`lib/deepLinks.ts`
-forwards only pay/send/receive/create-wallet). So `open-dashboard.yaml`
-onboards through the UI: `create-testnet-wallet.yaml` takes the keypair path
-(not the passkey one — an emulator has no enrolled biometric), persists a real
-testnet account, and closes the first tour on the way in.
+`/dashboard` only once an address *and* a signer exist in secure storage, and a
+link makes neither. So `open-dashboard.yaml` onboards through the UI:
+`create-testnet-wallet.yaml` takes the keypair path (not the passkey one — an
+emulator has no enrolled biometric), persists a real testnet account, and closes
+the first tour on the way in.
 
 **The offline screen is defended against.** `ConnectivityGate` pushes `/offline`
 whenever NetInfo positively reports no usable connection, and a freshly booted
@@ -100,19 +99,16 @@ recover once it is answered.
 
 ## Current coverage
 
-Registration and payment submission are still placeholders. The flows assert
-what exists today and are laid out so the assertions deepen in place as the real
-logic lands:
+The flows check that the app starts, that its pages open, and that a link lands
+where it should. What a page works out and says is in the component tests
+(`npm test`); that money really moves is tried on the test network
+(`node scripts/live-testnet.mjs`) and by hand.
 
-| Flow | Asserted now | Extends to |
+| Flow | Checks | Not checked here |
 | --- | --- | --- |
-| `create-wallet` | welcome entry points, the testnet keypair creation path, the persisted wallet surviving a relaunch | the passkey creation path (device-tagged, as in `passkey-smoke`) |
-| `send` | route, recipient validation, the slide-to-confirm gating, link-driven prefill | fee estimation, signing, submission |
-| `receive` | address, copy confirmation, share/save affordances, warm and cold re-entry | requested-amount rendering in the SEP-7 QR |
-| `dashboard` | the first tour and that it comes once, the balance card's routes to send/receive | balance and activity feed once the wallet is wired |
-| `deep-link` | routing for all three schemes, both launch paths, fallback | SEP-7 validation and confirmation (backlog #38) |
-| `passkey-smoke` | prompt raised, app recovers | unlock-with-passkey after a cold restart |
-
-Where a flow's assertion exists only because a feature is unfinished — the
-receive screen ignoring the requested `amount` parameter, for instance — the
-file says so, and names the assertion that replaces it.
+| `create-wallet` | both ways in, a test wallet made without a passkey, and that the wallet is there after a relaunch | a wallet made with a passkey |
+| `send` | a typed amount, a recipient that is no address, and a form filled in by a link | the fee, the signature, the payment |
+| `receive` | without a wallet: the page opens from a link and hands out no address | the address, its code, "Who paid?" |
+| `dashboard` | the first tour, that it comes once, and the ways to Send and Receive | the balance and the activity |
+| `deep-link` | `veil://` and `web+stellar:` links, with the app open and closed, and an unknown link | `https://` links, money links |
+| `passkey-smoke` | the passkey prompt comes up, and the app goes on after it | |

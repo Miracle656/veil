@@ -49,7 +49,9 @@ export default function OfflineScreen() {
         <Words as="shout" style={styles.title}>
           No connection
         </Words>
-        <Words style={styles.words}>Your money is where it was. Veil needs the internet to show it and to send it.</Words>
+        <Words style={styles.words}>
+          Veil needs the internet to show your money and to send it. If you were just sending something, you will see what became of it when the connection is back.
+        </Words>
         {queued > 0 ? (
           <Words style={styles.words}>
             {queued === 1 ? 'One payment waits. It goes out by itself when the connection is back.' : `${queued} payments wait. They go out by themselves when the connection is back.`}

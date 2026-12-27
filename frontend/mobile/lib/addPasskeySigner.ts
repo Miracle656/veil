@@ -18,9 +18,9 @@
  *   4. reads the wallet's on-chain signer list and marks the key ACTIVE only
  *      when it is there.
  *
- * It imports no walletStore setter. A failure before the network accepts the
- * transaction forgets the pending record; a failure after leaves it pending so
- * {@link finishPendingSigner} can settle it against the chain.
+ * It imports no walletStore setter. A failure before the transaction is sent, or
+ * the network's refusal of it, forgets the pending record; any other leaves it
+ * pending so {@link finishPendingSigner} can settle it against the chain.
  *
  * The wallet contract stores ONE WebAuthn origin (set when it was deployed), so
  * the new passkey signs only from the Veil app on the same platform as this
@@ -46,6 +46,7 @@ import { pollForResult } from './sendPayment';
 import { readSigners } from './signers';
 import { signXdrPayload } from './walletConnect';
 import { getPasskeyId, getPasskeyPublicKey, getSignerSecret, getWalletAddress } from './walletStore';
+import { SEND_LIMIT_MS, sequenceUsed, withTimeLimit } from '../shared/lib/txUnconfirmed';
 
 export type AddSignerOutcome = {
   /** The wallet — the same address it was before. */
@@ -103,9 +104,10 @@ async function requireAddableWallet(): Promise<PrimaryBinding & { address: strin
 
 /**
  * Submit `add_signer(publicKey)` on the wallet, authorised by the primary passkey.
- * `onSubmitted` fires once the network has accepted the transaction.
+ * `onSent` tells whether it may have gone in: from when it is sent, until the
+ * network refuses it.
  */
-async function submitAddSigner(walletAddress: string, publicKey: Uint8Array, onSubmitted: () => void): Promise<string> {
+async function submitAddSigner(walletAddress: string, publicKey: Uint8Array, onSent: (mayBeIn: boolean) => void): Promise<string> {
   const network = getNetwork();
   const server = new SorobanRpc.Server(network.rpcUrl);
   const feePayer = await getFeePayerAddress();
@@ -123,10 +125,14 @@ async function submitAddSigner(walletAddress: string, publicKey: Uint8Array, onS
   try {
     const signedXdr = await signXdrPayload(unsigned.toXDR());
     const signed = TransactionBuilder.fromXDR(signedXdr, network.networkPassphrase);
-    const sent = await server.sendTransaction(signed);
-    if (sent.status === 'ERROR') throw new Error(rejectionFromResult(sent.errorResult));
-    onSubmitted();
-    return await pollForResult(server, sent.hash);
+    onSent(true);
+    // Without an answer, or when its number is used, its hash says what became of it.
+    const sent = await withTimeLimit(server.sendTransaction(signed), SEND_LIMIT_MS).catch(() => null);
+    if (sent?.status === 'ERROR' && !sequenceUsed(sent)) {
+      onSent(false);
+      throw new Error(rejectionFromResult(sent.errorResult));
+    }
+    return await pollForResult(server, signed.hash().toString('hex'));
   } finally {
     unregister();
   }
@@ -227,16 +233,16 @@ export async function addPasskeySigner(): Promise<AddSignerOutcome> {
   // passkey, so an unreachable chain simply means no comparison is made.
   const keysBefore = await onChainSignerKeys(primary.address).catch(() => undefined);
 
-  let submitted = false;
+  let mayBeIn = false;
   let hash: string;
   try {
-    hash = await submitAddSigner(primary.address, created.publicKey, () => {
-      submitted = true;
+    hash = await submitAddSigner(primary.address, created.publicKey, (now) => {
+      mayBeIn = now;
     });
   } catch (error) {
-    // Never reached the network, so it definitely did not happen: keeping the
+    // Never sent or refused, so it definitely did not happen: keeping the
     // record would describe a key that is not a signer.
-    if (!submitted) await forgetPendingSigner(created.credentialId).catch(() => undefined);
+    if (!mayBeIn) await forgetPendingSigner(created.credentialId).catch(() => undefined);
     throw error;
   }
 

@@ -54,13 +54,13 @@ export interface OperationRecord {
   transaction_hash?: string;
   created_at?: string;
 }
-export type Gone = { is: 'mine' | 'taken-back' | 'taken'; hash: string | null } | { is: 'nothing' };
+export type Gone = { is: 'mine' | 'taken-back' | 'taken'; hash: string | null; /** Taken back by whoever asks. */ byMe?: true } | { is: 'nothing' };
 
 /** Who has the money of a link whose account is closed. `last` and `first`: the last operation of the account, and its first setOptions. */
 export function goneTo(last: OperationRecord | null, first: OperationRecord | null, me: string | null): Gone {
   if (last?.type !== 'account_merge' || !last.into) return { is: 'nothing' };
   const hash = last.transaction_hash ?? null;
-  if (first?.signer_key === last.into) return { is: 'taken-back', hash };
+  if (first?.signer_key === last.into) return { is: 'taken-back', hash, ...(last.into === me && { byMe: true }) };
   return { is: last.into === me ? 'mine' : 'taken', hash };
 }
 

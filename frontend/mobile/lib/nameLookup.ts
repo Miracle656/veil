@@ -14,7 +14,13 @@ import { resolveFederation } from './federation';
 export type NameLookup =
   | { status: 'idle' }
   | { status: 'resolving'; name: string }
-  | { status: 'resolved'; name: string; accountId: string }
+  | {
+      status: 'resolved';
+      name: string;
+      accountId: string;
+      /** What its server says to write into a payment, so that it is known whose money it is. */
+      memo?: { text: string; type: string };
+    }
   /** The name server answered: nobody holds this name. */
   | { status: 'not-found'; name: string }
   /** No answer. Says nothing about whether the name exists. */
@@ -27,6 +33,15 @@ export function isLookupCandidate(value: string): boolean {
   return isFederatedAddress(value.trim());
 }
 
+/** The memo in a name server's answer, or undefined when it names none. */
+function memoOf({ memo, memo_type: type }: { memo?: unknown; memo_type?: unknown }) {
+  const text = String(memo ?? '').trim();
+  if (!text) return undefined;
+  // It should come as text. A long number that did not has lost digits by now, so it is of no kind that can be signed.
+  const whole = typeof memo === 'string' || Number.isSafeInteger(memo);
+  return { text, type: whole ? String(type ?? 'text') : 'unread' };
+}
+
 /** Never throws: every outcome is a state the screen renders. */
 export async function lookupName(
   value: string,
@@ -36,7 +51,7 @@ export async function lookupName(
   if (!isFederatedAddress(name)) return IDLE;
   try {
     const record = await resolve(name);
-    return { status: 'resolved', name, accountId: record.account_id };
+    return { status: 'resolved', name, accountId: record.account_id, memo: memoOf(record) };
   } catch (err) {
     const notFound = err instanceof Error && err.message === 'address not found';
     return { status: notFound ? 'not-found' : 'unreachable', name };

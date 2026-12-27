@@ -13,7 +13,7 @@ import { Scanner } from '../components/money/Scanner';
 import { SendLink } from '../components/money/SendLink';
 import { ToSheet } from '../components/money/ToSheet';
 import { useKeyless } from '../components/money/useKeyless';
-import { sum, sums, when } from '../components/money/words';
+import { WALLET_NOT_READ, aboutFunds, onlyOnWebsite, sum, sums, when } from '../components/money/words';
 import {
   ActionButton,
   Address,
@@ -53,12 +53,15 @@ import { TIME } from '../theme/measures';
 import type { Doing } from '../services/act';
 import { mostAtOnce, readAlreadyPaid, type CameIn } from '../services/deposits';
 import {
+  allOf,
   canMove,
   coinKey,
   mostOf,
   figure,
   forOtherNetwork,
   formatUnits,
+  heldFor,
+  offered,
   parseUnits,
   quoteSend,
   readSend,
@@ -67,7 +70,6 @@ import {
   send,
   settleSend,
   sourceOf,
-  spendable,
   withAsked,
   type Asked,
   type Held,
@@ -113,6 +115,9 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
   const { size, short: tight } = amountRoom(between, REST, 152);
   const { doing, busy, told, clear } = useDoing<Doing>();
   const funds = useRead(readSend, { every: 30_000, pause: busy });
+  const [movedAt, setMovedAt] = useState(0);
+  /** Money was moved, and what is missing now is known once the balance is read again. */
+  const old = funds.is === 'ready' && funds.at < movedAt;
   const now = funds.is === 'ready' ? funds.value : null;
   // Read, and there is none: a link can open Send on a phone without a wallet.
   const none = funds.is === 'ready' && !funds.value;
@@ -190,11 +195,12 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
   // ── What can be sent ──
   const amount = parseUnits(typed);
   const alone = to?.kind === 'numbered' || !!memo;
-  const can = now && coin ? spendable(now, coin, to) : null;
-  const all = can === null || !coin || !now ? null : mostOf(now, { ...coin, spending: can }, alone);
+  const held = now && coin ? heldFor(now, coin, to) : null;
+  const all = now && held ? mostOf(now, held, alone) : null;
   const atOnce = to?.request ? mostAtOnce(to.request) : null;
-  const most = all !== null && atOnce !== null && atOnce < all ? atOnce : all;
-  const source = now && coin && amount !== null ? sourceOf(now, { ...coin, spending: can ?? 0n }, amount, alone) : null;
+  const parts = now && coin ? offered(now, coin, to, alone) : null;
+  const most = parts !== null && atOnce !== null && atOnce < parts ? atOnce : parts;
+  const source = now && held && amount !== null ? sourceOf(now, held, amount, alone) : null;
   const move = no?.move ?? (source && 'move' in source ? source.move : null);
   const over = !!source && 'most' in source;
 
@@ -305,6 +311,7 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
 
   if (step !== 'form' && quoted) {
     const sent = step === 'sent';
+    const full = !sent && !!quoted.note && !roomy;
     return (
       <View style={styles.all}>
         <Screen
@@ -327,8 +334,8 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
             )
           }
         >
-          <Block on={sent ? 'teal' : 'sand'} style={small && styles.tight}>
-            <Check quote={quoted} who={who} sent={sent} at={sentAt} link={link} asked={asked} already={already} unknown={!!lost} onChange={busy || lost || rising ? undefined : change} onMemo={busy || lost || rising ? undefined : () => setOpen('memo')} have={funds.is === 'ready' && funds.at > sentAt ? now : null} />
+          <Block on={sent ? 'teal' : 'sand'} style={(small || full) && styles.tight}>
+            <Check quote={quoted} who={who} sent={sent} full={full} at={sentAt} link={link} asked={asked} already={already} unknown={!!lost} onChange={busy || lost || rising ? undefined : change} onMemo={busy || lost || rising ? undefined : () => setOpen('memo')} have={funds.is === 'ready' && funds.at > sentAt ? now : null} />
           </Block>
         </Screen>
         {rising ? (
@@ -350,8 +357,8 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
     );
   }
 
-  const label = keyless ? 'Sign in with your passkey first' : none ? 'Open or make a wallet first' : opening ? 'Opening it' : !now ? 'Reading your balance' : checking ? 'Checking' : lacks ? 'Choose another coin' : amount === null ? 'Type an amount' : over ? 'More than you have' : move ? 'Move it first' : !to ? 'Who is it for?' : 'Check it';
-  const press = keyless ? () => router.push('/login') : none ? () => router.replace('/') : lacks ? () => setOpen('coin') : move ? () => setOpen('move') : !to ? () => setOpen('to') : () => void check();
+  const label = keyless ? 'Sign in with your passkey first' : none ? 'Open or make a wallet first' : funds.is === 'failed' ? 'Try again' : opening ? 'Opening it' : !now || old ? 'Reading your balance' : checking ? 'Checking' : lacks ? 'Choose another coin' : amount === null ? 'Type an amount' : over ? (now.walletRead ? 'More than you have' : WALLET_NOT_READ) : move ? 'Move it first' : !to ? 'Who is it for?' : 'Check it';
+  const press = keyless ? () => router.push('/login') : none ? () => router.replace('/') : funds.is === 'failed' ? funds.again : lacks ? () => setOpen('coin') : move ? () => setOpen('move') : !to ? () => setOpen('to') : () => void check();
   const worth = coin?.usd != null && amount !== null ? coin.usd * (Number(amount) / 1e7) : null;
   return (
     <View style={styles.all}>
@@ -373,7 +380,7 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
           <View style={styles.foot}>
             {refused ? <Note tone="bad" testID="send-refused">{refused}</Note> : null}
             {no && !no.move ? <Note tone="bad" testID="send-error">{no.why}</Note> : null}
-            <Button label={label} onPress={press} busy={checking || opening || (funds.is === 'reading')} disabled={funds.is === 'failed' || (!none && !lacks && (amount === null || over))} testID="send-check" />
+            <Button label={label} onPress={press} busy={funds.is !== 'failed' && (checking || opening || funds.is === 'reading' || old)} disabled={funds.is !== 'failed' && !none && !lacks && (amount === null || over)} testID="send-check" />
           </View>
         }
       >
@@ -399,9 +406,9 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
           )}
           <Whom to={to} who={who} onPress={() => setOpen('to')} />
           {asked ? <Wanted asked={asked} to={to} already={already} pays={coin && amount !== null ? { coin, amount } : null} /> : null}
-          {coin && now && coin.wallet > 0n && (now.walletShut || (all !== null && all < coin.spending + coin.wallet && canMove(coin))) ? (
+          {coin && now && held?.wallet && (now.walletShut || (all !== null && all < coin.spending + coin.wallet && canMove(coin))) ? (
             now.walletShut ? (
-              <Words as="detail" muted style={styles.said}>{`${rounded(coin.wallet)} ${code} more is in your wallet. ${now.walletShut}`}</Words>
+              <Words as="detail" muted style={styles.said}>{onlyOnWebsite(now, coin)}</Words>
             ) : (
               <QuietRow words={alone || coin.wallet < coin.spending ? `${rounded(coin.wallet)} ${code} more is in your wallet` : `${rounded(coin.spending)} ${code} more is in your spending account`} action="Move it" onPress={() => setOpen('move')} testID="send-move" />
             )
@@ -412,7 +419,7 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
         visible={open === 'coin'}
         onClose={() => setOpen(null)}
         title="What do you send?"
-        coins={(now?.coins ?? []).map((held) => ({ ...held, has: rounded(held.account + held.wallet) }))}
+        coins={(now?.coins ?? []).map((held) => ({ ...held, has: allOf(now!, held) }))}
         picked={coin ? coinKey(coin) : null}
         onPick={(key) => {
           setPicked(key);
@@ -455,6 +462,7 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
           onMoved={() => {
             setOpen(null);
             setNo(null);
+            setMovedAt(Date.now());
             funds.again();
             sayBriefly('It is moved, and ready to send.');
           }}
@@ -496,7 +504,7 @@ function Under({ funds, worth, most, code, lacks }: { funds: ReturnType<typeof u
   const { mask } = useHiddenAmounts();
   const { narrow, large } = useMeasures();
   const as = narrow && large ? 'small' : 'label';
-  if (funds.is === 'failed') return <Trouble again={funds.again} testID="send-trouble">{funds.message}</Trouble>;
+  if (funds.is === 'failed') return <Trouble testID="send-trouble">{funds.message}</Trouble>;
   return (
     <>
       <View style={styles.under}>
@@ -512,8 +520,7 @@ function Under({ funds, worth, most, code, lacks }: { funds: ReturnType<typeof u
         )}
       </View>
       {lacks ? <Words as="detail" live style={styles.said}>{lacks}</Words> : null}
-      {funds.is === 'ready' && funds.trouble ? <Words as="detail" muted style={styles.said}>{`Veil could not read your balance just now, so this is from ${when(funds.at).toLowerCase()}.`}</Words> : null}
-      {funds.is === 'ready' && funds.value && !funds.value.walletRead ? <Words as="detail" muted style={styles.said}>What is in your wallet’s contract could not be read just now, so it is not counted.</Words> : null}
+      {aboutFunds(funds).map((line) => <Words key={line} as="detail" muted style={styles.said}>{line}</Words>)}
     </>
   );
 }
@@ -565,7 +572,7 @@ function Wanted({ asked, to, already, pays }: { asked: Asked; to: Recipient | nu
 }
 
 /** The check, and in the same place what was sent. */
-function Check({ quote, who, sent, at, link, asked, already, unknown, onChange, onMemo, have }: { quote: SendQuote; who: string | null; sent: boolean; at: number; link: string | null; asked: Asked | null; already: CameIn | 'unknown' | null; unknown: boolean; onChange?: () => void; onMemo?: () => void; have: SendNow | null }) {
+function Check({ quote, who, sent, full, at, link, asked, already, unknown, onChange, onMemo, have }: { quote: SendQuote; who: string | null; sent: boolean; /** More is said than fits beside a large figure. */ full: boolean; at: number; link: string | null; asked: Asked | null; already: CameIn | 'unknown' | null; unknown: boolean; onChange?: () => void; onMemo?: () => void; have: SendNow | null }) {
   const { small } = useMeasures();
   const { mask } = useHiddenAmounts();
   const { to, asset, amount, memo } = quote;
@@ -579,7 +586,7 @@ function Check({ quote, who, sent, at, link, asked, already, unknown, onChange, 
         <Words as="heading" style={[styles.heading, sent && styles.sentHeading]}>{sent ? (who ? `${who} has it` : 'It has arrived') : unknown ? 'Not known yet' : 'Check it'}</Words>
         {onChange && !sent ? <SmallButton label="Change it" outline onPress={onChange} testID="send-change" /> : null}
       </View>
-      <Figure size={sent ? (small ? 148 : 228) : small ? 96 : 152} unit={asset.code} testID="send-figure">
+      <Figure size={sent ? (small ? 148 : 228) : full ? 56 : small ? 96 : 152} unit={asset.code} testID="send-figure">
         {figure(amount)}
       </Figure>
       {sent ? (
@@ -590,6 +597,8 @@ function Check({ quote, who, sent, at, link, asked, already, unknown, onChange, 
           <Address label="To the address" style={styles.address} testID="send-address">
             {to.address}
           </Address>
+          {/* Not at the end: most phones have no room for it there. */}
+          {quote.note ? <Words as="detail" style={styles.note}>{quote.note}</Words> : null}
         </View>
       )}
       {to.behind && !sent ? <Line name={to.kind === 'numbered' && to.address.startsWith('W') ? 'The wallet it pays' : 'The account it pays'} value={short(to.behind)} mono /> : null}
@@ -607,7 +616,6 @@ function Check({ quote, who, sent, at, link, asked, already, unknown, onChange, 
         <Line name={sent ? 'You have now' : 'You keep'} value={`${mask(rounded(left > 0n ? left : 0n))} ${asset.code}`} />
       )}
       {asked && !sent ? <Wanted asked={asked} to={null} already={already} pays={{ coin: asset, amount }} /> : null}
-      {quote.note && !sent ? <Words as="detail" style={styles.said}>{quote.note}</Words> : null}
       <View style={styles.grow} />
       {sent ? (
         <View style={styles.ledger}>
@@ -618,7 +626,7 @@ function Check({ quote, who, sent, at, link, asked, already, unknown, onChange, 
   );
 }
 
-const kindOf = ({ kind, address }: Recipient): string => (kind === 'contract' ? 'A wallet’s contract' : kind === 'account' ? 'A Stellar account' : address.startsWith('W') ? 'A deposit address' : 'An address with a number');
+const kindOf = ({ kind, address }: Recipient): string => (kind === 'contract' ? 'A contract’s address' : kind === 'account' ? 'A Stellar account' : address.startsWith('W') ? 'A deposit address' : 'An address with a number');
 
 const styles = StyleSheet.create({
   all: { flex: 1 },
@@ -636,6 +644,7 @@ const styles = StyleSheet.create({
   wanted: { paddingTop: 10, gap: 4 },
   grow: { flexGrow: 1, minHeight: 4 },
   address: { paddingTop: 2, paddingBottom: 14 },
+  note: { marginTop: -4, paddingBottom: 12 },
   // As wide as there is room: its words change in place.
   heading: { flex: 1 },
   sentHeading: { fontSize: 28, lineHeight: 34 },

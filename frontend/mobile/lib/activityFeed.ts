@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { AppState, type NativeEventSubscription } from 'react-native';
 
 import { assetCodeForContractId } from './assets';
+import { UNKNOWN_COIN } from './coinNames';
 import { getNetwork } from './network';
 import { isVeilFee } from './platformFee';
 import { routedWraithUrl } from './wraithBase';
@@ -14,6 +15,10 @@ export interface TxRecord {
   type: 'sent' | 'received' | 'swapped';
   amount: string;
   asset: string;
+  /** The coin by its issuer too, "native" or "CODE:ISSUER" (lib/coinNames.ts). The indexer does not say it. */
+  coin?: string;
+  /** Veil does not know who made the coin. */
+  unknown?: boolean;
   counterparty: string;
   timestamp: number;
   hash?: string;
@@ -25,6 +30,7 @@ export interface TxRecord {
   // What a swap gave, or the second of the two tokens of a pool.
   destAmount?: string;
   destAsset?: string;
+  destCoin?: string;
   /** Both sums went into one of Stellar's pools, or came back out of it. */
   pool?: 'in' | 'out';
   /** The payment opened the account it went to, or it is all that was left of an account that was closed. */
@@ -79,13 +85,14 @@ export function inOneMove(records: TxRecord[]): TxRecord[] {
   const into = new Map<TxRecord, TxRecord | null>();
   for (const all of moves.values()) {
     if (all.length < 2 || !all.some(({ step }) => step)) continue;
-    const coins = all.filter(({ asset }) => asset !== 'XLM');
-    if (coins.length > 1) continue;
+    const coins = all.filter(({ asset, unknown }) => unknown || asset !== 'XLM');
+    // XLM is told by itself when Veil does not know the coin beside it.
+    if (coins.length > 1 || coins[0]?.unknown) continue;
     const done = all.find(({ whole }) => whole);
     const xlm = all.filter(({ asset }) => asset === 'XLM').reduce((sum, { amount }) => sum + amountOf(amount), 0).toLocaleString('en-US', { maximumFractionDigits: 4 });
     const kept = done ?? coins[0] ?? all[0];
     for (const one of all) into.set(one, null);
-    into.set(kept, done ?? { ...kept, whole: true, ...(coins[0] ? { destAmount: xlm, destAsset: 'XLM' } : { amount: xlm, isDust: false }) });
+    into.set(kept, done ?? { ...kept, whole: true, ...(coins[0] ? { destAmount: xlm, destAsset: 'XLM', destCoin: 'native' } : { amount: xlm, isDust: false }) });
   }
   return into.size ? records.flatMap((one) => (into.has(one) ? (into.get(one) ?? []) : one)) : records;
 }
@@ -207,14 +214,15 @@ export function wraithTransferToTxRecord(
   const asset =
     knownCode ??
     (t.contractId
-      ? `Unknown token ${t.contractId.slice(0, 4)}\u2026${t.contractId.slice(-4)}`
-      : 'Unknown token');
+      ? `${UNKNOWN_COIN} ${t.contractId.slice(0, 4)}\u2026${t.contractId.slice(-4)}`
+      : UNKNOWN_COIN);
 
   return {
     id: `w-${t.id}`,
     type: isSent ? 'sent' : 'received',
     amount,
     asset,
+    ...(knownCode ? {} : { unknown: true }),
     counterparty: isSent
       ? t.toAddress ?? 'unknown'
       : t.fromAddress ?? 'unknown',
@@ -311,11 +319,12 @@ export function hydrateActivityFeed(records: TxRecord[], options?: { merge?: boo
  * The hash alone is too coarse to key on: a bulk payout is one transaction
  * carrying many payments, and collapsing by hash would show one row instead of
  * five. Counterparty, amount and asset separate those, and are identical
- * across the two sources describing one movement.
+ * across the two sources describing one movement. Coins that Veil does not know
+ * can share a name, so those go by their issuer too.
  */
 export function movementKey(r: TxRecord): string {
   if (!r.hash) return r.id;
-  return `${r.hash}|${r.type}|${r.counterparty}|${r.amount}|${r.asset}`;
+  return `${r.hash}|${r.type}|${r.counterparty}|${r.amount}|${(r.unknown && r.coin) || r.asset}`;
 }
 
 /** How much each source knows of a transaction, by the ids it gives: the indexer "w-1", the network's events "123-0", and Horizon most of all. */

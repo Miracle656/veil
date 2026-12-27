@@ -1,5 +1,6 @@
 /** The words that Send, Receive, Who paid? and Swap share. */
-import { figure } from '../../services/send';
+import { figure, rounded, type Held, type SendNow } from '../../services/send';
+import type { Read } from '../../services/useRead';
 
 /** "5 XLM". */
 export const sum = (units: bigint, code: string): string => `${figure(units)} ${code}`;
@@ -31,3 +32,21 @@ export function whenInWords(at: number, now = Date.now()): string {
   if (day(date) === day(new Date(now - 86_400_000))) return `yesterday at ${clock(date)}`;
   return `on ${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(date.getFullYear() !== new Date(now).getFullYear() && { year: 'numeric' }) })}`;
 }
+
+/** On the button of a form, while the wallet's contract may hold what is missing and nobody knows. */
+export const WALLET_NOT_READ = 'Your wallet could not be read';
+
+/** What has to be known of the balance on a form: from when it is, and that the wallet's contract is not in it. */
+export function aboutFunds(funds: Read<SendNow | null>): string[] {
+  if (funds.is !== 'ready') return [];
+  return [
+    funds.trouble && `Veil could not read your balance just now, so this is from ${when(funds.at).toLowerCase()}.`,
+    funds.value && !funds.value.walletRead && 'What is in your wallet’s contract could not be read just now, so it is not counted.',
+  ].filter((line): line is string => !!line);
+}
+/** What such lines take of a form's height: 12 around each, and two rows of words, or three of larger ones. */
+export const linesRoom = (lines: string[], text: number): number => lines.length * (12 + 22 * text * (text > 1 ? 3 : 2));
+
+/** What the wallet holds of a coin and only the website can move, or null. */
+export const onlyOnWebsite = ({ walletShut }: Pick<SendNow, 'walletShut'>, coin: Held | undefined): string | null =>
+  walletShut && coin?.wallet ? `${rounded(coin.wallet)} ${coin.code} more is in your wallet. ${walletShut}` : null;
