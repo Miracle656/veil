@@ -72,7 +72,9 @@ jobs:
       # that consumes them. When that PR is merged (versions already bumped, no
       # changesets left), the same action runs `publish` to release to npm.
       - name: Create Release PR or publish
-        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        # Version 2 of this action works with version 3 of the Changesets CLI only.
+        # package.json has version 2, so this stays at v1 until both move together.
+        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
         with:
           version: npm run version-packages
           # Publishing stays gated until every public package exists and has

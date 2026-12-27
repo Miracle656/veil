@@ -288,11 +288,14 @@ describe('the vault', () => {
   })
 
   it('is unread when the vault does not answer', async () => {
-    answerSimulations(() => 'fail')
+    const asked = answerSimulations(() => 'fail')
     const venue = await readVaultVenue(null, loaderOf(bothPools()), net)
     expect(venue.figures).toBeNull()
     expect(venue.vault).toBeNull()
     expect(venue.unread).toBe('The DeFindex vault did not answer.')
+    // Its funds and its fees are each asked for twice. The last question is still to come when the first two have failed.
+    while (asked.length < 4) await new Promise((done) => setTimeout(done, 1))
+    expect(asked.map(({ fn }) => fn).sort()).toEqual(['fetch_total_managed_funds', 'fetch_total_managed_funds', 'get_fees', 'get_fees'])
   })
 })
 
