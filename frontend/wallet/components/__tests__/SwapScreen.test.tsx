@@ -24,7 +24,7 @@ const mockCall = () =>
     .addOperation(new Contract('C' + 'A'.repeat(51) + 'BSC4').call('swap')).setTimeout(60).build().toXDR()
 const mockSend = jest.fn()
 jest.mock('../../lib/sorobanTx', () => ({ signAndSubmitSorobanXdr: (sent: unknown) => mockSend(sent) }))
-const horizon = { loadAccount: jest.fn(), checkMemoRequired: async () => {}, submitTransaction: jest.fn(), strictSendPaths: jest.fn() }
+const horizon = { loadAccount: jest.fn(), checkMemoRequired: async () => {}, submitTransaction: jest.fn(), strictSendPaths: jest.fn(), orderbook: jest.fn() }
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   return { ...actual, Horizon: { ...actual.Horizon, Server: jest.fn(() => horizon) } }
@@ -60,21 +60,21 @@ beforeEach(() => {
   })
 })
 
-const amount = () => (screen.getByLabelText('Amount to pay') as HTMLInputElement).value
+const amount = () => (screen.getByLabelText('You pay') as HTMLInputElement).value
 const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
 async function confirm() {
   render(<SwapPage />)
   await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 3_000 })
   expect(amount()).toBe('10')
   fireEvent.click(button(/^Review/))
-  await act(async () => { fireEvent.click(button(/passkey|Confirm/)) })
+  await act(async () => { fireEvent.click(button('Swap with your passkey')) })
 }
 
 // Breaks: it reads as failed, and the same swap is made twice.
 async function isNotOfferedAgain(hash: string) {
   await screen.findByText('Sent, not confirmed yet')
   expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(hash)
-  expect(screen.queryByRole('button', { name: /again|Confirm|Review/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /again|passkey|Review/ })).toBeNull()
 }
 
 // Breaks: loading the page again fills in a swap that was made, or that may have been.
@@ -113,10 +113,10 @@ it('can be reviewed again, at a new price, after it was refused', async () => {
   mockQuote.mockResolvedValue({ ok: false, kind: 'unavailable', reason: 'No route.' })
   horizon.submitTransaction.mockRejectedValue({ response: { status: 400, data: { extras: { result_codes: { transaction: 'tx_bad_auth' } } } } })
   await confirm()
-  await screen.findByText('This transaction was not signed by a key the account accepts.')
+  await screen.findByText('Nothing was swapped: the key in this browser does not fit your account.')
   const asked = horizon.strictSendPaths.mock.calls.length
   fireEvent.click(button('Try again'))
-  expect(screen.queryByText(/not signed by a key/)).toBeNull()
+  expect(screen.queryByText(/does not fit your account/)).toBeNull()
   await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 3_000 })
   expect(amount()).toBe('10')
   expect(horizon.strictSendPaths.mock.calls.length).toBe(asked + 1)
@@ -129,9 +129,19 @@ it.each([
   mockQuote.mockResolvedValue({ ok: false, kind: 'unavailable', reason })
   render(<SwapPage />)
   await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 3_000 })
-  expect(screen.getByText(said)).toBeTruthy()
   fireEvent.click(button(/^Review/))
-  expect(await screen.findByText('Receive (est.)')).toBeTruthy()
+  expect(await screen.findByText('Check it. You get about')).toBeTruthy()
   expect(screen.getByText(said)).toBeTruthy()
   expect(document.body.textContent).not.toMatch(/SDEX|configured|build/)
+})
+
+it('is not measured against a market price on the test network, where what a coin costs is made up', async () => {
+  mockQuote.mockResolvedValue({ ok: false, kind: 'unavailable', reason: '' })
+  render(<SwapPage />)
+  await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 3_000 })
+  expect(document.getElementById('swap-error')).toBeNull()
+  fireEvent.click(button(/^Review/))
+  await screen.findByText('Check it. You get about')
+  expect(document.body.textContent).not.toMatch(/market price/i)
+  expect(horizon.orderbook).not.toHaveBeenCalled()
 })

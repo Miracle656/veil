@@ -80,6 +80,8 @@ const KEPT = { theme: 'light', sidebar: 'collapsed', walletMode: 'defi' }
 
 // Perps draws its chart to the size of its box, which jsdom does not tell.
 Object.assign(globalThis, { ResizeObserver: class { observe() {} disconnect() {} } })
+// What a page asks Stellar for stays unanswered. A refusal would arrive while the next test listens for complaints.
+Object.assign(globalThis, { XMLHttpRequest: class { open() {} setRequestHeader() {} addEventListener() {} send() {} abort() {} } })
 
 let root: Root | undefined
 

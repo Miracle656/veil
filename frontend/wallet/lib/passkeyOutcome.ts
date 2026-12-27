@@ -28,7 +28,7 @@ export const PASSKEY_SECURITY_MESSAGE =
   "The passkey can't be used on this page. Open Veil from the same address you created the wallet with, then try again."
 
 export const PASSKEY_NO_CREDENTIAL_MESSAGE =
-  'No passkey for this wallet is available on this device. Use a device that has it, or add a passkey in Settings → Security, then try again.'
+  'No passkey for this wallet is available on this device. Use a device that has it, or add a passkey in Settings, under Passkeys, then try again.'
 
 export class PasskeyCeremonyError extends Error {
   readonly outcome: PasskeyOutcome

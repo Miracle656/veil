@@ -67,7 +67,7 @@ it('offers it again when Stellar refused it', async () => {
   horizon.submitTransaction.mockRejectedValue({ response: { status: 400, data: { extras: { result_codes: { transaction: 'tx_failed', operations: ['op_under_dest_min'] } } } } })
   await act(async () => { render(<BuyWithNairaPage />) })
   await screen.findByRole('button', { name: 'Convert to USDC' })
-  expect(screen.getByRole('alert').textContent).toMatch(/slippage/)
+  expect(screen.getByRole('alert').textContent).toMatch(/further than you allowed/)
 })
 
 it('is made once for an order, also when the page is closed while it is being sent', async () => {

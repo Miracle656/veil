@@ -1,4 +1,4 @@
-import { formatTokenAmount, formatTxAmount } from '../formatTxAmount'
+import { formatHeld, formatTokenAmount, formatTxAmount } from '../formatTxAmount'
 
 describe('formatTxAmount', () => {
   it('drops the trailing zeros Horizon adds', () => {
@@ -39,5 +39,21 @@ describe('formatTokenAmount', () => {
   it('handles negatives and leaves non-numbers as they came', () => {
     expect(formatTokenAmount(-12.5)).toBe('-12.5')
     expect(formatTokenAmount('not a number')).toBe('not a number')
+  })
+})
+
+describe('formatHeld', () => {
+  it.each([
+    ['64.2499999', '64.2499'],
+    ['9998.4999800', '9,998.4999'],
+    ['250.0000000', '250'],
+    ['10.0000100', '10'],
+    ['64', '64'],
+    ['0.1234567', '0.1234567'],
+    ['0.0000009', '0.0000009'],
+    ['0.0000000', '0'],
+  ])('says %s as %s, and never as more', (held, said) => {
+    expect(formatHeld(held)).toBe(said)
+    expect(Number(said.replace(/,/g, ''))).toBeLessThanOrEqual(Number(held))
   })
 })

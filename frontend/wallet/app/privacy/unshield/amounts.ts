@@ -12,10 +12,9 @@ import type { VeilNetworkName } from '@/lib/network'
  * What can actually be withdrawn.
  *
  * Derived from the pools the project pins in `lib/privacy/config.ts`, never
- * from a list written by hand. Both configured testnet pools are
- * `assetKind: 'native'`, so XLM is the only answer today — offering USDC or
- * EURC would offer a pool that does not exist, and nobody can unshield from
- * one of those.
+ * from a list written by hand. The pages put money into the first XLM pool and
+ * take it out of that one, so XLM is the only answer today: the EURC pool of
+ * the test network is not used by any of them.
  */
 export function withdrawableAssetCodes(network: VeilNetworkName): string[] {
   const pools = getSppConfig(network)?.pools ?? []

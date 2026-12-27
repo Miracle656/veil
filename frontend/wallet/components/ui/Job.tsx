@@ -8,17 +8,27 @@
  * before signing, the wait, and what came of it. Its colour says which: sand
  * while it is being decided, teal when it is done, coral when it failed.
  */
-import { useEffect, useRef, type ReactNode } from 'react'
+import { Children, cloneElement, isValidElement, useEffect, useId, useRef, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 
 import { NetworkSwitcher } from '@/components/NetworkSwitcher'
 import { explorerTxUrl } from '@/lib/about'
 import type { VeilNetworkName } from '@/lib/network'
 
+/** Whether it is seen, clear of the bars over the page's ends, with the room under it that its page asks for. */
+function isSeen(heading: HTMLElement): boolean {
+  const px = (length: string) => parseFloat(length) || 0
+  const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(document.documentElement)
+  const { top, bottom } = heading.getBoundingClientRect()
+  const under = px(getComputedStyle(heading).scrollMarginBottom)
+  return top >= px(scrollPaddingTop) && bottom + under <= window.innerHeight - px(scrollPaddingBottom)
+}
+
 /**
  * The button that was pressed goes with the step it was on, and with it the
  * place the keyboard and a screen reader were at. This takes them to the
- * heading of the part that came in its place. Not on the first step.
+ * heading of the part that came in its place, and brings that to the top of
+ * the window when it is not seen. Not on the first step.
  */
 export function useStepFocus<T extends HTMLElement>(step: string) {
   const part = useRef<T>(null)
@@ -29,7 +39,8 @@ export function useStepFocus<T extends HTMLElement>(step: string) {
     const heading = part.current?.querySelector('h2')
     if (!heading) return
     heading.tabIndex = -1
-    heading.focus()
+    heading.focus({ preventScroll: true })
+    if (!isSeen(heading)) heading.scrollIntoView?.({ block: 'start' })
   }, [step])
   return part
 }
@@ -95,15 +106,24 @@ export function Stage({
   /** The buttons, the main one first. */
   go?: ReactNode
 }) {
+  // A screen reader says the heading when the step comes, and with it the sum and the first words.
+  const id = useId()
+  const parts = Children.toArray(children)
+  const at = parts.findIndex((part) => isValidElement<{ className?: string }>(part) && part.type === 'p' && part.props.className !== 'veil-form__said')
+  const words = parts[at] as ReactElement<{ id?: string }> | undefined
+  const wordsId = words && (words.props.id ?? `${id}words`)
+  if (words) parts[at] = cloneElement(words, { id: wordsId })
+  const says = [amount && `${id}sum`, wordsId].filter(Boolean).join(' ') || undefined
+
   return (
     <section className={`veil-form ${ground && GROUND[is] === 'on-sand' ? `on-${ground}` : GROUND[is]}`} data-long={(amount && amount.length > 10) || undefined}>
-      <h2 className="veil-h2">{title}</h2>
+      <h2 className="veil-h2" aria-describedby={says}>{title}</h2>
       {amount && (
-        <p className="veil-form__said">
+        <p id={`${id}sum`} className="veil-form__said" style={{ '--chars': amount.length } as CSSProperties}>
           {amount} {unit && <span>{unit}</span>}
         </p>
       )}
-      {children}
+      {parts}
       {is === 'wait' && <span className="spinner" aria-hidden="true" />}
       {go && <div className="veil-form__go">{go}</div>}
     </section>
@@ -120,7 +140,7 @@ export function MainnetOnly({ title, children }: { title: string; children: Reac
 }
 
 /** Where anyone can see the transaction for themselves. */
-export function TxLink({ hash, network, children = <>See it on Stellar&apos;s ledger</> }: {
+export function TxLink({ hash, network, children = <>See it on Stellar’s ledger</> }: {
   hash: string
   /** The network it was sent on, when the wallet may be on another now. */
   network?: VeilNetworkName

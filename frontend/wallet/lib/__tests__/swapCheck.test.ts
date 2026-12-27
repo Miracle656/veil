@@ -34,6 +34,23 @@ it('a payment on Stellar’s own exchange', () => {
   ]) expect(() => checkSwap(from('100', ...operations), expected)).toThrow('not the one shown')
 })
 
+it('a payment on Stellar’s own exchange with Soroswap’s fee beside it: the two together are the sum that was shown', () => {
+  const fee = (change: Partial<Parameters<typeof Operation.payment>[0]> = {}) => Operation.payment({ destination: other, asset: Asset.native(), amount: '0.01', ...change })
+  const most = exchange({ sendAmount: '9.99' })
+  expect(() => checkSwap(from('200', most, fee()), expected)).not.toThrow()
+  for (const operations of [
+    [exchange(), fee()],
+    [exchange({ sendAmount: '9.9' }), fee({ amount: '0.1' })],
+    [most, fee({ asset: real })],
+    [exchange({ sendAmount: '9.98' }), fee(), fee()],
+    [most, fee({ source: other })],
+    [fee(), most],
+    [most, Operation.setOptions({ signer: { ed25519PublicKey: other, weight: 1 } })],
+    [exchange({ sendAmount: '9.99', destMin: '1.98' }), fee()],
+    [exchange({ sendAmount: '9' })],
+  ]) expect(() => checkSwap(from('200', ...operations), expected)).toThrow('not the one shown')
+})
+
 // As two swaps on mainnet had it on 25 December 2026, with the names changed.
 const ROUTER = 'CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH'
 const AGGREGATOR = 'CARVQXFP4JF5ELLXUMQ6DALR346YVGBMQOHB4ENA7SSVXAYABXLBDDC4'

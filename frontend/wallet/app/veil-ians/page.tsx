@@ -370,7 +370,8 @@ function VeilIansPage() {
       {/* ── the collection ─────────────────────────────────────── */}
       <section
         ref={gridRef}
-        className="border-t border-line px-5 pb-[clamp(88px,10vw,140px)] pt-[clamp(72px,8vw,110px)] sm:px-10 lg:px-[72px]"
+        // The room above its heading is its own, so it goes up to the bar on a phone and to the top on a computer.
+        className="max-lg:scroll-mt-0 lg:-scroll-mt-[84px] border-t border-line px-5 pb-[clamp(88px,10vw,140px)] pt-[clamp(72px,8vw,110px)] sm:px-10 lg:px-[72px]"
       >
         <div className="mx-auto flex max-w-[1200px] flex-col gap-9">
           <div className="flex flex-wrap items-end justify-between gap-5">
