@@ -5,11 +5,12 @@
     "ogTitle": "Veil: the passkey wallet for everyday money on Stellar",
     "ogDescription": "Hold digital dollars, read them in your own currency, and approve every payment with your passkey. Live on Stellar mainnet.",
     "twitterTitle": "Veil: the passkey wallet for everyday money on Stellar",
-    "twitterDescription": "Hold digital dollars, approve payments with a passkey. No seed phrase, no network fee."
+    "twitterDescription": "Hold digital dollars and approve payments with a passkey. No seed phrase."
   },
   "home": {
     "nav": {
       "send": "Sending money",
+      "defi": "DeFi",
       "features": "What it does",
       "security": "Security",
       "developers": "Developers",
@@ -32,14 +33,54 @@
         "Payments arrive in about 5 seconds",
         "Open source, MIT licence"
       ],
-      "phoneHome": "The Veil app's home screen: a balance card with Send and Receive, shortcuts to buy, airtime and cash out, and a list of the assets held",
-      "phoneSend": "The Veil app's send screen: an amount in USDC, a recipient, a sponsored network fee and a slide-to-send control"
+      "phoneHome": "The Veil app's home screen: a silver card with the whole balance, Send and Receive, and the coins listed under it",
+      "phoneSend": "The Veil app after a payment: Ada has it, 20 USDC, with the time, the network fee and what is left",
+      "phoneDefi": "The Veil app switched to DeFi: the balance card on top and five cards under it, for perps, yield, other chains, agent limits and pools"
     },
     "show": {
       "cardTitle": "All your money on one card",
-      "cardBody": "Your whole balance in your own currency. Tap the card to flip it and see your XLM.",
+      "cardBody": "Your whole balance in your own currency, with every coin you hold listed under it.",
       "sendTitle": "Send to a name, not a long address",
-      "sendBody": "Type who to pay, slide, and approve with your passkey. The network fee is on us."
+      "sendBody": "Type who to pay and how much. You see the fee, then confirm with your passkey."
+    },
+    "defi": {
+      "title": "Basic for every day, DeFi when you want it",
+      "body": "DeFi is trading and lending from your own wallet, with no bank or broker in between. Press DeFi at the top of the home screen and the tools come up. Try the switch on this phone.",
+      "real": {
+        "title": "With real money",
+        "items": [
+          {
+            "name": "Swap",
+            "body": "XLM to dollars, and back. Veil compares the price with Stellar’s own order books first."
+          },
+          {
+            "name": "Pools",
+            "body": "Put in two coins and earn a share of each swap’s fee."
+          },
+          {
+            "name": "Other chains",
+            "body": "Bring USDC from Base into this wallet, up to 100 at a time."
+          }
+        ]
+      },
+      "test": {
+        "title": "With test money, for now",
+        "items": [
+          {
+            "name": "Perps",
+            "body": "Gain or lose as a price moves, up to 10x."
+          },
+          {
+            "name": "Yield",
+            "body": "Lend dollars and earn interest."
+          },
+          {
+            "name": "Agent limits",
+            "body": "Your agent pays only the shops you pick, inside a daily limit."
+          }
+        ]
+      },
+      "risk": "You can lose money in DeFi. Prices move, a pool can give back less than you put in, and code can fail. Test money has no value, so that is the place to start."
     },
     "send": {
       "title": "Send money in three taps",
@@ -51,10 +92,10 @@
         },
         {
           "title": "Enter the amount",
-          "body": "You see its value in your own currency as you type, and that the network fee is paid for you."
+          "body": "You see its value in your own currency as you type, and the network fee before you send."
         },
         {
-          "title": "Slide to send",
+          "title": "Check it and confirm",
           "body": "Your phone asks for your face, fingerprint or PIN. The money arrives in about five seconds."
         }
       ]
@@ -63,12 +104,12 @@
       "title": "What else the wallet does",
       "items": [
         {
-          "title": "Earn on dollars you are not spending",
-          "body": "Lend your USDC through Blend, a lending pool on Stellar, and take it back when you like, as far as the pool has it free. The rate moves, and your USDC can be lost. New deposits are closed for now in the web wallet."
+          "title": "Send money as a link",
+          "body": "Pay someone who has no wallet yet. They open your link, make a wallet with a passkey and take the money. From the Android app."
         },
         {
-          "title": "Swap one asset for another",
-          "body": "Veil checks several pools through Soroswap and takes the best price it finds. You see the rate before you approve."
+          "title": "Be paid by name",
+          "body": "Take a name such as ada, and people can pay that instead of a long address. A name costs USDC, by the year."
         },
         {
           "title": "Read your balance in your currency",
@@ -96,12 +137,18 @@
         "Your wallet enforces the spending cap, so the assistant cannot go past it.",
         "When it refuses a request, it tells you why."
       ],
-      "ask": "Top up mum's line with ₦200 every week",
-      "reply": "I can set that up. Your wallet enforces the cap, so I can't spend past it.",
-      "cardLabel": "WEEKLY TOP-UP",
-      "cardLine": "MTN · ₦200 · every 7 days",
-      "cardSub": "Paid in USDC from your assistant allowance",
-      "button": "Open Assistant allowance"
+      "turns": [
+        {
+          "ask": "What is my balance?",
+          "reply": "You have 380 USDC, 120 XLM and 19.66 USDT0. Together they are worth {balance}."
+        },
+        {
+          "ask": "Send 20 USDC to Ada",
+          "reply": "I have filled it in. Check the name and the amount, then confirm with your passkey.",
+          "button": "Open Send: 20 USDC to Ada"
+        }
+      ],
+      "placeholder": "What should I do?"
     },
     "security": {
       "title": "Only your passkey can move your money",
@@ -132,7 +179,7 @@
       "points": [
         "No seed phrase to restore on a new phone",
         "Cash out to a Nigerian bank account",
-        "No XLM needed for your first payment"
+        "Your balance in your own currency"
       ],
       "qr": "Scan with your phone camera to install",
       "iphoneTitle": "On iPhone?",
@@ -171,7 +218,7 @@
         },
         {
           "q": "What does it cost?",
-          "a": "Opening a wallet is free and Veil pays the network fee on your payments. When someone else is involved, such as a swap pool or a bank payout partner, their fee is shown before you approve."
+          "a": "Making a wallet is free. Stellar charges a small fee, in XLM, for every transaction, and it comes out of your own spending account. Some actions, such as a swap, also carry a Veil fee. When someone else is involved, such as a swap pool or a bank payout partner, their fee is shown before you approve too."
         },
         {
           "q": "Where does the yield come from?",

@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from 'react'
 import Link from 'next/link'
-import { ArrowLeftRight, ArrowUpRight, Download, Fingerprint, Landmark, Menu, Smartphone, Sprout, Wallet, X } from 'lucide-react'
+import { ArrowUpRight, AtSign, Download, Fingerprint, Landmark, Link2, Menu, Smartphone, Wallet, X } from 'lucide-react'
 import CodeBlock from '@/components/ui/code-block'
 import HtmlLang from '@/components/HtmlLang'
 import { supabase } from '@/lib/supabase'
@@ -10,6 +10,7 @@ import { DOCS_URL, REPO_URL, WALLET_URL } from '@/lib/site'
 import { getMessages, localePath, type Locale, type Messages } from '@/lib/i18n'
 import { useRegionalCurrency } from '@/lib/regionalCurrency'
 import { AgentThread, AppPhone, SendPiece } from './home/AppPhone'
+import { Defi } from './home/Defi'
 import { QrGlyph } from './home/Qr'
 
 /**
@@ -45,6 +46,7 @@ export function Header({ t, locale, home = true }: { t: Home; locale: Locale; ho
   const base = home ? '' : '/'
   const links = [
     { label: t.nav.send, href: `${base}#send` },
+    { label: t.nav.defi, href: `${base}#defi` },
     { label: t.nav.features, href: `${base}#features` },
     { label: t.nav.security, href: `${base}#security` },
     { label: t.nav.developers, href: `${base}#developers` },
@@ -148,7 +150,7 @@ function Hero({ t }: { t: Home }) {
   )
 }
 
-/** The app itself, straight after the claim: two screens in two big panels. */
+/** The app itself, straight after the claim: the home screen, a payment that arrived, and DeFi. */
 function Show({ t }: { t: Home }) {
   const amounts = useRegionalCurrency()
   return (
@@ -165,9 +167,10 @@ function Show({ t }: { t: Home }) {
           <h2>{t.show.sendTitle}</h2>
           <p>{t.show.sendBody}</p>
           <div className="vh-panel__phone">
-            <AppPhone screen="send" amounts={amounts} label={t.hero.phoneSend} />
+            <AppPhone screen="sent" amounts={amounts} label={t.hero.phoneSend} />
           </div>
         </article>
+        <Defi t={t.defi} label={t.hero.phoneDefi} />
       </div>
     </section>
   )
@@ -201,7 +204,7 @@ function Send({ t }: { t: Home }) {
   )
 }
 
-const FEATURE_ICONS = [Sprout, ArrowLeftRight, Wallet, Smartphone, Landmark, Fingerprint]
+const FEATURE_ICONS = [Link2, AtSign, Wallet, Smartphone, Landmark, Fingerprint]
 
 function Features({ t }: { t: Home }) {
   return (
@@ -230,6 +233,7 @@ function Features({ t }: { t: Home }) {
 }
 
 function Agent({ t }: { t: Home }) {
+  const amounts = useRegionalCurrency()
   return (
     <section id="agent" className="vh-sec vh-sand">
       <div className="vh-wrap vh-split">
@@ -243,7 +247,7 @@ function Agent({ t }: { t: Home }) {
           </ul>
         </div>
         <div className="vh-chat">
-          <AgentThread ask={t.agent.ask} reply={t.agent.reply} cardLabel={t.agent.cardLabel} cardLine={t.agent.cardLine} cardSub={t.agent.cardSub} button={t.agent.button} />
+          <AgentThread turns={t.agent.turns} placeholder={t.agent.placeholder} amounts={amounts} />
         </div>
       </div>
     </section>
