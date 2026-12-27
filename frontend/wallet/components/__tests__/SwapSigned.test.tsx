@@ -81,16 +81,19 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks())
 
 const button = (name: RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
-async function check() {
+function open() {
   cleanup()
   window.history.replaceState(null, '', '/swap?from=XLM&to=USDC&amount=10')
   render(<SwapPage />)
+}
+async function check() {
+  open()
   await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 4_000 })
   fireEvent.click(button(/^Review/))
-  await waitFor(() => expect(button(/^Confirm/).disabled).toBe(false))
+  await waitFor(() => expect(button(/passkey/).disabled).toBe(false))
   return document.body.textContent!
 }
-const confirm = () => act(async () => { fireEvent.click(button(/^Confirm/)) })
+const confirm = () => act(async () => { fireEvent.click(button(/passkey/)) })
 type Signed = { type: string; amount?: string; sendAmount?: string; destMin?: string; destination?: string }
 const signed = (at = 0): Signed[] => mockHorizon.submitTransaction.mock.calls[at][0].operations
 
@@ -98,12 +101,12 @@ describe('Veil’s fee', () => {
   it('is on the check, and is the one that is signed', async () => {
     fees = [feeOf('0.15'), feeOf('0.12')]
     const said = await check()
-    expect(said).toContain('Veil fee0.15 XLM')
+    expect(said).toContain('Veil’s fee0.15 XLM')
     // Two steps, each with its bid.
-    expect(said).toContain('Network fee0.02 XLM')
-    expect(said).toContain('Min. received1.99 USDC')
+    expect(said).toContain('Network feeup to 0.02 XLM')
+    expect(said).toContain('Never less than1.99 USDC')
     await confirm()
-    await screen.findByText('Swap successful')
+    await screen.findByText('It went through')
     expect(signed()).toMatchObject([
       { type: 'pathPaymentStrictSend', sendAmount: '10.0000000', destMin: '1.9900000', destination: me.publicKey() },
       { type: 'payment', amount: '0.1500000', destination: VEIL_FEE_ACCOUNT },
@@ -115,19 +118,41 @@ describe('Veil’s fee', () => {
   it.each([['larger than Veil charges', feeOf('4900')], ['for somebody else', feeOf('0.15', other)]])('%s: there is none, on the check or in what is signed', async (_, says) => {
     fees = [says]
     const said = await check()
-    expect(said).not.toContain('Veil fee')
-    expect(said).toContain('Network fee0.01 XLM')
+    expect(said).not.toContain('Veil’s fee')
+    expect(said).toContain('Network feeup to 0.01 XLM')
     await confirm()
-    await screen.findByText('Swap successful')
+    await screen.findByText('It went through')
     expect(signed()).toHaveLength(1)
+  })
+
+  it('stands on the check that it was asked for, which waits for it, and on no other', async () => {
+    let late = (_: unknown) => {}
+    const asked = globalThis.fetch as jest.Mock
+    const answers = asked.getMockImplementation()!
+    asked.mockImplementation((url: unknown, options?: unknown) =>
+      String(url).includes('/fees?amount=10') ? new Promise((resolve) => { late = resolve }) : answers(url, options))
+    fees = [feeOf('0.15')]
+    open()
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 4_000 })
+    fireEvent.click(button(/^Review/))
+    await waitFor(() => expect(asked).toHaveBeenCalledWith(expect.stringContaining('/fees?amount=10'), expect.anything()))
+    expect(button(/passkey/).disabled).toBe(true)
+    fireEvent.click(button(/^Change it/))
+    fireEvent.change(screen.getByLabelText('You pay'), { target: { value: '20' } })
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 4_000 })
+    fireEvent.click(button(/^Review/))
+    await waitFor(() => expect(button(/passkey/).disabled).toBe(false))
+    await act(async () => late({ ok: true, status: 200, json: async () => ({ enabled: true, fees: { XLM: feeOf('0.12') } }) }))
+    expect(document.body.textContent).toContain('You pay20 XLM')
+    expect(document.body.textContent).toContain('Veil’s fee0.15 XLM')
   })
 
   it('a coin that is held for the first time is one step more', async () => {
     account = holding(xlm)
     fees = [feeOf('0.15')]
-    expect(await check()).toContain('Network fee0.03 XLM')
+    expect(await check()).toContain('Network feeup to 0.03 XLM')
     await confirm()
-    await screen.findByText('Swap successful')
+    await screen.findByText('It went through')
     expect(signed().map(({ type }) => type)).toEqual(['changeTrust', 'pathPaymentStrictSend', 'payment'])
   })
 })
@@ -141,7 +166,7 @@ describe('through the router', () => {
   it('only the swap that the check shows is signed', async () => {
     mockRouter.quote.mockResolvedValue(quoteOf(20_000_000n))
     mockRouter.build.mockResolvedValue({ xdr: built(other, 49_900_000_000n) })
-    expect(await check()).toContain('Min. received1.99 USDC')
+    expect(await check()).toContain('Never less than1.99 USDC')
     await confirm()
     await screen.findByText(/was not the one shown, so it was not signed and nothing was sent/)
     expect(mockNode.sendTransaction).not.toHaveBeenCalled()
@@ -161,10 +186,30 @@ describe('through the router', () => {
     mockRouter.build.mockResolvedValueOnce({ xdr: routed('1.99') })
     await check()
     await confirm()
-    await screen.findByText('Swap successful')
+    await screen.findByText('It went through')
     expect(signed()).toMatchObject([{ type: 'pathPaymentStrictSend', sendAmount: '10.0000000', destMin: '1.9900000' }])
     expect(mockHorizon.submitTransaction.mock.calls[0][0].sequence).toBe('2')
     expect(mockNode.simulateTransaction).not.toHaveBeenCalled()
+  })
+
+  it('an account that nobody answers about is not waited for without an end, and nothing is sent', async () => {
+    mockRouter.quote.mockResolvedValue(quoteOf(20_000_000n))
+    mockRouter.build.mockResolvedValueOnce({
+      xdr: new TransactionBuilder(new Account(me.publicKey(), '900'), { fee: '100', networkPassphrase: Networks.PUBLIC })
+        .addOperation(Operation.pathPaymentStrictSend({ sendAsset: Asset.native(), sendAmount: '10', destAsset: new Asset('USDC', getUsdcIssuer()), destMin: '1.99', destination: me.publicKey(), path: [] }))
+        .setTimeout(60).build().toXDR(),
+    })
+    await check()
+    mockHorizon.loadAccount.mockReturnValueOnce(new Promise(() => {}))
+    jest.useFakeTimers()
+    try {
+      await confirm()
+      await act(async () => { await jest.advanceTimersByTimeAsync(11_000) })
+      expect(document.body.textContent).toContain('Nothing was sent. Veil could not read your account just now. Check your connection.')
+      expect(mockHorizon.submitTransaction).not.toHaveBeenCalled()
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('a new price is taken only when it keeps the least that was shown', async () => {
@@ -180,15 +225,15 @@ describe('through the router', () => {
 
 it('the check opens with the price of the amount that is typed, not of the one before', async () => {
   await check()
-  fireEvent.click(button(/^Edit/))
-  fireEvent.change(screen.getByLabelText('Amount to pay'), { target: { value: '100' } })
+  fireEvent.click(button(/^Change it/))
+  fireEvent.change(screen.getByLabelText('You pay'), { target: { value: '100' } })
   expect(button(/^Review/).disabled).toBe(true)
   mockHorizon.strictSendPaths.mockReturnValue({
     call: async () => ({ records: [{ destination_amount: '20.0000000', destination_asset_type: 'credit_alphanum4', destination_asset_code: 'USDC', destination_asset_issuer: getUsdcIssuer(), path: [] }] }),
   })
   await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 4_000 })
   fireEvent.click(button(/^Review/))
-  expect(document.body.textContent).toContain('Min. received19.9 USDC')
+  expect(document.body.textContent).toContain('Never less than19.9 USDC')
 })
 
 describe('one whose answer got lost', () => {
@@ -197,20 +242,17 @@ describe('one whose answer got lost', () => {
     await check()
     await confirm()
     await screen.findByText('Sent, not confirmed yet')
-    await check()
-    await confirm()
-    await screen.findByText(/Your last swap is not confirmed yet, so nothing more was swapped/)
-    expect(mockHorizon.submitTransaction).toHaveBeenCalledTimes(1)
-    expect(mockPasskey).toHaveBeenCalledTimes(1)
+    open()
+    await screen.findByText(/^10 XLM for USDC\. Stellar has not said yet/)
+    expect(screen.queryByRole('button', { name: /Review|passkey/ })).toBeNull()
 
     node = 'SUCCESS'
-    await check()
-    await confirm()
-    await screen.findByText(/Your last swap went through: 10 XLM for USDC/)
+    open()
+    await screen.findByText(/You swapped 10 XLM for USDC/)
     expect(mockHorizon.submitTransaction).toHaveBeenCalledTimes(1)
     await check()
     await confirm()
-    await screen.findByText('Swap successful')
+    await screen.findByText('It went through')
     expect(mockHorizon.submitTransaction).toHaveBeenCalledTimes(2)
   })
 
@@ -218,9 +260,9 @@ describe('one whose answer got lost', () => {
     mockHorizon.submitTransaction.mockRejectedValueOnce({ response: { status: 400, data: { extras: { result_codes: { transaction: 'tx_bad_auth' } } } } })
     await check()
     await confirm()
-    await screen.findByText('Swap failed')
+    await screen.findByText('The swap failed')
     await check()
     await confirm()
-    await screen.findByText('Swap successful')
+    await screen.findByText('It went through')
   })
 })

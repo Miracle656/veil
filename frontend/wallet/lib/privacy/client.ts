@@ -110,6 +110,7 @@ function getContractConfig(config: NonNullable<ReturnType<typeof getSppConfig>>)
     public_key_registry: config.publicKeyRegistry,
     pools: config.pools.map((pool) => {
       const assetKind: 'native' | 'contract' = pool.assetKind === 'native' ? 'native' : 'contract'
+      const code = pool.assetCode ?? 'XLM'
       return {
         poolContractId: pool.id,
         tokenContractId: pool.tokenContractId,
@@ -117,7 +118,7 @@ function getContractConfig(config: NonNullable<ReturnType<typeof getSppConfig>>)
         enabled: true,
         policyFlags: [...pool.policyFlags],
         ...(pool.gvkMode ? { gvkMode: pool.gvkMode } : {}),
-        asset: { kind: assetKind, code: 'XLM', symbol: 'XLM' },
+        asset: { kind: assetKind, code, symbol: code },
       }
     }),
   }

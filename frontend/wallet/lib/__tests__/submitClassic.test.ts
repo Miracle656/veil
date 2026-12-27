@@ -56,6 +56,36 @@ it.each([
   expect(sending).not.toHaveBeenCalled()
 })
 
+it('sends nothing, and says so, when the check of the address gets no answer at all', async () => {
+  jest.useFakeTimers()
+  try {
+    const server = { checkMemoRequired: () => new Promise<void>(() => {}), submitTransaction: jest.fn() }
+    const caught = submitClassic(server, tx).catch((e: unknown) => (e as Error).message)
+    await jest.advanceTimersByTimeAsync(11_000)
+    expect(await Promise.race([caught, 'still waiting'])).toBe(MEMO_CHECK_FAILED_MESSAGE)
+    expect(server.submitTransaction).not.toHaveBeenCalled()
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+it('has as long for each address that is paid as for one', async () => {
+  jest.useFakeTimers()
+  try {
+    const two = new TransactionBuilder(new Account(payer.publicKey(), '1'), { fee: '100', networkPassphrase: Networks.TESTNET })
+      .addOperation(Operation.payment({ destination: Keypair.random().publicKey(), asset: Asset.native(), amount: '1' }))
+      .addOperation(Operation.payment({ destination: Keypair.random().publicKey(), asset: Asset.native(), amount: '1' }))
+      .setTimebounds(0, 1_900_000_000)
+      .build()
+    const server = { checkMemoRequired: () => new Promise<void>((done) => { setTimeout(done, 15_000) }), submitTransaction: async () => ({ hash: 'ab' }) }
+    const sent = submitClassic(server, two)
+    await jest.advanceTimersByTimeAsync(16_000)
+    expect(await sent).toBe('ab')
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
 it('gives the hash just before it is sent, and does not ask about the memo twice', async () => {
   const order: unknown[] = []
   const server = {

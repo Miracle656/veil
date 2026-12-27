@@ -583,7 +583,7 @@ describe('paying with test money', () => {
     await payment().done(hashOf(5))
     await act(async () => { jest.advanceTimersByTime(LATE_MS) })
     expect(screen.getByText(/You need not pay again/)).toBeTruthy()
-    expect(screen.getByRole('link', { name: /Stellar's ledger/ }).getAttribute('href')).toContain(hashOf(5))
+    expect(screen.getByRole('link', { name: /Stellar’s ledger/ }).getAttribute('href')).toContain(hashOf(5))
     expect(button(/test money|Try again/)).toBeNull()
   })
 

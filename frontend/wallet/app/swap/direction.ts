@@ -16,6 +16,8 @@ export interface StellarAsset {
   code: string
   issuer?: string
   balance: string
+  /** What of it can leave the account: less, where Stellar keeps some aside or an open offer holds it. */
+  free?: string
 }
 
 /** code:issuer, or `native` for XLM — the only identity two assets can share. */
@@ -74,4 +76,59 @@ export function parseSwapPrefill(search: string): SwapPrefill {
     to: code(q.get('to')),
     amount: amount && /^\d+(\.\d{1,7})?$/.test(amount) && Number(amount) > 0 ? amount : undefined,
   }
+}
+
+/** What stands in the form. */
+export interface Wish {
+  /** Null while nobody named it and it is not known what the account holds. */
+  from: StellarAsset | null
+  to: StellarAsset
+  /** The amount, as it was typed. */
+  typed: string
+  /** Why it is not the coin or the amount that a link asked for. */
+  why?: string
+}
+
+/** What is bought: `to`, or the first other coin when that is the one that is paid. */
+export function boughtWith(from: StellarAsset | null, to: StellarAsset, destinations: SwapAsset[]): StellarAsset {
+  if (!from || assetKey(from) !== assetKey(to)) return to
+  return toDestAsset(destinations.find((d) => assetKey(d) !== assetKey(from))!)
+}
+
+/**
+ * What is paid with, of the coins that are held: the one that was picked; else, when XLM is
+ * what is wanted, another one; else XLM.
+ */
+export function paidWith(picked: StellarAsset | null, to: StellarAsset, held: StellarAsset[]): StellarAsset | null {
+  const same = picked && held.find((coin) => assetKey(coin) === assetKey(picked))
+  const other = assetKey(to) === 'native' && held.find((coin) => coin.issuer && Number(coin.balance) > 0)
+  return same || other || held.find((coin) => !coin.issuer) || null
+}
+
+/**
+ * What a link asks for. A code stands for the one coin that Veil knows by it, never for
+ * whatever else shares it. An amount was meant for the coins it came with, so it is left out
+ * when one of them cannot be used.
+ */
+export function linkedWish(search: string, destinations: SwapAsset[], issuerOf: (code: string) => string | null): Wish {
+  const { from: code, to: wanted = 'USDC', amount = '' } = parseSwapPrefill(search)
+  const issuer = code && code !== 'XLM' ? issuerOf(code) : null
+  const from = code === 'XLM' || issuer ? toDestAsset({ code: code!, issuer }) : null
+  const known = destinations.find((d) => d.code === wanted)
+  const to = boughtWith(from, toDestAsset(known ?? destinations.find((d) => d.code === 'USDC')!), destinations)
+  const why = !known ? `${wanted} cannot be bought here.` : code && !from ? `Veil does not know ${code}.` : undefined
+  return why && amount ? { from, to, typed: '', why } : { from, to, typed: amount }
+}
+
+/** The same, once it is known what is held. An amount that was meant for a coin that cannot be used goes with it. */
+export function onceHeld(now: Wish, held: StellarAsset[], destinations: SwapAsset[]): Wish {
+  const from = paidWith(now.from, now.to, held)
+  const to = boughtWith(from, now.to, destinations)
+  const why =
+    now.from && from && assetKey(from) !== assetKey(now.from)
+      ? `You have no ${now.from.code} to swap.`
+      : assetKey(to) !== assetKey(now.to)
+        ? `You have no other coin to swap for ${now.to.code}.`
+        : null
+  return why && now.typed ? { from, to, typed: '', why } : { ...now, from, to }
 }

@@ -10,17 +10,18 @@
  * as "USD Coin".
  *
  * Keyboard: the picked option takes focus when the list opens; arrows and
- * Home/End move between options; Enter or Space picks; Escape or Tab closes
- * and returns focus to the control that opened the list. A press anywhere
- * outside the list and that control closes it too.
+ * Home/End move between options, also to one that cannot be picked, so that its
+ * reason is read out; Enter or Space picks; Escape or Tab closes and returns
+ * focus to the control that opened the list. A press anywhere outside the list
+ * and that control closes it too.
  */
 
-import { useEffect, useRef, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { Check } from 'lucide-react'
 
 import { TokenIcon } from '@/components/ui/primitives'
 import { getRegisteredAsset } from '@/lib/assets'
-import { formatTokenAmount } from '@/lib/formatTxAmount'
+import { formatHeld } from '@/lib/formatTxAmount'
 
 export interface AssetOption {
   /** Unique per asset: the code, plus the issuer when there is one. */
@@ -38,10 +39,11 @@ export function shortIssuer(issuer: string): string {
 }
 
 /** "USD Coin · GA5Z…KZVN": the issuer stays so two holdings of one code are told apart. */
-export function assetSubtitle(code: string, issuer: string | null): string {
+function subtitle(code: string, issuer: string | null): ReactNode {
   const name = getRegisteredAsset(code, issuer)?.name ?? null
   if (!issuer) return name ?? code
-  return name ? `${name} · ${shortIssuer(issuer)}` : shortIssuer(issuer)
+  const made = <span className="whitespace-nowrap">{shortIssuer(issuer)}</span>
+  return name ? <>{name}&nbsp;· {made}</> : made
 }
 
 const PICKABLE = '[role="option"]:not([aria-disabled="true"])'
@@ -73,6 +75,7 @@ export function AssetMenu({
     if (!list) return
     const picked = list.querySelector<HTMLButtonElement>(`[aria-selected="true"]:not([aria-disabled="true"])`)
     ;(picked ?? list.querySelector<HTMLButtonElement>(PICKABLE))?.focus()
+    list.scrollIntoView?.({ block: 'nearest' })
   }, [])
 
   useEffect(() => {
@@ -91,7 +94,7 @@ export function AssetMenu({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const items = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>(PICKABLE) ?? [])
+    const items = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [])
     const at = items.indexOf(document.activeElement as HTMLButtonElement)
     let next: HTMLButtonElement | undefined
     switch (event.key) {
@@ -145,10 +148,10 @@ export function AssetMenu({
             <span className="vw-assetmenu__text">
               <span className="vw-assetmenu__code">{option.code}</span>
               <span className="vw-assetmenu__sub">
-                {option.disabledReason ?? assetSubtitle(option.code, option.issuer)}
+                {option.disabledReason ?? subtitle(option.code, option.issuer)}
               </span>
             </span>
-            {hasBalance && <span className="vw-assetmenu__bal">{formatTokenAmount(option.balance!)}</span>}
+            {hasBalance && <span className="vw-assetmenu__bal">{formatHeld(option.balance!)}</span>}
             {selected && !hasBalance && (
               <Check className="shrink-0" size={18} strokeWidth={2.5} aria-hidden="true" />
             )}
