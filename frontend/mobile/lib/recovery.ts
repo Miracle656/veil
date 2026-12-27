@@ -1,4 +1,4 @@
-import { rejectionFromResult } from './networkErrors';
+import { rejectionFromResult, translateNetworkError } from './networkErrors';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Account,
@@ -17,6 +17,8 @@ import * as Crypto from 'expo-crypto';
 // this module can be imported there without crashing (see lib/passkey.ts). A
 // ceremony throws a clear error only when actually invoked.
 import type * as PasskeysModule from 'react-native-passkeys';
+import { checkFee } from '../shared/lib/fees';
+import { inclusionFee } from './fees';
 import { getNetwork, type VeilNetwork, type VeilNetworkName } from './network';
 import { getRelyingPartyId } from './relyingParty';
 import { setPasskeyCredential, setWalletAddress } from './walletStore';
@@ -492,7 +494,7 @@ async function buildRecoveryCall(params: {
   const source = await server.getAccount(params.recoveryAddress);
 
   const tx = new TransactionBuilder(source, {
-    fee: BASE_FEE,
+    fee: inclusionFee(),
     networkPassphrase: params.network.networkPassphrase,
   })
     .addOperation(new Contract(params.walletAddress).call(params.method, ...(params.args ?? [])))
@@ -505,7 +507,9 @@ async function buildRecoveryCall(params: {
     throw new Error(simulationMessage(simulation.error));
   }
 
-  return SorobanRpc.assembleTransaction(tx, simulation).build().toXDR();
+  const assembled = SorobanRpc.assembleTransaction(tx, simulation).build();
+  checkFee(assembled.fee, params.network.networkPassphrase);
+  return assembled.toXDR();
 }
 
 /** Start the timelock that will bind `newSigner` to the wallet. */
@@ -791,6 +795,6 @@ export function simulationMessage(error: string): string {
 
 export function describeError(error: unknown): string {
   if (error instanceof Sep30Error) return `${error.message} (HTTP ${error.status})`;
-  if (error instanceof Error) return error.message;
+  if (error instanceof Error) return translateNetworkError(error.message);
   return String(error);
 }

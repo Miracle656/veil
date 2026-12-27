@@ -6,6 +6,7 @@ import { useActivityRows } from '../../components/home/useHome';
 import { hydrateActivityFeed, movementKey, type TxRecord } from '../../lib/activityFeed';
 import type { VeilNetworkName } from '../../lib/network';
 import { __resetNotifiedMovementsForTest } from '../../lib/notifiedMovements';
+import { VEIL_FEE_ACCOUNT } from '../../lib/platformFee';
 import { useNotifications } from '../useNotifications';
 
 const mockTold = jest.fn(async (_: { eventId: string }) => undefined);
@@ -107,6 +108,43 @@ it('goes on from what was told on this phone: a payment since then is told, a ro
   await open();
   await read(paid('c', 300), paid('b', 200), { ...paid('b2', 200), hash: 'hb', amount: '7' }, paid('a', 100), { ...paid('a2', 100), hash: 'ha', amount: '7' });
   expect(told()).toEqual(['c']);
+});
+
+it('does not tell again of a transaction that was told on this phone, when it has other rows now', async () => {
+  await AsyncStorage.setItem('veil_notified_movements', JSON.stringify([paid('b', 200), { ...paid('a', 100), type: 'sent' as const, amount: '152.2779' }].map(movementKey)));
+  await AsyncStorage.setItem('veil_notified_since', JSON.stringify({ [`mainnet|C${wallet + 1}`]: 50 }));
+  await open();
+  await read(paid('b', 200), { ...paid('a', 100, 'sent'), amount: '5' });
+  expect(told()).toEqual([]);
+});
+
+describe('a transaction', () => {
+  /** What is told of one that comes in after the first page, with the rows that it has at each look. */
+  const toldOf = async (...looks: Partial<TxRecord>[][]) => {
+    await open();
+    await read(paid('first', 100));
+    for (const rows of looks) await read(...rows.map((row) => ({ ...paid('', 200), hash: 'one', ...row })), paid('first', 100));
+    return told();
+  };
+
+  it('is told once, although it holds several payments', async () => {
+    expect(await toldOf([{ id: '1', type: 'sent' }, { id: '2', type: 'sent', counterparty: 'G2' }])).toEqual(['1']);
+  });
+
+  it('is not told again when another source has other rows for it', async () => {
+    const events: Partial<TxRecord>[] = [{ id: '123-0', type: 'sent', amount: '152.2779' }];
+    const horizon: Partial<TxRecord>[] = [{ id: '124', type: 'swapped', amount: '152,277.853' }, { id: '126', type: 'sent', amount: '4' }];
+    expect(await toldOf(events, horizon, events)).toEqual(['123-0']);
+  });
+
+  it.each([[[]], [['paid']]])('is told by the payment in it, and not by the swap, the pool, the dust or Veil’s fee beside it: %s', async (paid) => {
+    const beside: Partial<TxRecord>[] = [{ id: '1', type: 'swapped' }, { id: '2', type: 'sent', pool: 'in' }, { id: '3', amount: '0', isDust: true }, { id: '4', type: 'sent', counterparty: VEIL_FEE_ACCOUNT }];
+    expect(await toldOf([...beside, ...paid.map((id) => ({ id }))])).toEqual(paid);
+  });
+
+  it('is no payment when money left and money came: the person exchanged it', async () => {
+    expect(await toldOf([{ id: 'w-1', type: 'sent', amount: '18' }, { id: 'w-2', amount: '2.0986', asset: 'USDC' }])).toEqual([]);
+  });
 });
 
 it('lets the line follow a day behind what was told', async () => {

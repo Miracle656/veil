@@ -127,7 +127,7 @@ it('sends nothing when the app is on the other network by the time the button is
     () => lending.move(ticket, place, { ...place, id: 'D' }, nothing),
     () => lending.finishMove(ticket, half, null, nothing),
     () => lending.getTestMoney(ticket, { least: null }, nothing),
-    () => moveFromWallet(ticket, { coin: 'XLM', needs: 1n, deploy: jest.fn() }, nothing),
+    () => moveFromWallet(ticket, { coin: 'XLM', amount: 1n, deploy: jest.fn() }, nothing),
   ];
   const ends = [];
   for (const start of every) ends.push(await start());

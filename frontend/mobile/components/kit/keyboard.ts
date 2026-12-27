@@ -7,8 +7,8 @@ import { useMeasures } from './useMeasures';
  * How far the keyboard reaches above what Android keeps for itself: where it will stand,
  * from the moment it begins to come, and 0 from the moment it begins to go. For room
  * that has to be laid out: it is laid out once each way, by React itself, and the
- * keyboard slides over it. What follows the keyboard frame by frame only moves and is
- * never laid out, so that all layout comes from one thread.
+ * keyboard slides over it. What follows the keyboard frame by frame only moves: no size
+ * changes with it.
  */
 export function useKeyboardRoom(): number {
   const { bottom } = useMeasures();

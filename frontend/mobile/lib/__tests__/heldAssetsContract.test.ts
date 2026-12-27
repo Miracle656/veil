@@ -31,6 +31,7 @@ jest.mock('../network', () => ({
 }));
 
 import { classicAccountExists, fetchHeldAssets } from '../assets';
+import { poolIdOf } from '../../shared/lib/pools/list';
 
 // A real contract id (USDT0's SAC). StrKey checksums these, so an invented
 // C-address silently fails `isValidContract` and the test passes for the wrong
@@ -120,6 +121,16 @@ describe('fetchHeldAssets with a contract wallet', () => {
 
     await expect(fetchHeldAssets(FEE_PAYER)).resolves.toEqual([]);
     expect(classicAccountExists()).toBe(false);
+  });
+
+  it('counts, for each asset, the lines of pools that use it and have nothing left in them', async () => {
+    const [, usdc] = BALANCES;
+    const eurc = { ...usdc, asset_code: 'EURC' };
+    const [XLM, USDC, EURC] = [{ code: 'XLM', issuer: null }, ...[usdc, eurc].map((line) => ({ code: line.asset_code!, issuer: line.asset_issuer! }))];
+    const line = (id: string, balance: string) => ({ asset_type: 'liquidity_pool_shares', liquidity_pool_id: id, balance });
+    mockLoadAccount.mockResolvedValue({ balances: [...BALANCES, eurc, line(poolIdOf(XLM, USDC), '0.0000000'), line(poolIdOf(USDC, EURC), '0.0000000'), line(poolIdOf(XLM, EURC), '3.0000000')] });
+
+    expect((await fetchHeldAssets(FEE_PAYER)).map(({ code, emptyPools }) => [code, emptyPools])).toEqual([['USDC', 2], ['EURC', 1]]);
   });
 
   it('reports the account as existing after a successful read', async () => {

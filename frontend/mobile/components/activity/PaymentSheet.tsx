@@ -24,12 +24,14 @@ export function PaymentSheet({ tx, visible, onClose, names, network, hidden }: {
   const order = isVeilFee(tx) ? undefined : kept;
   // The ledger has it when the feed does; else the order kept what was signed.
   const fee = tx.veilFee ? `${amountWords(tx.veilFee.amount, tx.veilFee.asset)} ${tx.veilFee.asset}` : order && 'veilFee' in order && order.veilFee ? feeWords(order.veilFee, order.asset) : null;
+  const { exchangeFee } = tx;
   const cover = (words: string) => (hidden ? '••••' : words);
   const lines: { name: string; value: string; testID?: string }[] = [
     ...(other ? [{ name: other.name, value: cover(other.value) }] : []),
     ...(order ? orderFacts(order).map(({ name, value, sum }) => ({ name, value: sum ? cover(value) : value, testID: `payment-${name}` })) : []),
     ...(said.about && !who && !order ? [{ name: said.kind === 'DeFi' ? 'Where' : 'What', value: said.about }] : []),
     ...(who && said.about.startsWith('Their own') ? [{ name: 'Paid to', value: said.about }] : []),
+    ...(exchangeFee ? [{ name: 'Exchange fee', value: cover(`${amountWords(exchangeFee.amount, exchangeFee.asset)} ${exchangeFee.asset}, in what you gave`), testID: 'payment-exchange-fee' }] : []),
     ...(fee ? [{ name: 'Veil’s fee', value: cover(fee), testID: 'payment-fee' }] : []),
     { name: 'When', value: wholeTime(tx.timestamp) },
   ];

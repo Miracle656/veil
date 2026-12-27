@@ -388,7 +388,7 @@ describe('getting test USDC', () => {
       'Could not let your spending account hold USDC (Blend test) just now. Nothing was swapped. Try again in a moment.',
     )
     submit.mockRejectedValueOnce({ response: { data: { extras: { result_codes: { transaction: 'tx_failed', operations: ['op_low_reserve'] } } } } })
-    await expect(getBlendTestUsdc()).rejects.toThrow('This would leave the account below its reserve.')
+    await expect(getBlendTestUsdc()).rejects.toThrow("This account doesn't have enough XLM to spare.")
     expect(events).toEqual(['passkey', 'passkey'])
     expect(mockSend).not.toHaveBeenCalled()
   })

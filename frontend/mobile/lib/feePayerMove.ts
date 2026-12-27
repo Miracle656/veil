@@ -42,8 +42,10 @@
  * involved in sponsorship. A half-moved account followed by a key switch is
  * the loss this file exists to prevent. `planMove` names the reason.
  */
-import { Asset, Horizon, Keypair, Operation, TransactionBuilder } from '@stellar/stellar-sdk';
+import { Asset, Horizon, Keypair, Operation, TransactionBuilder, type LiquidityPoolAsset } from '@stellar/stellar-sdk';
 
+import { emptyPoolLines } from '../shared/lib/pools/list';
+import { freeXlm, type HorizonAccount } from '../shared/lib/yield/spending';
 import { buildInTime } from './networkTime';
 
 /** One entry of Horizon's `balances` array, reduced to what the plan reads. */
@@ -55,6 +57,8 @@ export type MoveBalance = {
   selling_liabilities?: string;
   buying_liabilities?: string;
   is_authorized?: boolean;
+  /** On the line of a pool: all that Horizon says about which one it is. */
+  liquidity_pool_id?: string;
 };
 
 /** Horizon's account record, reduced to what the plan reads. */
@@ -78,6 +82,8 @@ export type MoveRefusal =
   | 'too-many-assets'
   /** The XLM going across cannot cover the new account's own reserve. */
   | 'destination-reserve'
+  /** The old account has less XLM free than the fee of the move. */
+  | 'too-little-for-fee'
   /** Assets need a trustline on the new account and its key was not supplied. */
   | 'no-destination-key';
 
@@ -108,9 +114,14 @@ export type MovePlan =
       /**
        * Reserve released by closing the empty trustlines, in stroops. These are
        * closed first, so this goes across with the first XLM and helps the new
-       * account afford its own trustlines.
+       * account afford its own trustlines. The line of a pool counts twice.
        */
       emptyFreedStroops: bigint;
+      /**
+       * Lines of pools that everything was taken out of. They close before any
+       * other: the network keeps an asset's line while the line of a pool uses it.
+       */
+      poolLines: LiquidityPoolAsset[];
     }
   | {
       ok: false;
@@ -124,8 +135,8 @@ export type MovePlan =
 const STROOPS_PER_XLM = 10_000_000n;
 /** Stellar's base reserve: 0.5 XLM. An account holds two, plus one per subentry. */
 const BASE_RESERVE = 5_000_000n;
-/** Three operations per asset plus two native payments, under the 100 limit. */
-const MAX_ASSETS = 32;
+/** What one transaction carries, without the two native payments: three operations per asset, and one per line of a pool. */
+const MAX_OPERATIONS = 98;
 
 /** Parse a Stellar amount string (up to 7 decimals) into stroops. */
 export function toStroops(amount: string): bigint {
@@ -218,7 +229,10 @@ export function planMove(input: {
       empty: false,
     });
   }
-  if (assets.length > MAX_ASSETS) return { ok: false, reason: 'too-many-assets' };
+  // Counted once before the lines of pools are looked for: that goes through every pair of assets.
+  if (3 * assets.length > MAX_OPERATIONS) return { ok: false, reason: 'too-many-assets' };
+  const poolLines = emptyPoolLines(from.balances);
+  if (3 * assets.length + poolLines.length > MAX_OPERATIONS) return { ok: false, reason: 'too-many-assets' };
 
   const newTrustlines = BigInt(assets.filter((a) => a.needsTrustline).length);
   if (newTrustlines > 0n && !input.hasDestinationKey) return { ok: false, reason: 'no-destination-key' };
@@ -226,7 +240,7 @@ export function planMove(input: {
   // The new account must be able to hold what arrives: two base reserves for
   // itself and one for every trustline, old and new.
   const xlm = input.xlmStroops > 0n ? input.xlmStroops : 0n;
-  const emptyFreed = BigInt(assets.filter((a) => a.empty).length) * BASE_RESERVE;
+  const emptyFreed = BigInt(assets.filter((a) => a.empty).length + 2 * poolLines.length) * BASE_RESERVE;
   let needed: bigint;
   let have: bigint;
   if (to === null) {
@@ -259,6 +273,7 @@ export function planMove(input: {
     assets,
     freedStroops: BigInt(assets.filter((a) => !a.empty).length) * BASE_RESERVE,
     emptyFreedStroops: emptyFreed,
+    poolLines,
   };
 }
 
@@ -327,7 +342,8 @@ export async function submitMove(params: {
   });
   // Empty trustlines close first: that releases their reserve on the old
   // account, so it can go across with the first XLM and pay for the new
-  // account's own trustlines.
+  // account's own trustlines. A pool's before an asset's, which it may use.
+  for (const asset of plan.poolLines) builder.addOperation(Operation.changeTrust({ asset, limit: '0' }));
   for (const item of plan.assets) {
     if (!item.empty) continue;
     builder.addOperation(Operation.changeTrust({ asset: new Asset(item.code, item.issuer), limit: '0' }));
@@ -358,6 +374,8 @@ export async function submitMove(params: {
   }
 
   const tx = await buildInTime(builder, server);
+  // The network looks for the whole fee before any line closes, so what those lock cannot pay it. One XLM more covers any move.
+  if (BigInt(tx.fee) > freeXlm(fromAccount as HorizonAccount)) throw new MoveRefusedError('too-little-for-fee', 1);
   tx.sign(fromKey);
   if (toKey && plan.assets.some((a) => a.needsTrustline)) tx.sign(toKey);
   const result = await server.submitTransaction(tx);

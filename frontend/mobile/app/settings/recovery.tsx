@@ -49,6 +49,8 @@ const ABOUT: Partial<Record<RecoveryMechanism['key'], [ready: string, not: strin
   servers: ['When every phone is lost, they can let a new passkey in, after seven days.', 'None are known for this wallet. They let a new passkey in when every phone is lost.'],
 };
 const DO: Record<RecoveryMechanism['key'], string> = { prf: 'Check it', backup: 'Save a file', servers: 'I have some' };
+/** The spending account can be moved once it has a little more XLM. */
+const needsXlm = (state: PrfRecoveryState) => state === 'destination-reserve' || state === 'too-little-for-fee';
 
 export default function RecoverySettingsScreen() {
   const router = useRouter();
@@ -121,7 +123,7 @@ export default function RecoverySettingsScreen() {
       setShortfallXlm(outcome.shortfallXlm);
       // To take something out first is no failure of the passkey.
       setFailedChecks((n) => (outcome.state === 'ready' ? 0 : isStaysBehind(outcome.state) ? n : n + 1));
-      if (outcome.state === 'destination-reserve') {
+      if (needsXlm(outcome.state)) {
         const secret = await getSignerSecret();
         if (secret) {
           try {
@@ -172,7 +174,7 @@ export default function RecoverySettingsScreen() {
         );
       })}
 
-      {prf === 'destination-reserve' && spendingAddress ? (
+      {needsXlm(prf) && spendingAddress ? (
         <View testID="recovery-topup-card" style={styles.more}>
           <Words as="heading">Send it a little XLM</Words>
           <Text>{`About ${shortfallXlm ?? 1} more XLM on your spending account, then check again:`}</Text>

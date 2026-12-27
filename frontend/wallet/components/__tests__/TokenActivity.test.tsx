@@ -8,7 +8,7 @@ import { TextDecoder, TextEncoder } from 'util'
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Keypair, StrKey } from '@stellar/stellar-sdk'
 
 const mockAsset = { code: 'XLM', issuer: null as string | null }
@@ -41,6 +41,7 @@ import { makeDepositAddress } from '../../lib/depositAddresses'
 import { forgetDeposits } from '../../lib/depositsKept'
 import { updateDeposits } from '../../lib/muxedDeposits'
 import { walletSession } from '../../lib/walletStorage'
+import { byWayOfAnotherCoin, swapAndFriend, swapWithQuarter, swapWithTenth, USDC, type Told } from '../../lib/__tests__/fixtures/exchange'
 import { horizonAnswer, horizonPayment, newHorizon } from '../../lib/__tests__/fixtures/horizonPayments'
 
 const spending = Keypair.random()
@@ -78,6 +79,57 @@ it('has the name of the address, and takes nothing off for a payment to oneself'
   expect(rows.find((row) => row.startsWith('Bola'))).toMatch(/^BolaFrom G.*\+7 XLM$/)
   expect(rows.find((row) => row.startsWith('Received'))).toMatch(/\+3 XLM$/)
   expect(rows.some((row) => row.startsWith('Sent'))).toBe(false)
+})
+
+describe('what Stellar’s own exchange did', () => {
+  const issuer = Keypair.random().publicKey()
+  const people = { me: ME, exchange: Keypair.random().publicKey(), friend: PAYER, other: Keypair.random().publicKey(), issuer }
+  const usdc = { code: 'USDC', issuer: USDC.split(':')[1] }
+  // jsdom has no showModal.
+  beforeAll(() => { HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') } })
+  /** The rows of the page of `coin`: what it is, and how much of it. */
+  const rowsOf = async (coin: typeof mockAsset, { operations }: Pick<Told, 'operations'>) => {
+    Object.assign(mockAsset, coin)
+    mockLedger.rows = [...operations].reverse()
+    await act(async () => { render(<TokenPage />) })
+    await waitFor(() => expect(document.querySelector('.vw-listrow .text-fg, .vw-listrow .text-up')).not.toBeNull())
+    return [...document.querySelectorAll('.vw-listrow')].map((row) => [/^(Swapped|Sent|Received)/.exec(row.textContent!)?.[0], row.lastElementChild!.textContent!.replace(/ /g, ' ')])
+  }
+
+  // Breaks: the exchange's fee is a payment to a stranger here, and the swap took less than it did.
+  it('is one row with all that was given, and the fee is in what opens', async () => {
+    expect(await rowsOf({ code: 'XLM', issuer: null }, swapWithTenth(people))).toEqual([['Swapped', '-152,277.8529544 XLM']])
+    await act(async () => { fireEvent.click(document.querySelector('.vw-listrow')!) })
+    expect(screen.getByText('Exchange fee').nextElementSibling!.textContent).toBe('152.2778529 XLM, in what you gave')
+  })
+
+  it('is one row with what came for it', async () => {
+    expect(await rowsOf(usdc, swapWithTenth(people))).toEqual([['Swapped', '+16,756.9687175 USDC']])
+  })
+
+  it('leaves a payment to a friend in the same transaction where it is', async () => {
+    expect(await rowsOf(usdc, swapAndFriend(people))).toEqual([['Sent', '-5 USDC'], ['Swapped', '-9.3735629 USDC']])
+    cleanup()
+    // Also a small one, before the swap: the fee is behind it.
+    const [swap, fee] = swapWithQuarter(people).operations
+    expect(await rowsOf(usdc, { operations: [{ ...fee, id: 'friend', to: PAYER, amount: '0.0100000' }, swap, fee] })).toEqual([['Swapped', '-9.3735629 USDC'], ['Sent', '-0.01 USDC']])
+  })
+
+  // Breaks: money that somebody sent as a fixed sum is not on the page of the coin at all.
+  it.each(['path_payment_strict_send', 'path_payment_strict_receive'])('is money to or from somebody else when they are at the other end (%s)', async (kind) => {
+    expect(await rowsOf({ code: 'USDZ', issuer }, byWayOfAnotherCoin({ ...people, from: PAYER, to: ME }, 66_000_400, kind))).toEqual([['Received', '+24.6443494 USDZ']])
+    cleanup()
+    const [paid] = byWayOfAnotherCoin({ ...people, from: ME, to: PAYER }, 66_000_400, kind).operations
+    expect(await rowsOf({ code: 'EURZ', issuer }, { operations: [{ ...paid, to_muxed: 'M-SHOP' }] })).toEqual([['Sent', '-22.82 EURZ']])
+    expect(text()).toContain('M-SHOP')
+  })
+
+  it('is left out when the answer ends in the middle of it', async () => {
+    const others = Array.from({ length: 49 }, (_, i) => ({ ...horizonPayment({ to: ME, from: PAYER, amount: '3.0000000', ledger: i + 1 }), transaction_hash: `hash-${i}` }))
+    const rows = await rowsOf({ code: 'XLM', issuer: null }, { operations: [swapWithTenth(people, 65_900_000).operations[1], ...others] as Told['operations'] })
+    expect(rows).toHaveLength(49)
+    expect(rows.every(([what]) => what === 'Received')).toBe(true)
+  })
 })
 
 it.each([

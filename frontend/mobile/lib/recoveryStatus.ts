@@ -20,6 +20,7 @@ export type PrfRecoveryState =
 
 export const MOVE_REFUSAL_REASONS: readonly MoveRefusal[] = [
   'destination-reserve',
+  'too-little-for-fee',
   'pool-shares',
   'open-offers',
   'frozen-asset',
@@ -32,7 +33,7 @@ export function isMoveRefusal(state: string): state is MoveRefusal {
   return (MOVE_REFUSAL_REASONS as readonly string[]).includes(state);
 }
 
-const STAYS_BEHIND: readonly StaysBehind[] = ['lent-out', 'open-position', 'soroswap-shares', 'deposit-addresses', 'not-read'];
+const STAYS_BEHIND: readonly StaysBehind[] = ['lent-out', 'open-position', 'soroswap-shares', 'deposit-addresses', 'money-links', 'not-read'];
 /** Something has to be taken out first, or could not be read: then the same check is made again. */
 export const isStaysBehind = (state: string): state is StaysBehind => (STAYS_BEHIND as readonly string[]).includes(state);
 
@@ -79,7 +80,7 @@ export type RecoveryStatusInput = {
    * instructions about the same button.
    */
   prfFailedChecks?: number;
-  /** Shortfall in XLM when the move was refused for destination-reserve. */
+  /** Shortfall in XLM when the move was refused for want of it. */
   moveShortfallXlm?: number;
 };
 export type RecoveryMechanism = {
@@ -136,6 +137,7 @@ function prfDetail(
       return 'Your passkey restores this wallet, but the key of its spending account is made in an old way that somebody else could work out. Keep only a little money in that account.';
     case 'keypair':
       return 'This wallet is a bare key and has no passkey. Save its secret key: it is the only way back.';
+    case 'too-little-for-fee':
     case 'destination-reserve': {
       const amount = shortfallXlm && shortfallXlm > 0 ? shortfallXlm : 1;
       return `Veil could not move your spending account to one your passkey can restore, so nothing was changed and your money is where it was. Your spending account needs about ${amount} more XLM before it can be moved. Send it to your spending address, then press the check again.`;
@@ -160,6 +162,8 @@ function prfDetail(
       return `Your spending account has a share in a Soroswap pool, and only this account can take it out. ${NOTHING_MOVED} Take it out at Soroswap, then check again.`;
     case 'deposit-addresses':
       return `You gave out deposit addresses that pay your spending account. ${NOTHING_MOVED} Tell people that they change, and take them off your list under Who paid, then check again.`;
+    case 'money-links':
+      return `Money waits in a link that you made, and only this account can take it back. ${NOTHING_MOVED} Take it back under Money links, or wait until somebody takes it, then check again.`;
     case 'not-read':
       return `Veil could not see whether some of your money is lent out or in a pool, and moving the account would leave that behind. ${NOTHING_MOVED} Check again in a moment.`;
     case 'funded':

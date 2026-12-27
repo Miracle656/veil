@@ -112,7 +112,7 @@ describe('getSoroswapQuote', () => {
       jest.doMock('@soroswap/sdk', () => ({
         SoroswapSDK: jest.fn().mockImplementation(() => ({ quote })),
         SupportedNetworks: { TESTNET: 'testnet', MAINNET: 'mainnet' },
-        SupportedProtocols: { SOROSWAP: 'soroswap', PHOENIX: 'phoenix', AQUA: 'aqua', SDEX: 'sdex' },
+        SupportedProtocols: { SOROSWAP: 'soroswap', AQUA: 'aqua', SDEX: 'sdex' },
         TradeType: { EXACT_IN: 'EXACT_IN' },
       }));
       mod = require('../soroswap');

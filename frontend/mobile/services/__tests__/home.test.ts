@@ -2,7 +2,7 @@
 import { Keypair, StrKey } from '@stellar/stellar-sdk';
 
 import { getUsdcIssuer } from '../../shared/lib/network';
-import { readHome, readPrices } from '../home';
+import { readHome, readPool, readPrices } from '../home';
 
 const mockAccount = jest.fn();
 const mockSac = jest.fn();
@@ -24,6 +24,8 @@ jest.mock('../../shared/lib/onPhone', () => ({ fetch: (...asked: unknown[]) => m
 const contract = StrKey.encodeContract(Buffer.alloc(32, 3));
 const line = (code: string, issuer: string, balance: string) => ({ asset_type: 'credit_alphanum4', asset_code: code, asset_issuer: issuer, balance });
 const xlm = (balance: string) => ({ asset_type: 'native', balance });
+/** What the SDK throws when Horizon says that it is asked too often. */
+const tooOften = Object.assign(new Error('Too Many Requests'), { name: 'NetworkError', response: { status: 429 } });
 const missing = Object.assign(new Error('Not Found'), { name: 'NotFoundError', response: { status: 404 } });
 
 beforeEach(() => {
@@ -69,6 +71,34 @@ it('gives no sum at all when one of the two places does not answer, after asking
   mockSac.mockResolvedValue({});
   mockAccount.mockRejectedValue(new Error('Network Error'));
   await expect(readHome()).rejects.toThrow();
+});
+
+it('asks nothing a second time when it asks too often', async () => {
+  mockAccount.mockRejectedValue(tooOften);
+  await expect(readHome()).rejects.toBe(tooOften);
+  expect(mockAccount).toHaveBeenCalledTimes(1);
+});
+
+it('knows what the person has in Stellar’s own pools from the same answer, and counts none of it as a coin', async () => {
+  const [one, empty] = ['ab'.repeat(32), 'cd'.repeat(32)];
+  const inPool = (id: string, balance: string) => ({ asset_type: 'liquidity_pool_shares', liquidity_pool_id: id, balance });
+  mockSac.mockResolvedValue({});
+  mockAccount.mockResolvedValue({ balances: [inPool(one, '0.2502310'), inPool(empty, '0.0000000'), xlm('5.0000000')] });
+  expect(await readHome()).toMatchObject({ held: [{ code: 'XLM', units: 50_000_000n }], pooled: { [one]: 2_502_310n } });
+  expect(Object.keys((await readHome())!.pooled)).toEqual([one]);
+  expect(mockAccount).toHaveBeenCalledTimes(2);
+  mockAccount.mockRejectedValue(missing);
+  expect((await readHome())?.pooled).toEqual({});
+});
+
+it('reads one of those pools by its id, with no price beside it', async () => {
+  const id = 'ab'.repeat(32);
+  const reserves = [{ asset: 'native', amount: '100.0000000' }, { asset: `USDC:${getUsdcIssuer()}`, amount: '12.5000000' }];
+  mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ id, fee_bp: 30, total_shares: '35.0000000', reserves }) });
+  expect(await readPool(id)).toMatchObject({ id, totalShares: 350_000_000n, a: { token: { code: 'XLM' }, reserve: 1_000_000_000n }, b: { token: { code: 'USDC', verified: true }, reserve: 125_000_000n } });
+  expect(mockFetch.mock.calls.map(([url]) => String(url).split('/').slice(-2))).toEqual([['liquidity_pools', id]]);
+  mockFetch.mockResolvedValue({ ok: false, status: 429, json: async () => ({}) });
+  await expect(readPool(id)).rejects.toThrow('could not be read');
 });
 
 it('asks no contract for a wallet that is only a key', async () => {

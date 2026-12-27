@@ -2,7 +2,7 @@
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { TextDecoder, TextEncoder })
 
-import { Account, Keypair, type Operation, type Transaction } from '@stellar/stellar-sdk'
+import { Account, Keypair, NetworkError, type Operation, type Transaction } from '@stellar/stellar-sdk'
 
 const mockHorizon = { loadAccount: jest.fn(), submitTransaction: jest.fn(), fetchTimebounds: jest.fn() }
 jest.mock('@stellar/stellar-sdk', () => {
@@ -96,6 +96,50 @@ it('takes out whatever the market price is, or when there is none', async () => 
   expect(sentTx().operations[0] as Operation.LiquidityPoolWithdraw).toMatchObject({ type: 'liquidityPoolWithdraw', amount: '30.0000001' })
 })
 
+describe('the pool’s line, which locks 1 XLM', () => {
+  const kinds = () => sentTx().operations.map((op) => op.type)
+  const stays = 'The 1 XLM locked for this pool stays locked. It comes back the next time you take everything out.'
+  it('is closed with the last of it, in the same transaction', async () => {
+    holding({ shares: '30.0000001' })
+    expect(await takeOutOfPool(shown, 'all')).toEqual({ hash: sentTx().hash().toString('hex'), stillLocked: null })
+    expect(kinds()).toEqual(['liquidityPoolWithdraw', 'changeTrust'])
+    expect(Number((sentTx().operations[1] as Operation.ChangeTrust).limit)).toBe(0)
+  })
+  it('is closed with a share so small that it gives back nothing of one token, and none of that is asked for', async () => {
+    const steep = record('0.0001000')
+    pool = () => ({ status: 200, body: steep })
+    holding({ shares: '0.0003000' })
+    await takeOutOfPool(poolOf(steep, 'mainnet')!, 'all')
+    expect(kinds()).toEqual(['liquidityPoolWithdraw', 'changeTrust'])
+    expect(sentTx().operations[0]).toMatchObject({ amount: '0.0003000', minAmountA: '0.0008955', minAmountB: '0.0000000' })
+  })
+  it('stays open for what a part leaves in', async () => {
+    holding({ shares: '30.0000001' })
+    expect((await takeOutOfPool(shown, 15n * ONE)).stillLocked).toBeNull()
+    expect(kinds()).toEqual(['liquidityPoolWithdraw'])
+  })
+  it('stays open when there is no XLM for a second fee, and the money still comes out', async () => {
+    // Three entries and the account itself keep 2.5 XLM.
+    holding({ shares: '30.0000001', xlm: '2.5199999' })
+    expect((await takeOutOfPool(shown, 'all')).stillLocked).toBe(stays)
+    expect(kinds()).toEqual(['liquidityPoolWithdraw'])
+    expect(sentTx().fee).toBe('100000')
+  })
+  it('stays open when the XLM for that fee went while the passkey was open, and says so', async () => {
+    holding({ shares: '30.0000001' })
+    mockPasskey.mockImplementation(async () => holding({ shares: '30.0000001', xlm: '2.5199999' }))
+    expect((await takeOutOfPool(shown, 'all')).stillLocked).toBe(stays)
+    expect(kinds()).toEqual(['liquidityPoolWithdraw'])
+  })
+  it('stays open when more shares came in while the passkey was open', async () => {
+    holding({ shares: '30.0000001' })
+    mockPasskey.mockImplementation(async () => holding({ shares: '31.0000000' }))
+    expect((await takeOutOfPool(shown, 'all')).stillLocked).toBe(stays)
+    expect(kinds()).toEqual(['liquidityPoolWithdraw'])
+    expect((sentTx().operations[0] as Operation.LiquidityPoolWithdraw).amount).toBe('30.0000001')
+  })
+})
+
 it('sends nothing when the passkey is cancelled', async () => {
   mockPasskey.mockRejectedValue(new Error('cancelled'))
   await expect(putIntoPool(shown, most)).rejects.toThrow('cancelled')
@@ -166,5 +210,11 @@ it('asks once more for an account that did not answer, and not for one that is n
   expect(mockHorizon.loadAccount).toHaveBeenCalledTimes(2)
   mockHorizon.loadAccount.mockReset().mockRejectedValue(Object.assign(new Error('Not Found'), { response: { status: 404 } }))
   expect(await readPoolAccount(me, NETWORKS.mainnet)).toEqual(EMPTY_ACCOUNT)
+  expect(mockHorizon.loadAccount).toHaveBeenCalledTimes(1)
+})
+
+it('asks no second time for an account when Horizon says it is asked too often', async () => {
+  mockHorizon.loadAccount.mockRejectedValue(new NetworkError('Too Many Requests', { status: 429, title: 'Rate Limit Exceeded' } as never))
+  await expect(readPoolAccount(me, NETWORKS.mainnet)).rejects.toThrow()
   expect(mockHorizon.loadAccount).toHaveBeenCalledTimes(1)
 })

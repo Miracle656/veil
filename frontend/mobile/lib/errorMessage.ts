@@ -22,6 +22,9 @@
  *   - anything else: JSON, so at least the fields are legible
  */
 
+import { NetworkError, NotFoundError } from '@stellar/stellar-sdk';
+
+import { ACCOUNT_UNREAD_MESSAGE, NO_ANSWER_MESSAGE } from '../shared/lib/horizonError';
 import { horizonErrorMessage } from './horizonError';
 import { translateNetworkError } from './networkErrors';
 
@@ -105,8 +108,9 @@ function rawErrorMessage(error: unknown, depth = 0): string {
       }
     }
 
+    // The name of an error that has no words is "Error".
     const code = firstString(source, CODE_KEYS);
-    if (code) return code;
+    if (code) return code === 'Error' ? FALLBACK : code;
 
     // Last resort before the generic text: show the actual fields rather than
     // "[object Object]", which tells the user and us precisely nothing.
@@ -123,13 +127,23 @@ function rawErrorMessage(error: unknown, depth = 0): string {
   return FALLBACK;
 }
 
+/** Horizon or the RPC was too busy, down or out of reach. For that the Stellar SDK has its own words, and on a phone often none at all. */
+const noAnswer = (error: unknown): boolean =>
+  error instanceof NetworkError ? !(error instanceof NotFoundError) : error instanceof Error && /^Network Error$|status code (408|429|5\d\d)$/.test(error.message);
+
 /**
  * A displayable message for any thrown value, in plain English where the error
- * came back from the network in machine form (see lib/networkErrors.ts).
+ * came back from the network in machine form (see lib/networkErrors.ts), or
+ * where no answer came back.
  *
  * @param depth Guards against a cyclic or deeply nested error chain.
  */
 export function errorMessage(error: unknown, depth = 0): string {
   const message = rawErrorMessage(error, depth);
-  return depth === 0 ? translateNetworkError(message) : message;
+  if (depth > 0) return message;
+  // An answer without a reason is as good as none.
+  if (noAnswer(error) || /^Request failed with status code/.test(message)) return NO_ANSWER_MESSAGE;
+  // What the SDK says of every account that it could not read.
+  if (message.startsWith('Account not found: ')) return ACCOUNT_UNREAD_MESSAGE;
+  return translateNetworkError(message);
 }

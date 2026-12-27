@@ -37,11 +37,11 @@ export const SIGN_IN_LIMITATION_MESSAGE =
   'A wallet first spent on the website can only sign transactions on the website, so open it in your browser instead. A wallet first spent here is likewise tied to this mobile app.';
 
 /**
- * Shown on the review/confirm screen before the wallet's first spend,
+ * Shown before money leaves the wallet when that is, or may be, the first time,
  * which is the moment the contract is deployed and the platform origin becomes permanent.
  */
 export const FIRST_SPEND_LIMITATION_MESSAGE =
-  'This first spend permanently links your wallet to this mobile app. You will not be able to sign transactions for this wallet from the website.';
+  'The first time money leaves your wallet, the wallet is linked to this mobile app for good. The website can then no longer move what is in it.';
 
 /**
  * Shown when sign-in or signing fails because the wallet was created/deployed on the other platform.

@@ -118,6 +118,53 @@ it('closes putting in when the price is away from the market, and leaves taking 
   expect(mockSend.out.mock.calls[0][1]).toBe('all')
 })
 
+it('says of the 1 XLM a pool locks when it comes back, and what the way out costs', async () => {
+  await show()
+  choose(/XLM and USDC/)
+  const block = screen.getByRole('region', { name: /^Put in or take out/ })
+  expect(block.textContent).toContain('Locked by the network1 XLM')
+  expect(block.textContent).toContain('The first time in a pool locks 1 XLM. It stays yours, and it comes back when you take everything out.')
+  // This account cannot hold AQUA yet, and the line for that is not the pool's.
+  choose(/XLM and AQUA/)
+  const other = screen.getByRole('region', { name: /^Put in or take out/ })
+  expect(other.textContent).toContain('The first time in a pool locks 1.5 XLM. It stays yours, and 1 XLM of it comes back when you take everything out.')
+})
+
+it.each([
+  ['enough XLM', 100n * ONE, 'up to 0.02 XLM', 'The 1 XLM locked for this pool comes back too.'],
+  ['XLM for one fee only', 150_000n, 'up to 0.01 XLM', 'The 1 XLM locked for this pool stays locked.'],
+])('says what taking everything out costs and gives back, with %s', async (_name, xlm, fee, lock) => {
+  mockAccount.mockResolvedValue(account({ xlm, lines: [main], shares: { [main]: 3n * ONE } }))
+  await show()
+  fireEvent.click(button('Take out of XLM and USDC'))
+  const block = screen.getByRole('region', { name: /^Put in or take out/ })
+  // Before anything is chosen the block shows all of it.
+  for (const chosen of [null, 'All']) {
+    if (chosen) fireEvent.click(button(chosen))
+    expect(block.textContent).toContain(`Network fee${fee}`)
+    expect(block.textContent).toContain(lock)
+  }
+  fireEvent.click(button('50%'))
+  expect(block.textContent).toContain('Network feeup to 0.01 XLM')
+  expect(block.textContent).not.toContain('1 XLM locked')
+  expect(button('Take out 50%').disabled).toBe(false)
+})
+
+it.each([
+  ['comes back', null, 'Done. Your XLM and USDC are back in your spending account.'],
+  ['stays locked', 'The 1 XLM is still locked.', 'Done. Your XLM and USDC are back in your spending account. The 1 XLM is still locked.'],
+])('says at the end of a take-out when the 1 XLM %s', async (_name, stillLocked, said) => {
+  const hash = 'ab'.repeat(32)
+  mockSend.out.mockResolvedValue({ hash, stillLocked })
+  mockAccount.mockResolvedValue(account({ lines: [main], shares: { [main]: 3n * ONE } }))
+  await show()
+  fireEvent.click(button('Take out of XLM and USDC'))
+  fireEvent.click(button('All'))
+  await act(async () => void fireEvent.click(button('Take out all of it')))
+  expect(screen.getByText(/^Done\./).textContent).toBe(said)
+  expect(screen.getByRole('link', { name: 'See the transaction' }).getAttribute('href')).toContain(hash)
+})
+
 it('shows what each pool gives back, its worth and the share', async () => {
   mockAccount.mockResolvedValue(account({ lines: [main], shares: { [main]: 3n * ONE } }))
   await show()
@@ -219,6 +266,7 @@ it('shows a dash, never zero, when the account is not known while taking out', a
   await act(async () => void fireEvent.click(button('Read again')))
   expect(block.textContent).toContain('You get—')
   expect(block.textContent).toContain('Worth—')
+  expect(block.textContent).toContain('Network fee—')
   expect(block.textContent).not.toMatch(/\b0 (XLM|USDC)|\$0/)
   expect([button('All'), button('50%'), button('Take out')].every(({ disabled }) => disabled)).toBe(true)
 })
@@ -272,7 +320,7 @@ it('shows the pools while the account has not answered', async () => {
 
 it('does not show or use what the account had before the last transaction', async () => {
   const [before, after] = [later(), later()]
-  mockSend.out.mockResolvedValue('ab'.repeat(32))
+  mockSend.out.mockResolvedValue({ hash: 'ab'.repeat(32), stillLocked: null })
   mockAccount.mockResolvedValueOnce(account({ lines: [main], shares: { [main]: 3n * ONE } })).mockReturnValueOnce(before.answer).mockReturnValueOnce(after.answer)
   await show()
   fireEvent.click(button('Take out of XLM and USDC'))
@@ -305,6 +353,47 @@ it('says a pool of theirs did not answer, and asks about it again with the rest'
   await act(async () => void fireEvent.click(button('Read again')))
   expect(mockRead.mock.calls[2][0].length).toBeGreaterThan(1)
   expect(mockRead.mock.calls[2][0]).toContain(gold)
+})
+
+it('keeps a pool of theirs as it last answered, and says when that was, while it does not answer', async () => {
+  mockAccount.mockResolvedValue(account({ lines: [main, gold], shares: { [main]: 3n * ONE, [gold]: ONE } }))
+  const at = new Date(2026, 11, 22, 14, 5).getTime()
+  const [silent, theirs] = [{ status: 'error', busy: true, at: at + 60_000 }, ok(XLM, GOLD, '900.0000000', '900.0000000')]
+  // The second is of no token Veil verifies, so it is first read when the account is known.
+  mockRead.mockImplementation(async (ids: string[]) => (ids.length === 1 ? { answers: { [gold]: { ...theirs, at } }, prices: {} } : read({ [main]: { ...ok(XLM, USDC, '90000.0000000', '10000.0000000'), at } })))
+  await show()
+  const yours = () => screen.getByRole('region', { name: 'Yours' }).textContent!
+  const before = yours()
+  expect(before).not.toMatch(/did not answer/)
+  for (let times = 0; times < 2; times++) {
+    mockRead.mockResolvedValue(read({ [main]: silent, [gold]: silent }))
+    await act(async () => void fireEvent.click(button('Read again')))
+    expect(yours()).toContain('90.00 XLM and 10.00 USDC if you took it out now.')
+    expect(yours().match(/This pool did not answer just now\. What is shown is from (02:05 PM|14:05)\./g)).toHaveLength(2)
+    expect(button('Take out of XLM and GOLD').disabled).toBe(false)
+    expect(screen.queryByText(/may be missing here/)).toBeNull()
+  }
+  mockRead.mockResolvedValue(read({ [gold]: theirs }))
+  await act(async () => void fireEvent.click(button('Read again')))
+  expect(yours()).toBe(before)
+})
+
+it('reads only the pools on the list and theirs again by itself, and all of them when asked to', async () => {
+  jest.useFakeTimers()
+  try {
+    mockAccount.mockResolvedValue(account({ lines: [gold], shares: { [gold]: ONE } }))
+    mockRead.mockImplementation(async (ids: string[]) => (ids.length === 1 ? { answers: { [gold]: ok(XLM, GOLD, '900.0000000', '900.0000000') }, prices: {} } : read()))
+    await show()
+    const all = Math.max(...mockRead.mock.calls.map(([ids]) => ids.length))
+    mockRead.mockClear()
+    await act(async () => void (await jest.advanceTimersByTimeAsync(60_000)))
+    expect(mockRead.mock.calls.map(([ids]) => [...ids].sort())).toEqual([[main, aqua, gold].sort()])
+    mockRead.mockClear()
+    await act(async () => void fireEvent.click(button('Read again')))
+    expect(mockRead.mock.calls[0][0]).toHaveLength(all + 1)
+  } finally {
+    jest.useRealTimers()
+  }
 })
 
 it('sends once however often it is pressed', async () => {

@@ -5,6 +5,7 @@
 import 'react-native-gesture-handler/jestSetup';
 
 import type { ReactElement } from 'react';
+import { Dimensions } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 type Node = { type: unknown; props: Record<string, any>; parent: Node | null; children: unknown[] };
@@ -16,6 +17,10 @@ export const act = renderer.act;
 
 export const PHONE = { frame: { x: 0, y: 0, width: 412, height: 915 }, insets: { top: 48, bottom: 24, left: 0, right: 0 } };
 export const SMALL = { frame: { x: 0, y: 0, width: 360, height: 740 }, insets: { top: 36, bottom: 48, left: 0, right: 0 } };
+/** The size of most phones. */
+export const COMMON = { frame: { x: 0, y: 0, width: 360, height: 800 }, insets: { top: 52, bottom: 24, left: 0, right: 0 } };
+/** The phone's text size, 1 as it comes. Until it is said, Jest's phone has it at the largest. */
+export const textSize = (fontScale: number) => act(() => Dimensions.set({ window: { width: 360, height: 800, scale: 3, fontScale } }));
 
 export function draw(el: ReactElement, phone = PHONE): Tree & { again: (el: ReactElement) => void } {
   let tree!: Tree;

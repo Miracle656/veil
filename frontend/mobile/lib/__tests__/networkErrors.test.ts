@@ -4,6 +4,7 @@ import {
   translateNetworkError,
 } from '../networkErrors';
 import { isReachableResponse, reachabilityConfig } from '../reachability';
+import { NOT_SENT_MESSAGE } from '../../shared/lib/txFailed';
 
 // A TransactionResult is fee (int64) + result code (int32) + ext (int32).
 function txResult(code: number): string {
@@ -28,7 +29,7 @@ describe('rejectionFromBase64', () => {
   });
 
   it('names other transaction codes', () => {
-    expect(rejectionFromBase64(txResult(-5))).toMatch(/stale account state/);
+    expect(rejectionFromBase64(txResult(-5))).toBe('Something else was sent from this account at the same moment. Try again.');
   });
 
   it('returns null for something that is not a transaction result', () => {
@@ -62,9 +63,11 @@ describe('translateNetworkError', () => {
     expect(translateNetworkError('Passkey cancelled. Please try again.')).toBe(
       'Passkey cancelled. Please try again.',
     );
-    expect(translateNetworkError('Simulation failed: Could not unmarshal transaction')).toBe(
-      'Simulation failed: Could not unmarshal transaction',
-    );
+  });
+
+  // More of these are in services/__tests__/say.test.ts.
+  it('has a general sentence for an answer of the network that it does not know', () => {
+    expect(translateNetworkError('Simulation failed: Could not unmarshal transaction')).toBe(NOT_SENT_MESSAGE);
   });
 });
 

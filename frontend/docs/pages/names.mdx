@@ -22,16 +22,16 @@ CA7BWBV2L67YVIZWJKLYT3RRCTFCZPN6L5SXYQ4YELWP56E34JFNOEP4
 It resolves over [SEP-2 federation](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0002.md), the Stellar standard for named addresses, so any wallet that speaks it can resolve a Veil Name without knowing anything about Veil.
 
 <Callout type="warning">
-A Veil Name normally points at a **smart contract address** (`C…`). A classic
-Stellar payment cannot address a contract, so **you cannot withdraw from an
-exchange to such a name.** It works from Veil, and from anything that speaks
-Soroban. This is a property of how Stellar's classic and Soroban layers differ,
-not a gap we expect to close — see
-[The exchange limitation](#the-exchange-limitation).
+A Veil Name leads to the account that paid for it. That can be the wallet
+itself, a **smart contract address** (`C…`). A classic Stellar payment cannot
+address a contract, so **you cannot withdraw from an exchange to such a name.**
+It works from Veil, and from anything that speaks Soroban. This is a property of
+how Stellar's classic and Soroban layers differ, not a gap we expect to close.
+See [The exchange limitation](#the-exchange-limitation).
 
-There is one exception: a name bought on the web for a wallet that was created
-on a phone points at that wallet's spending account, a classic `G…` address.
-See [Who holds the name after purchase](#who-holds-the-name-after-purchase).
+Or it is the wallet's spending account, a classic `G…` address, which an
+exchange can pay. See
+[Who holds the name after purchase](#who-holds-the-name-after-purchase).
 </Callout>
 
 ## What it costs
@@ -126,30 +126,30 @@ You do not need to do anything else to point the name at your wallet.
 
 ## Who holds the name after purchase
 
-Who owns the name NFT and where the name resolves depends on how the wallet was created:
+A name belongs to the account that paid for it, and leads to that account. A
+Veil wallet has two, and either can hold a name. Both kinds are among your
+names, and both open the [Veil-ians](#veil-ians).
 
-- **Smart contract wallet (default):**
-  For a wallet created and operated in the browser, the buyer is the smart
-  contract wallet (`C…`). The name NFT is minted to the `C…` address, and the
-  name resolves to that contract. Anyone sending funds to `name*useveilapp.xyz`
-  pays directly into the smart contract wallet.
-- **Spending account fallback (mobile-origin wallets):**
-  A Veil wallet contract stores its WebAuthn origin (such as
-  `android:apk-key-hash:…`) in contract storage when first deployed. Soroban's
-  `__check_auth` verifies this origin byte-for-byte with no upgrade path.
-  Therefore, a wallet created on mobile **cannot sign WebAuthn transactions in a
-  web browser**.
+- **The wallet itself (`C…`):**
+  The name NFT is minted to the `C…` address, and the name resolves to that
+  contract. Anyone sending funds to `name*useveilapp.xyz` pays directly into the
+  smart contract wallet. A wallet made in the browser buys this way on the web.
+  The Android app does too, when the wallet itself holds enough USDC and was used
+  before, or when only the wallet holds enough.
+- **The spending account (`G…`):**
+  The name NFT is minted to and held by the classic `G…` account, and
+  `name*useveilapp.xyz` resolves to that address. Payments to the name arrive in
+  the spending account, not in the contract. The Android app buys this way when
+  only the spending account holds enough USDC, or when both do and the wallet was
+  never used. The web does so for every wallet that was made on a phone.
 
-  To ensure mobile wallet holders can still buy names on the web, the app
-  automatically purchases the name using the spending account (`G…`) via
-  `registerNameAsFeePayer`, signed with a standard keypair signature.
-
-  **In plain words for the user:** The name NFT is minted to and held by your
-  classic `G…` spending account, and `name*useveilapp.xyz` resolves to your
-  `G…` address instead of the `C…` contract address. Incoming payments to the
-  name will arrive in your spending account rather than the contract. In
-  addition, no USDC is moved into the contract, preventing funds from being
-  stranded in a contract that cannot authorize web transactions.
+The web has no other way for those. A Veil wallet contract stores its WebAuthn
+origin (such as `android:apk-key-hash:…`) in contract storage when first
+deployed, and `__check_auth` verifies this origin byte-for-byte with no upgrade
+path. So a wallet made on a phone **cannot sign WebAuthn transactions in a web
+browser**. There the name is bought via `registerNameAsFeePayer`, signed with the
+spending account's own key. No USDC is moved into the contract, preventing funds
+from being stranded in a contract that cannot authorize web transactions.
 
 ## Renewal, and what "subscription" means here
 
@@ -267,9 +267,9 @@ every name.
 
 ## The exchange limitation
 
-A Veil wallet is a Soroban contract account, so a Veil Name normally resolves
-to a `C…` address. Stellar's classic `payment` operation cannot address a
-contract at all.
+A Veil wallet is a Soroban contract account, so a Veil Name that the wallet
+paid for resolves to a `C…` address. Stellar's classic `payment` operation
+cannot address a contract at all.
 
 For a name that resolves to a `C…` address:
 
@@ -280,10 +280,9 @@ For a name that resolves to a `C…` address:
 | An exchange withdrawal | **no** |
 | A classic-only wallet | **no** |
 
-A name bought on the web for a phone-made wallet is the exception. It resolves
-to the wallet's classic `G…` spending account, which a classic payment can
-reach. Money sent to it arrives in the spending account, not in the wallet
-contract.
+A name that the spending account paid for resolves to that classic `G…`
+account, which a classic payment can reach. Money sent to it arrives in the
+spending account, not in the wallet contract.
 
 CAP-84's muxed contract addresses (`W…`, arriving with Protocol 30) do not
 change this — a muxed contract address is also not a classic payment
@@ -303,13 +302,13 @@ digital figures available directly in the wallet at `/veil-ians`.
   Stellar Asset Contract.
 - **Gated on holding a Veil Name:** You must already own a Veil Name to buy a
   figure. The contract (and the app via `holdsAName()`) checks on-chain name
-  ownership before permitting a purchase. If your wallet does not hold a name,
-  the purchase button is gated until you register one.
+  ownership before permitting a purchase. If neither of your accounts holds a
+  name, the purchase button is gated until you register one.
 - **Purchase flow:** Buying a figure calls `buy(buyer, token_id)` on the
   collection contract, transferring 5 USDC to the Veil treasury and minting the
-  token in a single transaction. For mobile-origin wallets on web, the app buys
-  as the `G…` fee-payer (`buyFigureAsFeePayer`), following the same pattern as
-  name purchases.
+  token in a single transaction. The account that the name is on buys: it pays,
+  and it holds the figure. For a name on the `G…` spending account that is
+  `buyFigureAsFeePayer`.
 - **Mainnet contract ID:**
   `CA5TXFITGGMG6HG6FJIHWOTXSZ43EIR4F5UCTAAY5FJWB5FWBG5Z3WPN`
 

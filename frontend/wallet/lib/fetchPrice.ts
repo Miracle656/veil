@@ -6,6 +6,10 @@ const LENS_BASE_URL = process.env.NEXT_PUBLIC_LENS_URL ?? 'https://lens-ldtu.onr
 const TIMEOUT_MS = 5_000
 /** How long Lens has before the exchange is asked as well. */
 const HEAD_START_MS = 1_000
+/** How long a book is left alone after Horizon said it is asked too often. A caller may ask again at once for a price it missed. */
+const LEAVE_ALONE_MS = 10_000
+/** When it last said so, by what was asked. */
+const tooOften = new Map<string, number>()
 
 function assetParam(code: string, issuer: string | null | undefined): string {
   if (code === 'XLM') return 'native'
@@ -118,8 +122,10 @@ async function orderBookPrice(
     `&buying_asset_type=credit_alphanum4&buying_asset_code=USDC` +
     `&buying_asset_issuer=${encodeURIComponent(quoteIssuer)}&limit=1`
 
+  if (Math.abs(Date.now() - (tooOften.get(url) ?? 0)) < LEAVE_ALONE_MS) return null
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) })
+    if (res.status === 429) tooOften.set(url, Date.now())
     if (!res.ok) return null
     const book = (await res.json()) as { bids?: { price?: string }[]; asks?: { price?: string }[] }
     const bid = Number(book.bids?.[0]?.price)

@@ -2,7 +2,8 @@
 import { TextEncoder, TextDecoder } from 'util'
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
-import { Account, Keypair, Networks, type Operation } from '@stellar/stellar-sdk'
+import { Account, Keypair, LiquidityPoolAsset, Networks, type Asset, type Operation } from '@stellar/stellar-sdk'
+import { shareAssetOf } from '../pools/list'
 import {
   buildChangeTrustTx,
   canRemoveTrustline,
@@ -57,7 +58,7 @@ describe('canRemoveTrustline & getRemovalRefusalReason', () => {
 
   it('provides detailed refusal reason when balance is non-zero', () => {
     const refusal = getRemovalRefusalReason({ code: 'USDC', issuer: ISSUER, balance: '12.5000000', limit: '100', assetType: 'credit_alphanum4' })
-    expect(refusal).toBe('Cannot remove trustline for USDC: balance is 12.5000000 (must be 0 to remove and reclaim 0.5 XLM reserve).')
+    expect(refusal).toBe('Cannot remove trustline for USDC: balance is 12.5000000 (must be 0 to remove and reclaim its XLM reserve).')
   })
 
   it('says the balance could not be read, rather than calling it non-zero', () => {
@@ -105,6 +106,13 @@ describe('buildChangeTrustTx', () => {
     const op = tx.operations[0] as Operation.ChangeTrust
     expect(op.type).toBe('changeTrust')
     expect(Number(op.limit)).toBe(0)
+  })
+
+  it('closes the lines of pools that use the asset before its own, which the network keeps until then', () => {
+    const poolLine = shareAssetOf({ code: 'XLM', issuer: null }, { code: 'USDC', issuer: ISSUER })
+    const tx = buildChangeTrustTx({ account: account(), networkPassphrase: Networks.TESTNET, code: 'USDC', issuer: ISSUER, remove: true, poolLines: [poolLine] })
+    const lines = (tx.operations as Operation.ChangeTrust[]).map(({ type, line, limit }) => [type, line instanceof LiquidityPoolAsset ? 'the pool’s' : (line as Asset).code, Number(limit)])
+    expect(lines).toEqual([['changeTrust', 'the pool’s', 0], ['changeTrust', 'USDC', 0]])
   })
 })
 

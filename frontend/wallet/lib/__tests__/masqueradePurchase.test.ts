@@ -2,11 +2,31 @@
  * @jest-environment node
  */
 
-import { masqueradeErrorMessage } from '../masqueradePurchase'
+import { choosePurchase, masqueradeErrorMessage } from '../masqueradePurchase'
 
 const COLLECTION = 'CBINQWHATBPMY73AIGFK6DGFVNMH6QWCK4FIQQEVVHUMZLGQ6ZKFZWWK'
 const USDC_SAC = 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75'
 const A_WALLET = 'CA7BWBV2L67YVIZWJKLYT3RRCTFCZPN6L5SXYQ4YELWP56E34JFNOEP4'
+
+describe('choosePurchase', () => {
+  /** Whether each account holds a Veil name, and its USDC. A figure costs 50 here. */
+  const both = (hasName: [boolean, boolean], usdc: [bigint | null, bigint | null]) => ({
+    hasName: { wallet: hasName[0], spending: hasName[1] },
+    stroops: { wallet: usdc[0], spending: usdc[1] },
+    priceStroops: 50n,
+  })
+
+  it('moves money into the wallet, never into the spending account', () => {
+    expect(choosePurchase(both([true, true], [10n, 40n]), true)).toMatchObject({ payer: 'wallet', topUpStroops: 40n, short: false })
+    expect(choosePurchase(both([true, true], [10n, 39n]), true)).toMatchObject({ payer: 'wallet', short: true })
+    expect(choosePurchase(both([false, true], [50n, 40n]), true)).toMatchObject({ payer: 'spending', topUpStroops: 0n, short: true })
+  })
+
+  it('calls no account short that could not be read', () => {
+    expect(choosePurchase(both([true, false], [null, 0n]), true)).toMatchObject({ payer: 'wallet', short: false })
+    expect(choosePurchase(both([false, true], [0n, null]), true)).toMatchObject({ payer: 'spending', short: false })
+  })
+})
 
 describe('masqueradeErrorMessage', () => {
   it('reads the collection’s own codes', () => {

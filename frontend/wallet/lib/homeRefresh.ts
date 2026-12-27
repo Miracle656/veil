@@ -24,7 +24,7 @@ import { getNetwork, getNetworkName, type VeilNetworkName } from './network'
 import { calculateAccountReserve, type HorizonAccountLike } from './reserves'
 import { within } from './timeLimit'
 import { withClosed } from './closedAccounts'
-import { HISTORY_MAX_ROWS, HISTORY_PAGE_SIZE, mapOperations, mergeHistory, type HorizonOperation } from './walletHistory'
+import { HISTORY_MAX_ROWS, HISTORY_PAGE_SIZE, mapOperations, mergeHistory, seconds, wholeOnes, type HorizonOperation } from './walletHistory'
 import { wraithBase, wraithReady } from './wraithBase'
 import { placesOn } from './yield/places'
 
@@ -185,18 +185,31 @@ export function rememberActivity(wallet: string): void {
   updateHome(wallet, { activity: activityRows().slice(0, ROWS_KEPT) })
 }
 
+/** How many answers are read, one after the other, until there is something to tell. Many operations move no money. */
+const MOST_PAGES = 5
+
 /**
  * Operations, not payments: the payments feed leaves out contract calls, so
  * cash-outs and anything else the wallet contract did never showed here. See
  * lib/walletHistory.ts.
  */
-async function readHorizonHistory(wallet: string, spending: string | null): Promise<TxRecord[] | null> {
+async function readHorizonHistory(wallet: string, spending: string | null): Promise<{ rows: TxRecord[]; until: number } | null> {
   if (!spending) return null
+  /** When the last operation was that Horizon had, whether or not it moved money. */
+  let until = Infinity
+  let before = ''
   try {
-    const page = await horizon().operations().forAccount(spending).limit(HISTORY_PAGE_SIZE).order('desc').call()
-    return mapOperations(await withClosed(getNetworkName(), spending, page.records as unknown as HorizonOperation[]), [spending, wallet])
+    for (let page = 1; ; page++) {
+      const newest = horizon().operations().forAccount(spending).limit(HISTORY_PAGE_SIZE).order('desc')
+      const { records } = await (before ? newest.cursor(before) : newest).call()
+      const operations = wholeOnes(records as unknown as HorizonOperation[], HISTORY_PAGE_SIZE)
+      if (page === 1 && records.length > 0) until = seconds(records[0].created_at)
+      const rows = mapOperations(await withClosed(getNetworkName(), spending, operations), [spending, wallet])
+      if (rows.length > 0 || records.length < HISTORY_PAGE_SIZE || page === MOST_PAGES) return { rows, until }
+      before = operations[operations.length - 1].id
+    }
   } catch (err) {
-    return isHorizonNotFound(err) ? [] : null
+    return isHorizonNotFound(err) ? { rows: [], until } : null
   }
 }
 
@@ -249,8 +262,9 @@ async function readIndexerHistory(wallet: string, spending: string | null): Prom
 function tellAgent(rows: TxRecord[], spending: string | null): void {
   try {
     const lastVisit = parseInt(localStorage.getItem('veil_agent_last_visit') ?? '0', 10)
-    // Not what the person paid to themselves: nothing was gained.
-    const latest = rows.find((row) => row.type === 'received' && !row.toSelf && row.counterparty !== spending && row.timestamp * 1000 > lastVisit)
+    // Not what the person paid to themselves: nothing was gained. Nor what came for something they gave.
+    const gave = new Set(rows.filter((row) => row.type === 'sent').map((row) => row.hash))
+    const latest = rows.find((row) => row.type === 'received' && !row.toSelf && row.counterparty !== spending && !gave.has(row.hash) && row.timestamp * 1000 > lastVisit)
     if (!latest) return
     localStorage.setItem('veil_agent_notification', JSON.stringify({
       amount: parseFloat(latest.amount).toFixed(2),
@@ -287,18 +301,23 @@ export async function refreshActivity(wallet: string, known: string | null): Pro
   const fromIndexer = readIndexerHistory(wallet, spending)
 
   // Horizon's rows are shown as they come. The indexer can take much longer.
-  const operations = await fromHorizon
+  const horizonHas = await fromHorizon
   if (run !== historyRuns) return
+  const operations = horizonHas?.rows
   if (operations && operations.length > 0) {
-    appendActivityFeed(operations)
+    // In place of what was remembered or streamed of the same transactions.
+    hydrateActivityFeed(mergeHistory(operations, activityRows()).slice(0, HISTORY_MAX_ROWS))
     showDeposits(wallet, spending)
     rememberActivity(wallet)
   }
 
   const transfers = await fromIndexer
   if (run !== historyRuns) return
-  if (operations && transfers) hydrateActivityFeed(mergeHistory(operations, transfers).slice(0, HISTORY_MAX_ROWS))
-  else if (transfers) appendActivityFeed(transfers)
+  if (horizonHas && transfers) {
+    // What was streamed after the last that Horizon had. The indexer's rows and those of deposits are put in anew.
+    const since = activityRows().filter((row) => row.timestamp > horizonHas.until && !/^[wd]-/.test(row.id))
+    hydrateActivityFeed(mergeHistory([...since, ...horizonHas.rows], transfers).slice(0, HISTORY_MAX_ROWS))
+  } else if (transfers) appendActivityFeed(transfers)
   // Again, since the rows above hold the same payments without their names.
   showDeposits(wallet, spending)
 

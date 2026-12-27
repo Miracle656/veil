@@ -84,6 +84,23 @@ describe('Account Reserve Calculation & Explanation (Issue #824)', () => {
     expect(reserve.spendable).toBe('6.0000000');
   });
 
+  // A money link for somebody who has a wallet makes its sender keep three of these for as long as it waits.
+  it('counts what the account keeps for others, and what others keep for it', () => {
+    const account = { subentry_count: 2, balances: [{ asset_type: 'native', balance: '10.0000000' }] };
+
+    const keeps = calculateAccountReserve({ ...account, num_sponsoring: 3 });
+    expect([keeps.totalReserve, keeps.spendable]).toEqual([3.5, '6.5000000']);
+    const kept = calculateAccountReserve({ ...account, num_sponsored: 3 });
+    expect([kept.totalReserve, kept.spendable]).toEqual([0.5, '9.5000000']);
+  });
+
+  it('counts to the last of the seven decimals', () => {
+    const free = (balance: string) => spendableNativeXlm({ subentry_count: 0, balances: [{ asset_type: 'native', balance }] });
+    expect(free('1.1500000')).toBe('0.1500000');
+    expect(free('1.0000003')).toBe('0.0000003');
+    expect(free('922337203685.4775807')).toBe('922337203684.4775807');
+  });
+
   it('provides constant trustline reserve cost and standard explanation', () => {
     expect(TRUSTLINE_RESERVE_COST_XLM).toBe(0.5);
     expect(TRUSTLINE_RESERVE_EXPLANATION).toContain('locks 0.5 XLM');

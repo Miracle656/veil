@@ -8,7 +8,7 @@
  */
 import { Address, scValToNative, type Operation, type Transaction, type xdr } from '@stellar/stellar-sdk'
 
-import { formatUnits } from './units'
+import { MOST_FEE_OUT, checkFee } from '../fees'
 
 export interface ExpectedPoolCall {
   action: 'put-in' | 'take-out'
@@ -22,13 +22,6 @@ export interface ExpectedPoolCall {
 
 /** Blend's request types: Supply 0, Withdraw 1 (pool/src/pool/actions.rs). */
 const REQUEST_TYPE = { 'put-in': 0, 'take-out': 1 } as const
-
-/**
- * The most a transaction may offer the network, in stroops. On 22 December
- * 2026 both kinds offered about 0.066 XLM. A withdrawal is given more room, so
- * that dearer days do not keep money in a pool.
- */
-const MOST_FEE = { 'put-in': 10_000_000n, 'take-out': 50_000_000n } as const
 
 const NOT_AS_SHOWN = 'The transaction was not the one shown, so it was not signed and nothing was sent.'
 
@@ -91,8 +84,5 @@ export function checkPoolTransaction(tx: Transaction, expected: ExpectedPoolCall
     // Not a shape Veil builds.
   }
   if (!asShown) throw new Error(NOT_AS_SHOWN)
-  const fee = BigInt(tx.fee)
-  if (fee > MOST_FEE[expected.action]) {
-    throw new Error(`The network fee asked for is ${formatUnits(fee)} XLM, far more than this costs. It was not signed and nothing was sent.`)
-  }
+  checkFee(tx.fee, tx.networkPassphrase, expected.action === 'take-out' ? MOST_FEE_OUT : undefined)
 }

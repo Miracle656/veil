@@ -25,11 +25,17 @@
 
 import { Horizon, Keypair } from '@stellar/stellar-sdk';
 
+import { balanceUnits, freeXlm, type HorizonAccount } from '../shared/lib/yield/spending';
+import { formatUnits } from '../shared/lib/yield/units';
 import { feeBidXlm } from './fees';
 import { getNetwork } from './network';
 import { getSignerSecret } from './walletStore';
 
 // ── Error classes ────────────────────────────────────────────────────────────
+
+const toUnits = (xlm: number): bigint => BigInt(Math.round(xlm * 1e7));
+export const inXlm = (units: bigint): number => Number(units) / 1e7;
+const said = (xlm: number): string => formatUnits(toUnits(xlm));
 
 /**
  * The fee-payer G… address has never been funded — `loadAccount` returns 404.
@@ -42,8 +48,8 @@ export class FeePayerNotFunded extends Error {
 
   constructor(feePayerAddress: string, neededXlm: number) {
     super(
-      `Your fee-payer account does not exist on the network yet. ` +
-        `Send at least ${neededXlm} XLM to ${feePayerAddress} to activate it.`,
+      `Your spending account is not open yet. Nothing was sent. ` +
+        `Send at least ${said(requiredReserveXlm(0) + neededXlm)} XLM to ${feePayerAddress} first.`,
     );
     this.name = 'FeePayerNotFunded';
     this.feePayerAddress = feePayerAddress;
@@ -62,9 +68,8 @@ export class FeePayerShort extends Error {
 
   constructor(feePayerAddress: string, haveXlm: number, neededXlm: number) {
     super(
-      `Your fee-payer account has ${haveXlm.toFixed(7)} XLM available, ` +
-        `but at least ${neededXlm} XLM is needed to cover the network fee. ` +
-        `Send ${(neededXlm - haveXlm).toFixed(7)} XLM to ${feePayerAddress} to continue.`,
+      `Your spending account needs ${said(neededXlm)} XLM to spare for this, and it has ${said(haveXlm)}. ` +
+        `Nothing was sent. Send at least ${said(neededXlm - haveXlm)} XLM to ${feePayerAddress} first.`,
     );
     this.name = 'FeePayerShort';
     this.feePayerAddress = feePayerAddress;
@@ -74,6 +79,23 @@ export class FeePayerShort extends Error {
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────
+
+/**
+ * The XLM, in units, that has to be free for each step of a payment out of the wallet:
+ * what Stellar's mainnet asked for it when it was simulated on 26 December 2026, with the
+ * 0.01 XLM that Veil offers for a place in a ledger, and about a quarter more. An account
+ * has to have all of it free; what is not used stays in it.
+ */
+export const XLM_FOR = {
+  /** Making the wallet's contract, once: 0.0848. */
+  making: 1_200_000n,
+  /** A transfer out of the wallet to an account: 0.0119. */
+  moving: 300_000n,
+  /** The same to a contract that never held the coin: 0.0550. */
+  movingToContract: 800_000n,
+  /** Turning a coin on: Stellar keeps 0.5 XLM aside for it, beside the offer. */
+  turningOn: 5_100_000n,
+};
 
 /** Minimum XLM a fee-payer needs free (above reserve) to submit one tx. */
 export function feePayerMinimumXlm(): number {
@@ -88,7 +110,7 @@ export type FeePayerBalance =
       exists: true;
       /** Native XLM the account holds. */
       balance: number;
-      /** Subentries counted toward the reserve. */
+      /** Entries it keeps a reserve for: its own and those of others, without those that others keep for it. */
       subentries: number;
       /** `(2 + subentries) × 0.5`. */
       reserve: number;
@@ -108,36 +130,20 @@ export type FeePayerBalance =
  *          balance: unknown, not empty, so a flaky Horizon never blocks a send
  *          that would have gone through.
  */
-export async function queryFeePayerBalance(
-  feePayerAddress: string,
-  horizonUrl?: string,
-): Promise<FeePayerBalance> {
-  const url = horizonUrl ?? getNetwork().horizonUrl;
-  const server = new Horizon.Server(url);
+export async function queryFeePayerBalance(feePayerAddress: string): Promise<FeePayerBalance> {
+  const server = new Horizon.Server(getNetwork().horizonUrl);
 
   try {
-    const account = await server.loadAccount(feePayerAddress);
-    const native = (
-      account.balances as Array<{
-        asset_type: string;
-        balance: string;
-        selling_liabilities?: string;
-      }>
-    ).find((b) => b.asset_type === 'native');
-    const balance = Number(native?.balance ?? '0');
-    const subentries = Number(
-      (account as unknown as { subentry_count?: number }).subentry_count ?? 0,
-    );
-    const reserve = (2 + subentries) * 0.5;
-    const liabilities = Number(native?.selling_liabilities ?? '0');
-    const spendableXlm = Math.max(0, balance - reserve - liabilities);
+    const account = (await server.loadAccount(feePayerAddress)) as unknown as HorizonAccount;
+    const native = account.balances?.find((b) => b.asset_type === 'native');
+    const subentries = (account.subentry_count ?? 0) + (account.num_sponsoring ?? 0) - (account.num_sponsored ?? 0);
     return {
       exists: true,
-      balance,
+      balance: inXlm(balanceUnits(native?.balance)),
       subentries,
-      reserve,
-      sellingLiabilities: liabilities,
-      spendableXlm,
+      reserve: requiredReserveXlm(subentries),
+      sellingLiabilities: inXlm(balanceUnits(native?.selling_liabilities)),
+      spendableXlm: inXlm(freeXlm(account)),
     };
   } catch (err) {
     const status = (err as { response?: { status?: number } })?.response?.status;
@@ -156,22 +162,27 @@ export async function queryFeePayerBalance(
 }
 
 /**
- * Assert the fee-payer can cover the fee bid. Throws `FeePayerNotFunded` or
- * `FeePayerShort` when it cannot; resolves silently when it can. Call this
- * before building any transaction.
+ * Assert the fee-payer has `needed` units of XLM free: by default the fee of one
+ * payment. Throws `FeePayerNotFunded` or `FeePayerShort` when it has not; resolves
+ * silently when it has. Call this before building any transaction.
  *
  * @param feePayerAddress The `G…` address that pays the fee.
- * @param horizonUrl      Optional Horizon URL override (tests).
+ * @param mustKnow        Refuse without an answer too: for a step that takes XLM also when the next one is refused.
  */
 export async function assertFeePayerCanCoverFee(
   feePayerAddress: string,
-  horizonUrl?: string,
+  neededUnits: bigint = toUnits(feePayerMinimumXlm()),
+  mustKnow = false,
 ): Promise<void> {
-  const needed = feePayerMinimumXlm();
-  const result = await queryFeePayerBalance(feePayerAddress, horizonUrl);
+  const needed = inXlm(neededUnits);
+  const result = await queryFeePayerBalance(feePayerAddress);
 
   if (!result.exists) {
     throw new FeePayerNotFunded(feePayerAddress, needed);
+  }
+
+  if (mustKnow && result.spendableXlm === Number.POSITIVE_INFINITY) {
+    throw new Error('Stellar did not answer when Veil checked your XLM, so nothing was sent. Try again in a moment.');
   }
 
   if (result.spendableXlm < needed) {
@@ -183,7 +194,7 @@ export async function assertFeePayerCanCoverFee(
 
 /**
  * Small fee buffer held above the reserve so a freshly funded fee-payer can
- * actually submit. Mirrors the buffer in `contractSpend.getFeePayerXlm`.
+ * actually submit.
  */
 export const FEE_PAYER_FEE_BUFFER_XLM = 0.05;
 

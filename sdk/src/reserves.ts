@@ -16,6 +16,9 @@
  */
 export type HorizonAccountLike = {
   subentry_count?: number;
+  /** Entries this account keeps the reserve of for others, and others keep for it. */
+  num_sponsoring?: number;
+  num_sponsored?: number;
   balances?: Array<{
     asset_type?: string;
     balance?: string;
@@ -23,24 +26,26 @@ export type HorizonAccountLike = {
   }>;
 };
 
-/** Native XLM that can actually leave the account, as a decimal string. */
+/** Half an XLM, in units of seven decimals: what the network locks for each entry. */
+const BASE_RESERVE = 5_000_000n;
+
+/** A Horizon balance in units: 219686332n for "21.9686332". Anything that is not one is 0. */
+function unitsOf(balance: string | undefined): bigint {
+  const match = /^(\d+)(?:\.(\d{1,7}))?$/.exec(balance ?? '');
+  return match ? BigInt(match[1] + (match[2] ?? '').padEnd(7, '0')) : 0n;
+}
+
+/** The entries it keeps the reserve of: two for itself, its own, and those it keeps for others, less those others keep for it. */
+const entriesKept = ({ subentry_count = 0, num_sponsoring = 0, num_sponsored = 0 }: HorizonAccountLike): number =>
+  2 + subentry_count + num_sponsoring - num_sponsored;
+
+/** Native XLM that can actually leave the account, as a decimal string. Exact: it is never more than there is, nor less. */
 export function spendableNativeXlm(account: HorizonAccountLike): string {
   const native = (account.balances ?? []).find((b) => b.asset_type === 'native');
-  if (!native?.balance) return '0';
-
-  const balance = Number(native.balance);
-  if (!Number.isFinite(balance)) return '0';
-
-  const subentries = Number(account.subentry_count ?? 0);
-  const reserve = (2 + subentries) * 0.5;
-  const liabilities = Number(native.selling_liabilities ?? '0') || 0;
-
-  const spendable = balance - reserve - liabilities;
-  if (!(spendable > 0)) return '0';
-
-  // Truncate rather than round: rounding up re-creates the overspend this
-  // function exists to prevent. Stellar amounts carry 7 decimal places.
-  return (Math.floor(spendable * 1e7) / 1e7).toFixed(7);
+  const free = unitsOf(native?.balance) - BigInt(entriesKept(account)) * BASE_RESERVE - unitsOf(native?.selling_liabilities);
+  if (free <= 0n) return '0';
+  const digits = free.toString().padStart(8, '0');
+  return `${digits.slice(0, -7)}.${digits.slice(-7)}`;
 }
 
 /** Stellar base reserve per entry in XLM (0.5 XLM). */
@@ -98,7 +103,7 @@ export type AccountReserveBreakdown = {
   baseAccountReserve: number;
   /** Subentry reserve (subentries * 0.5 XLM) */
   subentryReserve: number;
-  /** Total minimum reserve: (2 + subentries) * 0.5 XLM */
+  /** All that is locked: the two above, with what it keeps for others, less what others keep for it. */
   totalReserve: number;
   /** Available/spendable XLM (balance - reserve - liabilities, min 0) */
   spendable: string;
@@ -116,7 +121,8 @@ export function calculateAccountReserve(account: HorizonAccountLike): AccountRes
   const subentries = Number(account.subentry_count ?? 0);
   const baseAccountReserve = 2 * BASE_RESERVE_XLM; // 1.0 XLM
   const subentryReserve = subentries * BASE_RESERVE_XLM; // subentries * 0.5 XLM
-  const totalReserve = baseAccountReserve + subentryReserve;
+  const totalReserve = entriesKept(account) * BASE_RESERVE_XLM;
+  const forOthers = totalReserve - baseAccountReserve - subentryReserve;
   const spendable = spendableNativeXlm(account);
 
   let reason = '';
@@ -127,6 +133,8 @@ export function calculateAccountReserve(account: HorizonAccountLike): AccountRes
   } else {
     reason = `${totalReserve.toFixed(1)} XLM locked: 1.0 XLM account base reserve + ${subentryReserve.toFixed(1)} XLM for ${subentries} trustlines/subentries (locked, not spent — released if removed).`;
   }
+  if (forOthers > 0) reason += ` ${forOthers.toFixed(1)} XLM of the ${totalReserve.toFixed(1)} is kept for others.`;
+  if (forOthers < 0) reason = `${totalReserve.toFixed(1)} XLM locked. Others keep ${(-forOthers).toFixed(1)} XLM more for this account.`;
 
   return {
     totalBalance: Number.isFinite(totalBalance) ? totalBalance : 0,

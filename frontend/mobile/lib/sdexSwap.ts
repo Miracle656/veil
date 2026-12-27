@@ -12,9 +12,10 @@ import { Asset, Horizon, Keypair, Operation, TransactionBuilder } from '@stellar
 
 import { getNetwork } from './network';
 import { inclusionFee } from './fees';
-import { classicAsset, pathPaysOut, sameSwapAsset, type PathRecordAssets, type SwapAsset } from './swapAssets';
+import { classicAsset, noRouteMessage, pathPaysOut, sameSwapAsset, type PathRecordAssets, type SwapAsset } from './swapAssets';
 import { assertFeePayerCanCoverFee } from './feePayerCheck';
 import type { PlatformFee } from './platformFee';
+import { PriceMoved } from './priceMoved';
 import { spendableNativeXlm } from './reserves';
 import { canAffordSdexSwapFee } from './sdexSwapFeeAttach';
 import { applyTxDeadline } from '../shared/lib/txValidity';
@@ -90,11 +91,9 @@ export async function sdexSwap(params: {
 
   const paths = await server.strictSendPaths(src, params.amountIn, [dst]).call();
   const best = bestPathTo(paths.records, params.to);
-  if (!best) throw new Error('No DEX path for this pair — there is no liquidity bridging it.');
+  if (!best) throw new Error(`${noRouteMessage(params.from, params.to, network.name)} Nothing was sent.`);
 
-  if (params.least && Number(best.destination_amount) < Number(params.least)) {
-    throw new Error('The price has moved since this was shown, so nothing was sent. Look at the new price, then try again.');
-  }
+  if (params.least && Number(best.destination_amount) < Number(params.least)) throw new PriceMoved();
   const destMin = params.least ?? (Number(best.destination_amount) * (1 - params.slippageBps / 10_000)).toFixed(7);
   const path = (best.path ?? []).map(hopToAsset);
 

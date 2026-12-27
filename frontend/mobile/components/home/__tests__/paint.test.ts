@@ -3,8 +3,8 @@ import 'react-native-gesture-handler/jestSetup';
 import type { Measures } from '../../kit';
 import { amount, barColours, figureWidth, paintAt, placesOf, REACH, rising, T_BASIC, T_DEFI, timeAt } from '../paint';
 
-const phone: Measures = { width: 412, height: 915, top: 48, bottom: 24, threeButtons: false, small: false, narrow: false, text: 1, large: false };
-const small: Measures = { width: 360, height: 740, top: 36, bottom: 48, threeButtons: true, small: true, narrow: true, text: 1.3, large: true };
+const phone: Measures = { width: 412, height: 915, top: 48, bottom: 24, threeButtons: false, small: false, narrow: false, text: 1, large: false, between: 843, roomy: true };
+const small: Measures = { width: 360, height: 740, top: 36, bottom: 48, threeButtons: true, small: true, narrow: true, text: 1.3, large: true, between: 641, roomy: false };
 const figure = { text: '9,985', unit: 'XLM' };
 
 describe('the places', () => {

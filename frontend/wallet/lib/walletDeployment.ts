@@ -194,6 +194,8 @@ const FAILED_ON_LEDGER = 'Transaction failed with status: FAILED'
 
 export const SETUP_FAILED_MESSAGE = 'Your wallet could not be set up just now. Try again.'
 
+const NETWORK_BUSY_MESSAGE = 'Stellar is very busy just now, so your wallet is not set up yet. Try again in a moment.'
+
 /** Resolves once the wallet that was just set up can be read, with Veil's settings. */
 async function waitUntilUsable(address: string): Promise<void> {
   for (let read = 0; read < SETUP_READS; read++) {
@@ -258,7 +260,9 @@ export async function ensureWalletDeployed(
     if (!ALREADY_THERE.test(message)) {
       // It may have been set up meanwhile, such as from another tab.
       if (mainnet && (await getUsableDeployment(address)) === 'deployed') return
-      if (/insufficient|underfunded|balance|txInsufficientFee/i.test(message)) {
+      // Its offer was too low for this moment. More XLM would not change that.
+      if (/txInsufficientFee/.test(message)) throw new Error(NETWORK_BUSY_MESSAGE)
+      if (/insufficient|underfunded|balance/i.test(message)) {
         throw new WalletNotActivatedError(feePayer.publicKey())
       }
       throw err

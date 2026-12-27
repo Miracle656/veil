@@ -61,8 +61,7 @@ it('lent before: XLM in a pool is found and comes out', async () => {
     } catch (error) {
       refusal = (error as Error).message;
     }
-    // Testnet's fees are bid high on purpose: that alone may be said against it.
-    expect(refusal).toMatch(/^$|^The network fee asked for/);
+    expect(refusal).toBe('');
     const out = await takeOutLentBefore(lent[0], () => {});
     said('Taken out', out);
     expect(out.is).toBe('sent');

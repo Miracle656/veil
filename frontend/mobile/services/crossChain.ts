@@ -152,10 +152,7 @@ export function findSent(domain: number, account: string, stop?: AbortSignal): P
 export async function turnUsdcOn(told: Told): Promise<Ended> {
   const { name } = await ready();
   const account = await spendingAccount();
-  return act({ network: name, account: account ?? '' }, told, async () => {
-    await requirePasskey();
-    return { hash: await enableUsdc(), value: undefined };
-  });
+  return act({ network: name, account: account ?? '' }, told, async () => ({ hash: await enableUsdc(requirePasskey), value: undefined }));
 }
 
 /** How bringing one in stands. */

@@ -31,8 +31,10 @@ import { buildSignAuthEntry, getFeePayerKeypair } from '@/lib/passkeySigner'
 import { foreignPlatformOrigin, formatUsdc, topUpWalletUsdc } from '@/lib/namesPurchase'
 import {
   type BuyerState,
+  type Payer,
   buyFigure,
   buyFigureAsFeePayer,
+  choosePurchase,
   masqueradeContractId,
   masqueradeErrorMessage,
   readBuyerState,
@@ -61,7 +63,7 @@ function VeilIansPage() {
   const [soldReadFailed, setSoldReadFailed] = useState(false)
   /** Bought in this session — shown as yours before the chain is re-read. */
   const [owned, setOwned] = useState<number[]>([])
-  const [buyer, setBuyer] = useState<BuyerState | null>(null)
+  const [accounts, setAccounts] = useState<BuyerState | null>(null)
   const [lockedOrigin, setLockedOrigin] = useState<string | null>(null)
 
   const [filter, setFilter] = useState<Filter>('all')
@@ -69,7 +71,7 @@ function VeilIansPage() {
   const [openId, setOpenId] = useState<number | null>(null)
   const [step, setStep] = useState<Step>('review')
   const [buyError, setBuyError] = useState<string | null>(null)
-  const [boughtHash, setBoughtHash] = useState<string | null>(null)
+  const [bought, setBought] = useState<{ hash: string; payer: Payer } | null>(null)
 
   const gridRef = useRef<HTMLElement | null>(null)
   const collectionId = useMemo(() => masqueradeContractId(), [])
@@ -96,11 +98,8 @@ function VeilIansPage() {
     } catch {
       feePayer = null
     }
-    // A platform-locked wallet buys with its fee-payer, so the gate and the
-    // balance that matter are the fee-payer's.
-    const buying = lockedOrigin && feePayer ? feePayer : walletAddress
-    setBuyer(await readBuyerState(buying, feePayer ?? buying))
-  }, [walletAddress, collectionId, lockedOrigin])
+    setAccounts(await readBuyerState(walletAddress, feePayer))
+  }, [walletAddress, collectionId])
 
   useEffect(() => {
     void refreshSold()
@@ -138,16 +137,25 @@ function VeilIansPage() {
     return sort === 'number' ? list : [...list].sort((a, b) => a.id - b.id)
   }, [filter, sort, shelfOf])
 
+  // The account that the Veil name is on. It pays, and keeps the piece.
+  const buyer = useMemo(
+    () => accounts && choosePurchase(accounts, !lockedOrigin),
+    [accounts, lockedOrigin],
+  )
+  const fromSpending = buyer?.payer === 'spending'
+  /** The name is on a wallet that only the app can sign for. */
+  const onlyInApp = lockedOrigin !== null && buyer?.payer === 'wallet'
   const price = buyer ? formatUsdc(buyer.priceStroops) : '5'
   const chosen = openId === null ? null : FIGURES[openId - 1]
   const chosenShelf = openId === null ? null : shelfOf(openId)
 
-  const needsTopUp = buyer !== null && !lockedOrigin && buyer.topUpStroops > 0n && !buyer.short
+  const needsTopUp = buyer !== null && !onlyInApp && buyer.topUpStroops > 0n && !buyer.short
   const canBuy =
     Boolean(walletAddress) &&
     Boolean(collectionId) &&
     chosenShelf === 'available' &&
     buyer?.hasName === true &&
+    !onlyInApp &&
     !buyer.short &&
     step === 'review'
 
@@ -155,7 +163,7 @@ function VeilIansPage() {
     setOpenId(id)
     setStep('review')
     setBuyError(null)
-    setBoughtHash(null)
+    setBought(null)
   }
 
   const close = () => {
@@ -164,18 +172,19 @@ function VeilIansPage() {
   }
 
   const handleBuy = async () => {
-    if (!walletAddress || openId === null) return
+    if (!walletAddress || openId === null || !buyer) return
     setBuyError(null)
-    setStep('signing')
+    // The spending account signs for itself: no passkey is asked for.
+    setStep(fromSpending ? 'working' : 'signing')
     try {
       let hash: string
-      if (lockedOrigin) {
+      if (fromSpending) {
         hash = await buyFigureAsFeePayer({
           feePayerKeypair: getFeePayerKeypair(),
           tokenId: openId,
         })
       } else {
-        if (needsTopUp && buyer && buyer.topUpStroops > 0n) {
+        if (needsTopUp) {
           await topUpWalletUsdc({
             walletAddress,
             feePayerKeypair: getFeePayerKeypair(),
@@ -191,7 +200,7 @@ function VeilIansPage() {
           signAuthEntry: buildSignAuthEntry(),
         })
       }
-      setBoughtHash(hash)
+      setBought({ hash, payer: buyer.payer })
       setOwned((prev) => (prev.includes(openId) ? prev : [...prev, openId]))
       setStep('done')
       await Promise.all([refreshSold(), refreshBuyer()])
@@ -361,8 +370,10 @@ function VeilIansPage() {
         )}
         {lockedOrigin && (
           <Notice>
-            This wallet was set up by the Veil app on your phone, so this website cannot buy with it. Your
-            spending account buys the piece instead, and holds it.
+            This wallet was set up by the Veil app on your phone, so this website cannot buy with it.{' '}
+            {onlyInApp
+              ? 'Your Veil name is on this wallet, so buy the piece in the app.'
+              : 'Your spending account buys the piece instead, and holds it.'}
           </Notice>
         )}
       </section>
@@ -557,7 +568,9 @@ function VeilIansPage() {
               {step === 'done' ? (
                 <div className="flex flex-col gap-3">
                   <p className="text-[15px] text-fg">
-                    It is now in your Veil wallet, next to your money.
+                    {bought?.payer === 'spending'
+                      ? 'It is now in your spending account, beside your Veil name.'
+                      : 'It is now in your Veil wallet, next to your money.'}
                   </p>
                   <Link
                     href="/nfts"
@@ -578,7 +591,7 @@ function VeilIansPage() {
                   <p className="text-[15px] font-medium">
                     {step === 'signing'
                       ? 'Use your fingerprint, face or screen lock to sign.'
-                      : `Adding Veil-ian #${pad(chosen.id)} to your wallet`}
+                      : `Adding Veil-ian #${pad(chosen.id)} to your ${fromSpending ? 'spending account' : 'wallet'}`}
                   </p>
                   <p className="text-[13px] text-muted">
                     {step === 'signing'
@@ -593,13 +606,18 @@ function VeilIansPage() {
                       {formatUsdc(buyer!.topUpStroops)} USDC will move into your wallet first.
                     </p>
                   )}
+                  {fromSpending && buyer.hasName && (
+                    <p className="text-[13px] text-muted">
+                      Your Veil name is on your spending account. So that account pays the {price} USDC
+                      and keeps the piece.
+                    </p>
+                  )}
                   {buyer?.short && (
                     <p className="text-[13px] text-[#FF8A8A]">
-                      Not enough USDC —{' '}
+                      {fromSpending ? 'There is not enough USDC in your spending account.' : 'There is not enough USDC.'}{' '}
                       <Link href="/buy" className="text-accent underline-offset-4 hover:underline">
-                        add money
+                        Add money
                       </Link>
-                      .
                     </p>
                   )}
                   <SlideToBuy
@@ -616,8 +634,8 @@ function VeilIansPage() {
               )}
 
               {buyError && <p className="text-[13px] text-[#FF8A8A]">{buyError}</p>}
-              {boughtHash && step !== 'done' && (
-                <p className="font-mono text-[11px] text-muted">{boughtHash}</p>
+              {bought && step !== 'done' && (
+                <p className="font-mono text-[11px] text-muted">{bought.hash}</p>
               )}
             </div>
           </div>

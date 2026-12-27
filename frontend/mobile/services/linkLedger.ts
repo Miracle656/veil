@@ -55,9 +55,9 @@ const refusedFor = (error: unknown): string | undefined =>
 /**
  * Sends what `build` gives for a bid and a last moment, by the network's clock. When
  * Stellar asks for more, it is built once more with twice what it takes now, up to what
- * a link can bear. `onSending` hears each one just before it is sent.
+ * a link can bear, or up to `highest`. `onSending` hears each one just before it is sent.
  */
-export async function sendLink(network: VeilNetworkName, build: (fee: string, until: number) => Transaction, onSending?: (tx: Transaction, until: number) => void): Promise<string> {
+export async function sendLink(network: VeilNetworkName, build: (fee: string, until: number) => Transaction, onSending?: (tx: Transaction, until: number) => void, highest = HIGHEST_BID): Promise<string> {
   const server = new Horizon.Server(NETWORKS[network].horizonUrl);
   // Who is paid is the person's own account, or the link's: neither asks for a memo.
   const plain = { checkMemoRequired: async () => {}, submitTransaction: server.submitTransaction.bind(server) };
@@ -72,10 +72,11 @@ export async function sendLink(network: VeilNetworkName, build: (fee: string, un
   } catch (error) {
     if (refusedFor(error) !== 'tx_insufficient_fee') throw error;
   }
+  if (highest <= Number(bid)) throw new Error(BUSY);
   const { body } = await askHorizon(network, '/fee_stats');
   const taken = Number((body?.fee_charged as { p99?: string } | undefined)?.p99 ?? 0);
   try {
-    return await send(String(Math.min(HIGHEST_BID, Math.max(taken * 2, Number(bid) * 2))));
+    return await send(String(Math.min(highest, Math.max(taken * 2, Number(bid) * 2))));
   } catch (error) {
     throw refusedFor(error) === 'tx_insufficient_fee' || error instanceof CannotTake ? new Error(BUSY) : error;
   }

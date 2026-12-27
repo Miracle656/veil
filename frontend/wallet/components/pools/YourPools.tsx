@@ -1,14 +1,15 @@
 /**
  * What somebody has in the pools (app/pools), first on the page when they have
  * any: what each would give back now, its worth, and their share of it. One
- * that could not be read says so. It is never shown as nothing.
+ * that could not be read just now is as it was before, with the time of that,
+ * and one that never was says so. It is never shown as nothing.
  */
-import { explorer } from '@/components/defi/screen'
+import { clock, explorer } from '@/components/defi/screen'
 import { formatFiat, type CurrencyCode } from '@/lib/currency'
-import { shortPoolId, type PoolFetchResult } from '@/lib/lpPositions'
+import { shortPoolId } from '@/lib/lpPositions'
 import type { PoolAccount } from '@/lib/pools/account'
 import { showAmount, showShare, takeOutOutcome } from '@/lib/pools/amounts'
-import { pairName, unverifiedIn, usdOf, type Pool, type Prices } from '@/lib/pools/list'
+import { pairName, unverifiedIn, usdOf, type Pool, type PoolsRead, type Prices } from '@/lib/pools/list'
 
 import { PoolCoins } from './PoolCoins'
 
@@ -36,7 +37,7 @@ export function YourPools({
 }: {
   account: PoolAccount
   pools: readonly Pool[]
-  answers: Readonly<Record<string, PoolFetchResult>>
+  answers: PoolsRead['answers']
   prices: Prices
   currency: { code: CurrencyCode; rate: number }
   disabled: boolean
@@ -52,6 +53,7 @@ export function YourPools({
     <section aria-label="Yours" data-area="yours" className="veil-pool-mine">
       {read.map(({ id, shares, pool }) => {
         const out = takeOutOutcome(pool, shares)
+        const { at, old } = answers[id]
         return (
           <article key={id}>
             <PoolCoins pool={pool} size={72} />
@@ -62,6 +64,11 @@ export function YourPools({
                 {showAmount(out.a)} {pool.a.token.name} and {showAmount(out.b)} {pool.b.token.name} if you took it out now.{' '}
                 {showShare(Number(shares) / Number(pool.totalShares))} of the pool.
               </p>
+              {old && at !== undefined && (
+                <p className="veil-error" role="alert">
+                  This pool did not answer just now. What is shown is from {clock(at)}.
+                </p>
+              )}
               <div className="veil-pool-mine__go">
                 <button type="button" disabled={disabled} onClick={() => onOpen(id, 'out')} aria-label={`Take out of ${pairName(pool)}`} className="veil-chip">
                   Take out

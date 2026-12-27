@@ -53,6 +53,7 @@ import { Keypair, StrKey } from '@stellar/stellar-sdk';
 import * as LocalAuthentication from 'expo-local-authentication';
 
 import { whilePhoneAsks } from './cover';
+import { askPhone } from './startLock';
 import { getSignerSecret, getWalletAddress } from './walletStore';
 
 // ── Wallet kind ─────────────────────────────────────────────────────────────────
@@ -181,6 +182,7 @@ export type DeviceAuthenticator = {
     cancelLabel: string;
     disableDeviceFallback: boolean;
   }) => Promise<{ success: boolean; error?: string }>;
+  cancelAuthenticate?: () => Promise<unknown>;
 };
 
 export type UnlockOptions = {
@@ -213,14 +215,15 @@ export async function requireDeviceUnlock(options: UnlockOptions): Promise<Unloc
   if (level === auth.SecurityLevel.NONE) return 'not-protected';
 
   try {
-    const result = await whilePhoneAsks(() => auth.authenticateAsync({
+    const ask = () => auth.authenticateAsync({
       promptMessage: options.promptMessage,
       cancelLabel: 'Cancel',
       // A PIN/passcode fallback has to stay available — a phone whose sensor
       // stopped recognising its owner is still the owner's phone, and locking
       // someone out of their own key is not safety.
       disableDeviceFallback: false,
-    }));
+    });
+    const result = await whilePhoneAsks(() => askPhone(ask, async () => auth.cancelAuthenticate?.()));
     if (result.success) return 'unlocked';
     // `error` is a platform string; user cancellation is the one case worth
     // naming, because "cancelled" and "denied" read very differently.

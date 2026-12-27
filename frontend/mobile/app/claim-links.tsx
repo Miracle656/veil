@@ -6,8 +6,9 @@ import { Block, Button, Figure, Hairline, Head, LedgerLink, Note, Reading, Scree
 import { ShowLink } from '../components/money/ShowLink';
 import { sum, when } from '../components/money/words';
 import type { Doing, Ended } from '../services/act';
-import { getReady, readLinks, showLink, showOld, takeBack, takeOldBack, TAKEN_FIRST, type CameBack, type LinkRow, type LinksNow, type MadeLink, type OldLinkRow } from '../services/moneyLink';
+import { getReady, readLinks, showLink, showOld, takeBack, TAKEN_FIRST, type CameBack, type LinkRow, type LinksNow, type MadeLink, type OldLinkRow } from '../services/moneyLink';
 import { OnNetwork } from '../services/OnNetwork';
+import { takeOldBack } from '../services/takeLink';
 import { useDoing } from '../services/useDoing';
 import { useRead } from '../services/useRead';
 
@@ -34,11 +35,17 @@ const WORDS: Record<LinkRow['is'], string> = {
   back: 'You took it back',
   taken: 'Somebody took it',
 };
-const oldWords = (row: OldLinkRow) =>
-  row.is === 'over' ? 'Nobody took it' : row.is === 'ready' ? `An older link, ready for anybody. It can come back to you from ${day(row.until)}.` : `An older link. It can come back to you from ${day(row.until)}. For somebody with no wallet yet it needs 3.5 XLM first, and whoever takes the link keeps that.`;
+/** Only the link itself moves the XLM that got it ready, and this phone does not have the link. */
+const outOfReach = (row: OldLinkRow) => row.is === 'over' && row.xlm > 0n && !row.unshared;
+function oldWords(row: OldLinkRow): string {
+  if (row.is === 'over') return outOfReach(row) ? `Nobody took it. Open the link yourself, and all of it comes back, with the ${sum(row.xlm, 'XLM')} that got it ready.` : 'Nobody took it';
+  const back = `To have it back before ${day(row.until)}, open the link yourself.`;
+  return row.is === 'ready' ? `An older link, ready for anybody. ${back}` : `An older link. ${back} For somebody with no wallet yet it needs 3.5 XLM first, and whoever takes the link keeps that.`;
+}
 
 /** "5 USDC and 3.5 XLM are back." */
-const backWords = ({ coin, amount, xlm }: CameBack) => (xlm > 0n ? `${sum(amount, coin)} and ${sum(xlm, 'XLM')} are back.` : `${sum(amount, coin)} ${amount === 10_000_000n ? 'is' : 'are'} back.`);
+const backWords = ({ coin, amount, xlm, left = 0n }: CameBack) =>
+  (xlm > 0n ? `${sum(amount, coin)} and ${sum(xlm, 'XLM')} are back.` : `${sum(amount, coin)} ${amount === 10_000_000n ? 'is' : 'are'} back.`) + (left > 0n ? ` ${sum(left, 'XLM')} is still in the link. Open the link yourself to have that too.` : '');
 
 function Links() {
   const router = useRouter();
@@ -141,7 +148,7 @@ function Links() {
                 <View style={styles.across}>
                   {row.unshared && row.is !== 'over' ? button(show, 'Show the link', 'One moment', () => void run(show, () => showOld(ticket, row, told), setShown), { spoken: `Show the link of ${what}` }) : null}
                   {row.is === 'waiting' ? button(ready, 'Get it ready', 'Getting it ready', () => void run(ready, () => getReady(ticket, row, told), () => setDone('Anybody with the link can take it now, with or without a wallet.')), { spoken: `Get the link of ${what} ready` }) : null}
-                  {row.is === 'over' ? button(back, 'Take it back', 'Taking it back', () => void run(back, () => takeOldBack(ticket, row, told), (value: CameBack) => setDone(backWords(value))), { spoken: `Take back ${what}` }) : null}
+                  {row.is === 'over' ? button(back, outOfReach(row) ? `Take back only ${what}` : 'Take it back', 'Taking it back', () => void run(back, () => takeOldBack(ticket, row, told), (value: CameBack) => setDone(backWords(value))), { outline: outOfReach(row), spoken: outOfReach(row) ? `Take back only ${what}` : `Take back ${what}` }) : null}
                 </View>
               </One>
             );

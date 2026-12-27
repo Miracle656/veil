@@ -400,12 +400,13 @@ describe('LP position recognition and valuation', () => {
     ])
   })
 
-  it('fetchHorizonLiquidityPool distinguishes ok, 404 not_found, 5xx error, timeout, and network failure', async () => {
+  it('fetchHorizonLiquidityPool distinguishes ok, 404 not_found, 429 too many, 5xx error, timeout, and network failure', async () => {
     const okFetch = jest.fn(async (_url: string, init?: RequestInit) => {
       expect(init?.signal).toBeDefined()
       return { ok: true, status: 200, json: async () => XLM_USDC_RECORD }
     }) as unknown as typeof fetch
     const notFoundFetch = jest.fn(async () => ({ ok: false, status: 404 })) as unknown as typeof fetch
+    const tooManyFetch = jest.fn(async () => ({ ok: false, status: 429 })) as unknown as typeof fetch
     const serverErrFetch = jest.fn(async () => ({ ok: false, status: 503 })) as unknown as typeof fetch
     const failingFetch = jest.fn(async () => { throw new Error('offline') }) as unknown as typeof fetch
     const hangingFetch = jest.fn((_url: string, init?: RequestInit) =>
@@ -421,6 +422,10 @@ describe('LP position recognition and valuation', () => {
     expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_UNKNOWN, notFoundFetch)).toEqual({
       status: 'not_found',
     })
+    expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_LOAD_FAILED, tooManyFetch)).toEqual({
+      status: 'error',
+      busy: true,
+    })
     expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_LOAD_FAILED, serverErrFetch)).toEqual({
       status: 'error',
     })
@@ -430,6 +435,11 @@ describe('LP position recognition and valuation', () => {
     expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_LOAD_FAILED, hangingFetch, 20)).toEqual({
       status: 'error',
     })
+  })
+
+  it('fetchHorizonLiquidityPool takes a record that names another pool for no answer', async () => {
+    const other = jest.fn(async () => ({ ok: true, status: 200, json: async () => XLM_AQUA_RECORD })) as unknown as typeof fetch
+    expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_XLM_USDC, other)).toEqual({ status: 'error' })
   })
 
   it('collectLpPriceTargets deduplicates verified underlying assets across positions', () => {

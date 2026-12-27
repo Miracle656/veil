@@ -108,6 +108,15 @@ function NamePill({ name, layer }: { name: string; layer: 0 | 1 | 2 }) {
   )
 }
 
+/** Null when this browser has no key of a spending account. */
+function spendingAddress(): string | null {
+  try {
+    return getFeePayerKeypair().publicKey()
+  } catch {
+    return null
+  }
+}
+
 export default function NamesPage() {
   useInactivityLock()
   const { deploy } = useInvisibleWallet(walletConfig)
@@ -157,19 +166,14 @@ export default function NamesPage() {
       // the buyer's USDC at once, and simulation never prompts for a passkey.
       // Without one, fall back to the indexer — there is no buyer to simulate.
       const lookup = walletAddress
-        ? checkNameAvailability(walletAddress, name, years).then(async (chain) => {
+        ? checkNameAvailability(walletAddress, name, years, spendingAddress()).then(async (chain) => {
             if (seq === latestLookup.current) setChainState(chain)
             if (chain === 'insufficient_funds') {
               // The contract cannot pay. That does not mean the user cannot:
               // USDC bought or swapped lands on the fee-payer, and the
               // dashboard has been showing them that balance all along. Look
               // at both before telling anybody they are short.
-              let feePayer: string | null = null
-              try {
-                feePayer = getFeePayerKeypair().publicKey()
-              } catch {
-                feePayer = null
-              }
+              const feePayer = spendingAddress()
               const plan = feePayer
                 ? await planFunding(walletAddress, feePayer, name, years)
                 : null

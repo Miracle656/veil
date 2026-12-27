@@ -8,7 +8,8 @@
  */
 import { Asset, Operation, StrKey, TransactionBuilder, Account } from '@stellar/stellar-sdk';
 
-import { LEAST_IN_LINK, MOST_IN_LINK, MOST_NOTE, OLD_LINK_START, keptFor, nextSequence, noteProblem, startOf, stepsToMake } from '../lib/moneyLinkRules';
+import { FeePayerShort, inXlm } from '../lib/feePayerCheck';
+import { HIGHEST_BID, LEAST_IN_LINK, MOST_IN_LINK, MOST_NOTE, OLD_LINK_START, keptFor, keyInLink, nextSequence, noteProblem, startOf, stepsToMake } from '../lib/moneyLinkRules';
 import { linkCode, linkKey } from '../lib/signer';
 import { SecureKey, deleteSecureItem, readSecureItem } from '../lib/storage';
 import { amountUnits, contentOf, linkKey as linkKeyOf, linkUrl, makeTx, sequenceOf, signLink, takeTx, type LinkAccount } from '../shared/lib/moneyLink';
@@ -185,8 +186,9 @@ export function makeLink(order: LinkOrder, told: Told<MadeLink>): Promise<Ended<
     const { code, link } = make(bidOn(network), 0);
     const address = link.publicKey();
     try {
+      // With real money it costs no more than the screen said. Test money has no price.
       const hash = await sendLink(network, (fee, until) => make(fee, until).tx, (tx, until) =>
-        keep(network, account, { number: nextSequence(now.sequence), address, coin, amount: String(amount), start: String(cost.start), note, at: Date.now(), is: 'sent', hash: tx.hash().toString('hex'), until }));
+        keep(network, account, { number: nextSequence(now.sequence), address, coin, amount: String(amount), start: String(cost.start), note, at: Date.now(), is: 'sent', hash: tx.hash().toString('hex'), until }), network === 'mainnet' ? Number(bidOn(network)) : HIGHEST_BID);
       change(network, account, address, { is: 'open' });
       return { hash, value: { network, url: linkUrl(code, network, note), note, address, coin, amount } };
     } catch (error) {
@@ -222,6 +224,8 @@ export interface OldLinkRow {
   until: number;
   /** `waiting`: somebody with a wallet can take it. `ready`: anybody can. `over`: it can come back. */
   is: 'waiting' | 'ready' | 'over';
+  /** XLM that was put in to get it ready. It is on the account of the link's key, so only the link itself moves it. */
+  xlm: bigint;
   /** The link itself waits on this phone, because it was never shared. */
   unshared: boolean;
 }
@@ -245,7 +249,7 @@ async function openLinks(network: VeilNetworkName, account: string): Promise<{ n
   }
 }
 
-type Predicate = { abs_before_epoch?: string; abs_before?: string; not?: Predicate; and?: Predicate[]; or?: Predicate[] };
+type Predicate = { unconditional?: boolean; abs_before_epoch?: string; abs_before?: string; not?: Predicate; and?: Predicate[]; or?: Predicate[] };
 const momentIn = (predicate: Predicate | undefined): number | null => {
   if (!predicate) return null;
   if (predicate.abs_before_epoch) return Number(predicate.abs_before_epoch);
@@ -263,14 +267,14 @@ export interface OldRecord {
   claimants: { destination: string; predicate?: Predicate }[];
 }
 const assetIn = (text: string): Asset => (text === 'native' ? Asset.native() : new Asset(...(text.split(':') as [string, string])));
-/** What an older link holds, for whom, and until when. Null for a balance that is not one. */
-export function oldLinkIn(record: OldRecord, sender?: string): { asset: Asset; amount: bigint; claimant: string; sender: string; until: number } | null {
+/** What an older link holds, for whom, and until when. Null for a balance that is not one. `keyUntil`: how long the link's key can claim it, or null for ever. */
+export function oldLinkIn(record: OldRecord, sender?: string): { asset: Asset; amount: bigint; claimant: string; sender: string; until: number; keyUntil: number | null } | null {
   if (record.claimants?.length !== 2) return null;
   const back = record.claimants.find(({ destination, predicate }) => !!predicate?.not && (!sender || destination === sender));
   const other = record.claimants.find((one) => one !== back);
   const until = momentIn(back?.predicate);
   if (!back || !other || !until || other.predicate?.not || !StrKey.isValidEd25519PublicKey(other.destination)) return null;
-  return { asset: assetIn(record.asset), amount: amountUnits(record.amount), claimant: other.destination, sender: back.destination, until };
+  return { asset: assetIn(record.asset), amount: amountUnits(record.amount), claimant: other.destination, sender: back.destination, until, keyUntil: momentIn(other.predicate) };
 }
 
 const unsharedKey = (network: VeilNetworkName) => `${SecureKey.sentLink}${network === 'mainnet' ? '_mainnet' : ''}`;
@@ -283,6 +287,18 @@ async function unsharedLink(network: VeilNetworkName): Promise<{ id: string; url
     return null;
   }
 }
+/** The same link as taking one needs it, with its key. In memory only. */
+export async function unsharedRef(network: VeilNetworkName, id: string): Promise<{ network: VeilNetworkName; secret: string; balanceId: string } | null> {
+  const link = await unsharedLink(network);
+  const secret = link?.id === id ? secretIn(link.url) : null;
+  return secret ? { network, secret, balanceId: id } : null;
+}
+const secretIn = (url: string): string | null => /[#&]s=(S[A-Z2-7]{55})(?:&|$)/.exec(url)?.[1] ?? null;
+/** The key of a link whose money is gone is thrown away, unless XLM is still on its account: nothing else moves that. */
+async function forgetUnshared(network: VeilNetworkName, url: string): Promise<void> {
+  const key = keyInLink(secretIn(url));
+  if (!key || !(await accountNow(network, key.publicKey()))) await deleteSecureItem(unsharedKey(network));
+}
 
 async function oldLinks(network: VeilNetworkName, account: string): Promise<OldLinkRow[]> {
   const [all, unshared] = await Promise.all([askList<OldRecord>(network, `/claimable_balances?sponsor=${account}&limit=200`), unsharedLink(network)]);
@@ -290,11 +306,17 @@ async function oldLinks(network: VeilNetworkName, account: string): Promise<OldL
     const link = oldLinkIn(record, account);
     if (!link || !knownCoin(link.asset, network)) return null;
     const over = Date.now() / 1000 >= link.until;
-    const open = over ? null : await accountNow(network, link.claimant);
-    return { id: record.id, coin: link.asset.isNative() ? 'XLM' : 'USDC', amount: link.amount, claimant: link.claimant, until: link.until, is: over ? 'over' : open ? 'ready' : 'waiting', unshared: unshared?.id === record.id };
+    const open = await accountNow(network, link.claimant);
+    return { id: record.id, coin: link.asset.isNative() ? 'XLM' : 'USDC', amount: link.amount, claimant: link.claimant, until: link.until, is: over ? 'over' : open ? 'ready' : 'waiting', xlm: open ? contentOf(open).xlm : 0n, unshared: unshared?.id === record.id };
   }));
-  if (unshared && !all.some(({ id }) => id === unshared.id)) void deleteSecureItem(unsharedKey(network)).catch(() => undefined);
+  if (unshared && !all.some(({ id }) => id === unshared.id)) void forgetUnshared(network, unshared.url).catch(() => undefined);
   return rows.filter((row) => row !== null);
+}
+
+/** Whether money waits in a link that only `account` can take back. */
+export async function linksWait(network: VeilNetworkName, account: string): Promise<boolean> {
+  const [open, old] = await Promise.all([openLinks(network, account), askList<OldRecord>(network, `/claimable_balances?sponsor=${account}&limit=200`)]);
+  return open.length > 0 || old.some((record) => oldLinkIn(record, account) !== null);
 }
 
 /** Every link of this wallet: the open ones from the ledger, the others from this phone's list. Null without a wallet. */
@@ -365,6 +387,8 @@ export interface CameBack {
   amount: bigint;
   /** XLM beside USDC. */
   xlm: bigint;
+  /** XLM that stays in an older link, because only the link itself moves it. */
+  left?: bigint;
 }
 export const TAKEN_FIRST = 'Somebody took it just before you.';
 
@@ -412,14 +436,15 @@ const balanceNow = async (network: VeilNetworkName, account: string, id: string)
   if (!link) throw new Error('This link is empty now. Somebody took it, or you took it back.');
   return link;
 };
-/** One transaction of the spending account itself. */
-async function sendOwn(ticket: Ticket, needs: bigint, opsOf: (mine: LinkAccount) => ReturnType<typeof Operation.payment>[]): Promise<string> {
+/** One transaction of the spending account itself. `needs`: the XLM that goes out or is kept aside with it, besides the fee. */
+async function sendOwn(ticket: Ticket, planOf: (mine: LinkAccount) => { needs: bigint; ops: ReturnType<typeof Operation.payment>[] }): Promise<string> {
   const { network, account } = ticket;
   const mine = await accountNow(network, account);
   if (!mine) throw new Error('Your spending account is not open yet. Put some XLM into it first.');
-  const ops = opsOf(mine);
+  const { needs, ops } = planOf(mine);
   const all = needs + BigInt(bidOn(network)) * BigInt(ops.length);
-  if (freeXlm(mine as unknown as HorizonAccount) < all) throw new Error(`Your spending account needs ${grouped(all)} XLM to spare for this. Nothing was sent.`);
+  const free = freeXlm(mine as unknown as HorizonAccount);
+  if (free < all) throw new FeePayerShort(account, inXlm(free), inXlm(all));
   await requirePasskey();
   return sendLink(network, (fee, until) => {
     const builder = new TransactionBuilder(new Account(account, mine.sequence), { fee, networkPassphrase: passphraseOf(network) });
@@ -435,17 +460,18 @@ export function getReady(ticket: Ticket, row: Pick<OldLinkRow, 'id'>, told: Told
   return act({ network: ticket.network, account: ticket.account }, told, async () => {
     const { claimant } = await balanceNow(ticket.network, ticket.account, row.id);
     if (await accountNow(ticket.network, claimant)) throw new Error('This link is ready already.');
-    const hash = await sendOwn(ticket, OLD_LINK_START.new, () => [Operation.createAccount({ destination: claimant, startingBalance: formatUnits(OLD_LINK_START.new) })]);
+    const hash = await sendOwn(ticket, () => ({ needs: OLD_LINK_START.new, ops: [Operation.createAccount({ destination: claimant, startingBalance: formatUnits(OLD_LINK_START.new) })] }));
     return { hash, value: undefined };
   });
 }
 
-/** Takes the money of an older link back, once its time is over. */
-export function takeOldBack(ticket: Ticket, row: Pick<OldLinkRow, 'id'>, told: Told<CameBack>): Promise<Ended<CameBack>> {
+/** Claims the money of an older link back, once its time is over, with the spending key alone. XLM that is in the link stays there. */
+export function claimOldBack(ticket: Ticket, row: Pick<OldLinkRow, 'id' | 'xlm'>, told: Told<CameBack>): Promise<Ended<CameBack>> {
   return act({ network: ticket.network, account: ticket.account }, told, async () => {
     const { asset, amount } = await balanceNow(ticket.network, ticket.account, row.id);
     const has = (mine: LinkAccount) => asset.isNative() || mine.balances.some((line) => line.asset_code === asset.getCode() && line.asset_issuer === asset.getIssuer());
-    const hash = await sendOwn(ticket, 0n, (mine) => [...(has(mine) ? [] : [Operation.changeTrust({ asset })]), Operation.claimClaimableBalance({ balanceId: row.id })]);
-    return { hash, value: { coin: asset.isNative() ? 'XLM' : 'USDC', amount, xlm: 0n } };
+    const claim = Operation.claimClaimableBalance({ balanceId: row.id });
+    const hash = await sendOwn(ticket, (mine) => (has(mine) ? { needs: 0n, ops: [claim] } : { needs: RESERVE, ops: [Operation.changeTrust({ asset }), claim] }));
+    return { hash, value: { coin: asset.isNative() ? 'XLM' : 'USDC', amount, xlm: 0n, left: row.xlm } };
   });
 }

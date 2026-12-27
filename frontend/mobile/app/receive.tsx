@@ -7,7 +7,7 @@ import { LargeCode } from '../components/money/LargeCode';
 import { WHO_PAID, WhoPaid } from '../components/money/WhoPaid';
 import { count } from '../components/money/people';
 import { useDeposits } from '../components/money/useDeposits';
-import { Address, Block, Button, Code, Deck, Head, Reading, Screen, Shape, TextLink, Trouble, Words, sayBriefly, useDeckLink, useMeasures, type DeckHandle, LAYER, useLowest, useInFront } from '../components/kit';
+import { Address, Block, Button, Code, Deck, Head, Note, Reading, Screen, Shape, TextLink, Trouble, Words, sayBriefly, useDeckLink, useMeasures, type DeckHandle, LAYER, useLowest, useInFront } from '../components/kit';
 import { enableUsdc } from '../lib/enableUsdc';
 import { getFeePayerInfo } from '../lib/feePayerSource';
 import { checkReceiveReadiness, type ReceiveReadiness } from '../lib/receiveReadiness';
@@ -163,23 +163,30 @@ function NoSpendingKey() {
 function CanTake({ address }: { address: string }) {
   const [ready, setReady] = useState<ReceiveReadiness | null>(null);
   const [doing, setDoing] = useState(false);
+  const [no, setNo] = useState<string | null>(null);
   const look = useCallback(() => checkReceiveReadiness(address).then(setReady, () => undefined), [address]);
   useEffect(() => void look(), [look]);
   const turnOn = async () => {
     setDoing(true);
+    setNo(null);
     try {
       await enableUsdc();
       sayBriefly('USDC can come in now.');
       await look();
     } catch (error) {
-      sayBriefly(say(error), 5000);
+      setNo(say(error));
     } finally {
       setDoing(false);
     }
   };
   if (ready?.state === 'needs-account') return <Words as="detail">Nothing has come in yet. The first payment opens it, and has to be at least 1 XLM.</Words>;
   if (ready?.state !== 'needs-trustline') return null;
-  return <TextLink label={doing ? 'Turning USDC on' : 'It cannot take USDC yet. Turn it on'} hint="Keeps 0.5 XLM aside while it is on" onPress={doing ? undefined : () => void turnOn()} testID="receive-usdc" />;
+  return (
+    <>
+      <TextLink label={doing ? 'Turning USDC on' : 'It cannot take USDC yet. Turn it on'} hint="Keeps 0.5 XLM aside while it is on" onPress={doing ? undefined : () => void turnOn()} testID="receive-usdc" />
+      {no ? <Note tone="bad" testID="receive-no">{no}</Note> : null}
+    </>
+  );
 }
 
 const styles = StyleSheet.create({

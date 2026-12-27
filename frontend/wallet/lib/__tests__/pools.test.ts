@@ -2,7 +2,7 @@
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { TextDecoder, TextEncoder })
 
-import { Account, Asset, Keypair, Networks, type Operation, type Transaction, type TransactionBuilder } from '@stellar/stellar-sdk'
+import { Account, Asset, getLiquidityPoolId, Keypair, Networks, type LiquidityPoolAsset, type Operation, type Transaction, type TransactionBuilder } from '@stellar/stellar-sdk'
 
 import { fetchPrice } from '../fetchPrice'
 import { AQUA_MAINNET_ISSUER, BLEND_TEST_USDC_ISSUER, EURC_MAINNET_ISSUER, USDC_MAINNET_ISSUER, USDC_TESTNET_ISSUER } from '../assets'
@@ -11,10 +11,11 @@ import { NETWORKS } from '../network'
 import { EMPTY_ACCOUNT, poolAccountOf, type PoolAccount } from '../pools/account'
 import { leastOut, mostIn, pairFor, partOf, priceLimits, priceMoved, putInOutcome, showAmount, showLargeFiat, showShare, takeOutOutcome, withinLimits } from '../pools/amounts'
 import { buildPutIn, buildTakeOut } from '../pools/build'
-import { closedToDeposits, putInProblem, takeOutProblem, toPutIn, xlmForPutIn } from '../pools/checks'
-import { awayFromMarket, listPools, pairName, poolIdOf, poolOf, poolSizeUsd, readPools, unsizedPools, verifiedPoolIds, verifiedTokens, type Pool } from '../pools/list'
+import { closedToDeposits, putInProblem, takeOutProblem, toPutIn, xlmForPutIn, xlmForTakeOut } from '../pools/checks'
+import { awayFromMarket, emptyPoolLines, keepHeld, listPools, pairName, poolIdOf, poolOf, poolSizeUsd, readPools, unsizedPools, verifiedPoolIds, verifiedTokens, worthAsking, type Pool, type PoolsRead } from '../pools/list'
 import { refusal } from '../pools/refused'
 import { forgetSentPoolTx, keepSentPoolTx, poolTxOutcome, sentPoolTx } from '../pools/unconfirmed'
+import recorded from './fixtures/pools-mainnet.json'
 
 jest.mock('../fetchPrice', () => ({ fetchPrice: jest.fn(async () => 1) }))
 
@@ -152,6 +153,62 @@ describe('which pools are read and listed', () => {
     expect([read.answers[xlmUsdc.id].status, read.answers[xlmAqua.id].status]).toEqual(['ok', 'error'])
     globalThis.fetch = real
   })
+  it('asks once more for a pool that did not answer, and never after Horizon says it is asked too often', async () => {
+    const real = globalThis.fetch
+    const asked: string[] = []
+    globalThis.fetch = jest.fn(async (url: string) => {
+      asked.push(url.endsWith(xlmUsdc.id) ? 'XLM and USDC' : 'XLM and AQUA')
+      if (!url.endsWith(xlmUsdc.id)) return { status: 429, ok: false }
+      return asked.length < 3 ? { status: 503, ok: false } : { status: 200, ok: true, json: async () => record(XLM, USDC, '10', '1', '3') }
+    }) as unknown as typeof fetch
+    try {
+      const { answers } = await readPools([xlmUsdc.id, xlmAqua.id], NETWORKS.mainnet)
+      expect([answers[xlmUsdc.id].status, answers[xlmAqua.id].status]).toEqual(['ok', 'error'])
+      expect(asked).toEqual(['XLM and USDC', 'XLM and AQUA', 'XLM and USDC'])
+    } finally {
+      globalThis.fetch = real
+    }
+  })
+})
+
+describe('which pools are read again', () => {
+  const at = Date.UTC(2026, 11, 22, 14, 5)
+  const first: PoolsRead = {
+    answers: {
+      [xlmUsdc.id]: { status: 'ok', at, record: record(XLM, USDC, '6566860', '731832', '1608119') },
+      [xlmEurc.id]: { status: 'ok', at, record: record(XLM, EURC, '3391', '354', '927') },
+      [xlmAqua.id]: { status: 'error', at },
+      [aquaUsdc.id]: { status: 'not_found', at },
+    },
+    prices,
+  }
+  it('are those on the list, those that did not answer and those left out for want of a price', () => {
+    expect(worthAsking(first, 'mainnet')).toEqual([xlmUsdc.id, xlmAqua.id])
+    // Small it is by its price only: without one, nobody knows.
+    expect(worthAsking({ ...first, prices: { [xlmUsdc.b.token.key]: 1 } }, 'mainnet')).toEqual([xlmUsdc.id, xlmEurc.id, xlmAqua.id])
+  })
+  it('stay as they were read before when somebody is in them and they do not answer, with the time of that', () => {
+    const silent: PoolsRead = { answers: { [xlmUsdc.id]: { status: 'error', at: at + 60_000 }, [xlmEurc.id]: { status: 'error', at: at + 60_000 }, [aquaUsdc.id]: { status: 'error', at: at + 60_000 } }, prices: {} }
+    const now = keepHeld(silent, first, [xlmUsdc.id, aquaUsdc.id])
+    expect(now.answers[xlmUsdc.id]).toEqual({ ...first.answers[xlmUsdc.id], old: true })
+    // Nobody here is in the second, and nothing is known of the third.
+    expect([now.answers[xlmEurc.id].status, now.answers[aquaUsdc.id].status]).toEqual(['error', 'error'])
+    // It says the same time however often it does not answer, and what it says itself comes first.
+    expect(keepHeld(silent, now, [xlmUsdc.id]).answers[xlmUsdc.id]).toEqual(now.answers[xlmUsdc.id])
+    expect(keepHeld(first, now, [xlmUsdc.id])).toEqual(first)
+    expect(keepHeld(silent, undefined, [xlmUsdc.id])).toEqual(silent)
+  })
+  it('know when each was read', async () => {
+    const real = globalThis.fetch
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(at)
+    globalThis.fetch = jest.fn(async () => ({ status: 200, ok: true, json: async () => record(XLM, USDC, '10', '1', '3') })) as unknown as typeof fetch
+    try {
+      expect((await readPools([xlmUsdc.id], NETWORKS.mainnet)).answers[xlmUsdc.id].at).toBe(at)
+    } finally {
+      clock.mockRestore()
+      globalThis.fetch = real
+    }
+  })
 })
 
 describe('the amounts', () => {
@@ -199,6 +256,16 @@ describe('the amounts', () => {
     // What went in never comes out as more.
     const most = pairFor(xlmUsdc, 'a', 40n * ONE)
     expect(takeOutOutcome(xlmUsdc, putInOutcome(xlmUsdc, most).shares).a <= most.a).toBe(true)
+  })
+  it('are what the ledger took and gave, to the last unit, in ten real transactions', () => {
+    const units = <T extends Record<string, string>>(of: T) => Object.fromEntries(Object.entries(of).map(([name, text]) => [name, BigInt(text)])) as Record<keyof T, bigint>
+    const holding = (before: { a: string; b: string; shares: string }): Pool => {
+      const { a, b, shares } = units(before)
+      return { ...xlmUsdc, a: { ...xlmUsdc.a, reserve: a }, b: { ...xlmUsdc.b, reserve: b }, totalShares: shares }
+    }
+    expect([recorded.in.length, recorded.out.length]).toEqual([6, 4])
+    for (const { before, most, took } of recorded.in) expect(putInOutcome(holding(before), units(most))).toEqual(units(took))
+    for (const { before, shares, gave } of recorded.out) expect(takeOutOutcome(holding(before), BigInt(shares))).toEqual(units(gave))
   })
   it('reads a part in percent, and all of it to the last share', () => {
     expect(partOf(1_000_000_001n, '100')).toBe(1_000_000_001n)
@@ -249,17 +316,38 @@ describe('what stops money going in', () => {
     const most = pairFor(xlmUsdc, 'b', 101n * ONE)
     expect(putInProblem(xlmUsdc, most, inside({ xlm: 5000n * ONE }), BID)).toBe('Not enough USDC. This needs 101, and your spending account has 100.')
     expect(putInProblem(xlmUsdc, pairFor(xlmUsdc, 'a', 501n * ONE), inside(), BID)).toMatch(/^Not enough XLM/)
-    expect(putInProblem(xlmUsdc, most, EMPTY_ACCOUNT, BID)).toMatch(/has no XLM/)
+    expect(putInProblem(xlmUsdc, most, inside({ xlm: 5000n * ONE, tokens: {} }), BID)).toBe('Your spending account has no USDC. This needs 101.')
+  })
+  it('too little XLM is said first, with what goes in and what stays beside it in one sum', () => {
+    const said = (of: Pool, most: Parameters<typeof putInProblem>[1], over: Partial<PoolAccount>) => putInProblem(of, most, inside(over), BID)
+    const one = pairFor(xlmUsdc, 'a', ONE)
+    // No USDC either: whoever gets that first would find out only then that the XLM is not enough.
+    expect(said(xlmUsdc, one, { xlm: 6_000_000n, tokens: {} })).toBe(
+      'Not enough XLM. This needs 2.55: 1 to put in, 1.5 that the network locks, and 0.05 for network fees, now and when you take it out. Your spending account has 0.6 free.',
+    )
+    expect(said(xlmUsdc, one, { xlm: 6_000_000n })).toBe(
+      'Not enough XLM. This needs 2.04: 1 to put in, 1 that the network locks, and 0.04 for network fees, now and when you take it out. Your spending account has 0.6 free.',
+    )
+    // Enough for either part alone is not enough for both.
+    expect(said(xlmUsdc, one, { xlm: 20_399_999n })).toMatch(/^Not enough XLM\. This needs 2\.04: .* has 2\.0399999 free\.$/)
+    expect(said(xlmUsdc, one, { xlm: 20_400_000n })).toBeNull()
+    // In the pool already, nothing more is locked; and with no XLM in the pair, none goes in.
+    expect(said(xlmUsdc, one, { xlm: ONE, lines: [xlmUsdc.id] })).toMatch(/This needs 1\.03: 1 to put in, and 0\.03 for network fees, now/)
+    const both = { [aquaUsdc.a.token.key]: 9n * ONE, [aquaUsdc.b.token.key]: 9n * ONE }
+    expect(said(aquaUsdc, { a: ONE, b: ONE }, { xlm: 0n, tokens: both })).toMatch(/This needs 1\.04: 1 that the network locks, and 0\.04 for network fees, now/)
+    expect(said(aquaUsdc, { a: ONE, b: ONE }, { xlm: 0n, tokens: both, lines: [aquaUsdc.id] })).toBe(
+      'Not enough XLM. This needs 0.03 for network fees, now and when you take it out. Your spending account has 0 free.',
+    )
   })
   it('too little XLM for the fees and what a first deposit locks', () => {
     // Shares take a line that counts twice, and each new token one of its own.
-    expect(xlmForPutIn(xlmUsdc, inside(), BID)).toEqual({ fee: 200_000n, locks: ONE, beside: ONE + 300_000n })
-    expect(xlmForPutIn(xlmUsdc, inside({ lines: [xlmUsdc.id] }), BID)).toEqual({ fee: 100_000n, locks: 0n, beside: 200_000n })
-    expect(xlmForPutIn(xlmAqua, inside(), BID)).toEqual({ fee: 300_000n, locks: ONE + ONE / 2n, beside: ONE + ONE / 2n + 400_000n })
+    // Beside them stay two fees: taking everything out again also closes the pool's line.
+    expect(xlmForPutIn(xlmUsdc, inside(), BID)).toEqual({ fee: 200_000n, locks: ONE, beside: ONE + 400_000n })
+    expect(xlmForPutIn(xlmUsdc, inside({ lines: [xlmUsdc.id] }), BID)).toEqual({ fee: 100_000n, locks: 0n, beside: 300_000n })
+    expect(xlmForPutIn(xlmAqua, inside(), BID)).toEqual({ fee: 300_000n, locks: ONE + ONE / 2n, beside: ONE + ONE / 2n + 500_000n })
     const most = pairFor(xlmUsdc, 'a', 10n * ONE)
-    expect(putInProblem(xlmUsdc, most, inside({ xlm: most.a + ONE + 299_999n }), BID)).toMatch(/needs 1\.03 XLM free: 1 that the network locks/)
-    expect(putInProblem(xlmUsdc, most, inside({ xlm: most.a + ONE + 300_000n }), BID)).toBeNull()
-    expect(putInProblem(aquaUsdc, { a: ONE, b: ONE }, inside({ xlm: 0n, tokens: { [aquaUsdc.a.token.key]: 9n * ONE, [aquaUsdc.b.token.key]: 9n * ONE } }), BID)).toMatch(/^Not enough XLM\. This needs/)
+    expect(putInProblem(xlmUsdc, most, inside({ xlm: most.a + ONE + 399_999n }), BID)).toMatch(/needs 11\.04: 10 to put in, 1 that the network locks/)
+    expect(putInProblem(xlmUsdc, most, inside({ xlm: most.a + ONE + 400_000n }), BID)).toBeNull()
   })
   it('never offers more than would pass', () => {
     const account = inside()
@@ -276,7 +364,34 @@ describe('what stops money going in', () => {
     expect(out(5n * ONE)).toBeNull()
     expect(out(5n * ONE + 1n)).toMatch(/more than you have/)
     expect(out(5n * ONE, { ...mine, xlm: 99_999n })).toMatch(/needs 0\.01 XLM free/)
+    expect(out(5n * ONE, { ...mine, xlm: 100_000n })).toBeNull()
     expect(out(ONE, EMPTY_ACCOUNT)).toMatch(/nothing in this pool/)
+  })
+  it('a part that gives back nothing of one token stays in, but never all of it: the 1 XLM comes back with it', () => {
+    const steep: Pool = { ...xlmUsdc, b: { ...xlmUsdc.b, reserve: 1_000n } }
+    const all = steep.totalShares / 1_001n
+    const out = (shares: bigint) => takeOutProblem(shares, takeOutOutcome(steep, shares), inside({ shares: { [steep.id]: all } }), steep.id, BID)
+    expect(takeOutOutcome(steep, all).b).toBe(0n)
+    expect(out(all)).toBeNull()
+    expect(out(all - 1n)).toBe('That is too little to take out.')
+  })
+})
+
+describe('the 1 XLM that a pool locks', () => {
+  const cost = (shares: bigint, xlm = 500n * ONE) => xlmForTakeOut(shares, inside({ xlm, lines: [xlmUsdc.id], shares: { [xlmUsdc.id]: 5n * ONE } }), xlmUsdc.id, BID)
+  it('comes back with the last of the shares, for a second fee', () => {
+    expect(cost(5n * ONE)).toEqual({ fee: 200_000n, closes: true, lock: 'The 1 XLM locked for this pool comes back too.' })
+    expect(cost(5n * ONE, 200_000n).closes).toBe(true)
+  })
+  it('stays where it is while a part stays in, and nothing is said of it', () => {
+    expect(cost(5n * ONE - 1n)).toEqual({ fee: 100_000n, closes: false, lock: null })
+  })
+  it('stays when there is no XLM for the second fee, and the reason is said', () => {
+    expect(cost(5n * ONE, 199_999n)).toEqual({
+      fee: 100_000n,
+      closes: false,
+      lock: 'The 1 XLM locked for this pool stays locked. To get it back too, your spending account needs 0.02 XLM free for the network fees, and it has 0.0199999. Send it some XLM first.',
+    })
   })
 })
 
@@ -291,6 +406,24 @@ it('reads an account: what offers and reserves hold back, its lines and its shar
     ] as never,
   })
   expect(account).toEqual({ xlm: 65_000_000n, tokens: { [`USDC:${USDC_MAINNET_ISSUER}`]: 20n * ONE }, lines: [xlmUsdc.id, xlmAqua.id], shares: { [xlmUsdc.id]: 75_000_000n } })
+})
+
+describe('lines of pools with nothing in them', () => {
+  const poolLine = (of: Pool, balance = '0.0000000') => ({ asset_type: 'liquidity_pool_shares', liquidity_pool_id: of.id, balance })
+  const coin = ({ code, issuer }: Token) => ({ asset_type: 'credit_alphanum4', asset_code: code, asset_issuer: issuer!, balance: '0.0000000' })
+  const balances = [coin(USDC), coin(AQUA), coin(EURC), poolLine(xlmUsdc), poolLine(aquaUsdc), poolLine(xlmAqua, '0.0000001'), { asset_type: 'native', balance: '9.0000000' }]
+  const ids = (lines: LiquidityPoolAsset[]) => lines.map((line) => getLiquidityPoolId('constant_product', line.getLiquidityPoolParameters()).toString('hex')).sort()
+  it('are found by the account’s own coins, for Horizon gives only the pool’s id', () => {
+    expect(ids(emptyPoolLines(balances))).toEqual([xlmUsdc.id, aquaUsdc.id].sort())
+    expect(emptyPoolLines([coin(USDC), { asset_type: 'native', balance: '9.0000000' }])).toEqual([])
+  })
+  it('are only those that use a coin, when it is named', () => {
+    expect(ids(emptyPoolLines(balances, AQUA))).toEqual([aquaUsdc.id])
+    expect(ids(emptyPoolLines(balances, USDC))).toEqual([xlmUsdc.id, aquaUsdc.id].sort())
+    expect(emptyPoolLines(balances, EURC)).toEqual([])
+    // The same code from somebody else is another coin.
+    expect(emptyPoolLines(balances, { code: 'AQUA', issuer: stranger })).toEqual([])
+  })
 })
 
 describe('the two transactions', () => {
@@ -337,12 +470,20 @@ describe('the two transactions', () => {
     expect(priceLimits(xlmUsdc).min).toBeCloseTo(8.9731 * 0.995, 3)
   })
   it('takes out the shares, for at least 99.5% of what they give', () => {
-    const tx = built(buildTakeOut(from(), xlmUsdc, 5n * ONE))
+    const tx = built(buildTakeOut(from(), xlmUsdc, 5n * ONE, false))
     expect(tx.operations).toHaveLength(1)
     const least = leastOut(takeOutOutcome(xlmUsdc, 5n * ONE))
     const op = tx.operations[0] as Operation.LiquidityPoolWithdraw
     expect(op).toMatchObject({ type: 'liquidityPoolWithdraw', liquidityPoolId: xlmUsdc.id, amount: '5.0000000' })
     expect([op.minAmountA, op.minAmountB].map((amount) => BigInt(amount.replace('.', '')))).toEqual([least.a, least.b])
+  })
+  it('closes the pool’s line after the last of the shares, which the network allows only when it is empty', () => {
+    const tx = built(buildTakeOut(from(), xlmAqua, 5n * ONE, true))
+    expect(tx.operations.map((op) => op.type)).toEqual(['liquidityPoolWithdraw', 'changeTrust'])
+    const { line, limit } = tx.operations[1] as Operation.ChangeTrust
+    expect(getLiquidityPoolId('constant_product', (line as LiquidityPoolAsset).getLiquidityPoolParameters()).toString('hex')).toBe(xlmAqua.id)
+    expect(Number(limit)).toBe(0)
+    expect(tx.fee).toBe('200000')
   })
 })
 

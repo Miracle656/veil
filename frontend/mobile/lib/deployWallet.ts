@@ -22,11 +22,13 @@
  */
 
 import { Buffer } from 'buffer';
-import { Keypair } from '@stellar/stellar-sdk';
+import { Keypair, TransactionBuilder } from '@stellar/stellar-sdk';
 import { computeWalletAddress, createKeypairSigner, type TransactionSigner } from '@veil/sdk';
 
+import { checkFee } from '../shared/lib/fees';
 import { getFeePayerAddress } from './activity';
 import { isWalletDeployed } from './contractSpend';
+import { XLM_FOR, assertFeePayerCanCoverFee } from './feePayerCheck';
 import { getNetwork } from './network';
 import { recoverWalletPublicKey } from './recoverPasskeyKey';
 import { readBreadcrumbs } from './walletBreadcrumbs';
@@ -84,9 +86,17 @@ export async function resolveWalletPublicKey(
   return null;
 }
 
-/** Deploy the wallet contract if it is not on chain yet. No-op when it is. */
-export async function deployWalletIfNeeded(deploy: DeployFn, walletAddress: string): Promise<void> {
-  if (await isWalletDeployed(walletAddress)) return;
+/**
+ * Deploy the wallet contract if it is not on chain yet. `next` is the XLM, in units, that
+ * what comes after it needs free: it is looked for here, together with the making, before
+ * the passkey is asked for and before anything is sent. Gives whether it was made now.
+ */
+export async function deployWalletIfNeeded(deploy: DeployFn, walletAddress: string, next = XLM_FOR.moving): Promise<boolean> {
+  // Without an answer it may be there: then the factory says so, and the SDK goes on.
+  const made = await isWalletDeployed(walletAddress).catch(() => null);
+  const feePayer = await getFeePayerAddress();
+  if (feePayer) await assertFeePayerCanCoverFee(feePayer, next + (made === false ? XLM_FOR.making : 0n), made === false);
+  if (made) return false;
 
   const secret = await getSignerSecret();
   if (!secret) {
@@ -102,5 +112,18 @@ export async function deployWalletIfNeeded(deploy: DeployFn, walletAddress: stri
     );
   }
 
-  await deploy(createKeypairSigner(Keypair.fromSecret(secret)), publicKey);
+  const signer = createKeypairSigner(Keypair.fromSecret(secret));
+  const done = (await deploy(
+    {
+      ...signer,
+      signTransaction: async (xdr, context) => {
+        checkFee(TransactionBuilder.fromXDR(xdr, context.networkPassphrase).fee, context.networkPassphrase);
+        // Only a wallet that is not made comes to this: without an answer, its XLM was not looked for yet.
+        if (made === null && feePayer) await assertFeePayerCanCoverFee(feePayer, next + XLM_FOR.making, true);
+        return signer.signTransaction(xdr, context);
+      },
+    },
+    publicKey,
+  )) as { alreadyDeployed?: boolean } | undefined;
+  return !done?.alreadyDeployed;
 }

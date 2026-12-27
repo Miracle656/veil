@@ -106,11 +106,15 @@ and takes back every kind on testnet, with keys made for the run.
 ## Older links
 
 `/claim/<balance id>?network=…&note=…#s=S…` is a claimable balance that the key
-in the link may claim until its time is over, and its sender after that. No more
-are made. They are opened, taken and taken back in the same places:
+in the link may claim, and its sender too once its time is over. No more are
+made. They are opened, taken and taken back in the same places:
 
 - When the account of the link's key is open with 3.5 XLM, anybody can take it,
   with the balance claimed inside the taking.
 - When it is not open, somebody with an account opens it with 2.2 XLM of their
   own (1.5 for a link of XLM), and has it back in the next ledger.
 - The sender can open it: "Get it ready" under Money links puts the 3.5 XLM in.
+  Only the key in the link moves that XLM. So a sender who wants all of it back
+  opens the link, at any time. "Take it back" under Money links claims the
+  balance with the spending key alone, once its time is over, and leaves the XLM
+  in the link, unless the link was never shared and is still on the phone.

@@ -12,7 +12,7 @@
  * test — the wallet this code serves holds real money.
  */
 
-import { Address, Horizon, Keypair, StrKey, rpc, xdr } from '@stellar/stellar-sdk';
+import { Address, Asset, Contract, Horizon, Keypair, Networks, StrKey, rpc, xdr } from '@stellar/stellar-sdk';
 
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk');
@@ -28,13 +28,14 @@ jest.mock('../network', () => ({
     name: 'testnet',
     horizonUrl: 'https://horizon.test.invalid',
     rpcUrl: 'https://rpc.test.invalid',
+    networkPassphrase: jest.requireActual('@stellar/stellar-sdk').Networks.TESTNET,
   }),
 }));
 
 jest.mock('../activity', () => ({ getFeePayerAddress: jest.fn() }));
 
 import { getFeePayerAddress } from '../activity';
-import { assetFromTopic, invocationToRecord, loadHorizonActivity } from '../horizonActivity';
+import { invocationToRecords, loadHorizonActivity } from '../horizonActivity';
 
 const mockGetFeePayerAddress = getFeePayerAddress as unknown as jest.Mock;
 const MockHorizonServer = Horizon.Server as unknown as jest.Mock;
@@ -62,7 +63,6 @@ function i128(amount: number): xdr.ScVal {
 }
 
 let horizonCall: jest.Mock;
-let rpcGetLatestLedger: jest.Mock;
 let rpcGetEvents: jest.Mock;
 
 beforeEach(() => {
@@ -73,10 +73,9 @@ beforeEach(() => {
     }),
   }));
 
-  rpcGetLatestLedger = jest.fn().mockResolvedValue({ sequence: 5_000_000 });
-  rpcGetEvents = jest.fn().mockResolvedValue({ events: [] });
+  rpcGetEvents = jest.fn().mockResolvedValue({ events: [], latestLedger: 5_000_000 });
   MockRpcServer.mockImplementation(() => ({
-    getLatestLedger: rpcGetLatestLedger,
+    getHealth: jest.fn().mockResolvedValue({ latestLedger: 5_000_000 }),
     getEvents: rpcGetEvents,
   }));
 
@@ -84,63 +83,41 @@ beforeEach(() => {
   mockGetFeePayerAddress.mockResolvedValue(null);
 });
 
-// ── assetFromTopic ──────────────────────────────────────────────────────────
+// ── invocationToRecords ─────────────────────────────────────────────────────
 
-describe('assetFromTopic', () => {
-  it('reads the native SAC symbol as XLM', () => {
-    expect(assetFromTopic(xdr.ScVal.scvSymbol('native'))).toBe('XLM');
-  });
-
-  // Known gap, documented rather than approved: the topic carries both the
-  // code and the issuer, but only the code is kept. A token called USDC from
-  // any issuer therefore shows up in history as "USDC".
-  it('documents known gap: shows only the code of CODE:ISSUER, so a USDC token from any issuer displays as USDC', () => {
-    const issuer = randomAccount();
-    expect(assetFromTopic(xdr.ScVal.scvSymbol(`USDC:${issuer}`))).toBe('USDC');
-  });
-
-  it('falls back to XLM when the topic is absent, as older events look', () => {
-    expect(assetFromTopic(undefined)).toBe('XLM');
-  });
-
-  it('falls back to XLM when the topic cannot be decoded', () => {
-    expect(assetFromTopic({} as never)).toBe('XLM');
-  });
-});
-
-// ── invocationToRecord ──────────────────────────────────────────────────────
-
-describe('invocationToRecord', () => {
+describe('invocationToRecords', () => {
   const base = { id: 'op-1', timestamp: 1_760_000_000, hash: 'a1b2c3' };
 
   it('turns a spend into a sent row carrying the moved asset', () => {
     const contract = randomContract();
     const feePayer = randomAccount();
     const recipient = randomAccount();
-    const row = invocationToRecord(
+    const [row, ...others] = invocationToRecords(
       [{ asset_type: 'credit_alphanum4', asset_code: 'USDC', from: contract, to: recipient, amount: '25.0000000' }],
       new Set([contract, feePayer]),
       base,
     );
     expect(row).toEqual({ ...base, type: 'sent', amount: '25', isDust: false, asset: 'USDC', counterparty: recipient });
+    expect(others).toEqual([]);
   });
 
   it('turns a receipt into a received row', () => {
     const contract = randomContract();
     const sender = randomAccount();
-    const row = invocationToRecord(
+    const [row, ...others] = invocationToRecords(
       [{ asset_type: 'native', from: sender, to: contract, amount: '2.5000000' }],
       new Set([contract]),
       base,
     );
     expect(row).toEqual({ ...base, type: 'received', amount: '2.5', isDust: false, asset: 'XLM', counterparty: sender });
+    expect(others).toEqual([]);
   });
 
   it('collapses a swap with router hops in between into one swapped row', () => {
     const contract = randomContract();
     const routerA = randomContract();
     const routerB = randomContract();
-    const row = invocationToRecord(
+    const [row, ...others] = invocationToRecords(
       [
         // We send XLM to the router.
         { asset_type: 'native', from: contract, to: routerA, amount: '10.0000000' },
@@ -160,24 +137,35 @@ describe('invocationToRecord', () => {
       destAmount: '4.25',
       destAsset: 'USDC',
     });
+    expect(others).toEqual([]);
   });
 
-  it('returns null when nothing of ours moved', () => {
+  it('gives each row an id of its own, which is not one of the events', () => {
+    const contract = randomContract();
+    const rows = invocationToRecords(
+      ['USDC', 'AQUA', 'KALE'].map((asset_code) => ({ asset_type: 'credit_alphanum4', asset_code, from: contract, to: randomContract(), amount: '1.0000000' })),
+      new Set([contract]),
+      { ...base, id: '77' },
+    );
+    expect(rows.map(({ id, asset, hash }) => [id, asset, hash])).toEqual([['77', 'USDC', base.hash], ['77.1', 'AQUA', base.hash], ['77.2', 'KALE', base.hash]]);
+  });
+
+  it('has nothing to tell when nothing of ours moved', () => {
     const routerA = randomContract();
     const routerB = randomContract();
-    const row = invocationToRecord(
+    const [row, ...others] = invocationToRecords(
       [{ asset_type: 'native', from: routerA, to: routerB, amount: '1.0000000' }],
       new Set([randomContract()]),
       base,
     );
-    expect(row).toBeNull();
+    expect([row, ...others]).toEqual([undefined]);
   });
 
   it('ignores a leg between two of our own addresses', () => {
     const contract = randomContract();
     const feePayer = randomAccount();
     const sender = randomAccount();
-    const row = invocationToRecord(
+    const [row, ...others] = invocationToRecords(
       [
         // Moving funds between our own contract and our own fee payer is not a
         // payment to anybody.
@@ -188,6 +176,7 @@ describe('invocationToRecord', () => {
       base,
     );
     expect(row).toMatchObject({ type: 'received', amount: '1', counterparty: sender });
+    expect(others).toEqual([]);
   });
 });
 
@@ -318,10 +307,9 @@ describe('classic operations', () => {
       expect(await rows([usdc(me, link), { ...usdc(me, link), id: 'pay-2', asset_code: undefined, asset_type: 'native' }])).toHaveLength(2));
   });
 
-  // Known gap, documented rather than approved: on a received path payment
-  // the row shows the sender's source amount, not the amount that reached us.
+  // A payment by way of another coin has two sums: what left whoever paid, and what arrived.
   it.each(['path_payment_strict_send', 'path_payment_strict_receive'])(
-    'documents known gap: maps %s in both directions as a swap, so a received row shows the sender\'s source amount',
+    'says of a %s to somebody what left, of one from somebody what arrived, and of one to oneself that it is a swap',
     async (type) => {
       const me = randomAccount();
       const other = randomAccount();
@@ -334,32 +322,21 @@ describe('classic operations', () => {
         asset_code: 'USDC',
         amount: '4.0000000',
       };
+      const read = async (id: string, from: string, to: string, more = {}) => {
+        horizonCall.mockResolvedValueOnce({ records: [{ ...base, id, transaction_hash: `hash-${id}`, from, to, ...more }] });
+        const [row] = await loadHorizonActivity(me, 10);
+        return row;
+      };
 
-      horizonCall.mockResolvedValueOnce({
-        records: [{ ...base, id: 'op-path-out', transaction_hash: 'hash-path-out', from: me, to: other }],
-      });
-      const [sent] = await loadHorizonActivity(me, 10);
-      expect(sent).toMatchObject({
-        type: 'swapped',
-        amount: '10',
-        asset: 'XLM',
-        counterparty: other,
-        destAmount: '4',
-        destAsset: 'USDC',
-      });
+      const sent = await read('op-path-out', me, other);
+      expect(sent).toMatchObject({ type: 'sent', amount: '10', asset: 'XLM', counterparty: other });
+      expect(sent).not.toHaveProperty('destAmount');
 
-      horizonCall.mockResolvedValueOnce({
-        records: [{ ...base, id: 'op-path-in', transaction_hash: 'hash-path-in', from: other, to: me }],
-      });
-      const [received] = await loadHorizonActivity(me, 10);
-      expect(received).toMatchObject({
-        type: 'swapped',
-        amount: '10',
-        asset: 'XLM',
-        counterparty: other,
-        destAmount: '4',
-        destAsset: 'USDC',
-      });
+      const received = await read('op-path-in', other, me, { to_muxed_id: '7' });
+      expect(received).toMatchObject({ type: 'received', amount: '4', asset: 'USDC', counterparty: other, numbered: '7' });
+      expect(received).not.toHaveProperty('destAmount');
+
+      expect(await read('op-path-self', me, me)).toMatchObject({ type: 'swapped', amount: '10', asset: 'XLM', destAmount: '4', destAsset: 'USDC' });
     },
   );
 
@@ -401,6 +378,7 @@ describe('smart wallet sources', () => {
         {
           id: 'event-1',
           txHash: hash,
+          contractId: new Contract(Asset.native().contractId(Networks.TESTNET)),
           topic: [
             xdr.ScVal.scvSymbol('transfer'),
             sacAddress(feePayer),
@@ -411,6 +389,7 @@ describe('smart wallet sources', () => {
           ledgerClosedAt: '2026-01-01T00:00:00Z',
         },
       ],
+      latestLedger: 5_000_000,
     });
 
     const rows = await loadHorizonActivity(contract, 20);

@@ -69,6 +69,7 @@ beforeEach(() => {
       return { status: answer, body: JSON.stringify({ hash: tx.hash().toString('hex') }) };
     }
     if (url.includes('/accounts/')) return { status: 200, body: JSON.stringify(account) };
+    if (url.includes('/operations')) return { status: 200, body: '{"_embedded":{"records":[]}}' };
     const asked = (body?.startsWith('{') ? JSON.parse(body) : {}) as { id?: number; method?: string };
     if (asked.method === 'getTransaction' && node) return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: asked.id, result: { status: node, latestLedgerCloseTime: String(Math.floor(Date.now() / 1000) + 600) } }) };
     return { status: 404, body: '{"status":404}' };
@@ -82,8 +83,8 @@ afterEach(() => {
 const nothing = () => {};
 const quoteOf = (out: bigint, slippage = 50) => ({ assetIn: '', assetOut: '', amountIn: pays, amountOut: out, otherAmountThreshold: (out * BigInt(10_000 - slippage)) / 10_000n, priceImpactPct: '0', routePlan: [], platform: 'sdex' });
 const price = (ttl = Date.now() + 30_000): swapping.Price => ({
-  network: 'mainnet', account: me.publicKey(), from: xlm, to: usdc, pays, gets: GETS, least: LEAST, at: Date.now(), costs: 0, unmeasured: null, refuse: null, fee: '', veilFee: null,
-  raw: { amountOut: `${GETS}`, priceImpact: 0, path: [], protocols: [], rawQuote: quoteOf(GETS) as never, ttl },
+  network: 'mainnet', account: me.publicKey(), from: xlm, to: usdc, pays, gets: GETS, least: LEAST, at: Date.now(), costs: 0, warn: null, refuse: null, fee: '', exchangeFee: '0.01 XLM, in the price', kept: 100_000n, veilFee: null, first: false,
+  raw: { amountOut: `${GETS}`, path: [], protocols: [], rawQuote: quoteOf(GETS) as never, ttl },
 });
 const classic = (...operations: xdr.Operation[]) => {
   const builder = new TransactionBuilder(new Account(me.publicKey(), '100'), { fee: '100', networkPassphrase: Networks.PUBLIC });
@@ -115,6 +116,35 @@ describe('only the swap that was shown is signed', () => {
     expect(posted).toHaveLength(0);
   });
 
+  // Where Stellar's own exchange is the best way, Soroswap sends 99.9% of the sum through it and is paid the rest beside it.
+  const fee = (change: Partial<Parameters<typeof Operation.payment>[0]> = {}) => Operation.payment({ destination: other, asset: Asset.native(), amount: '0.01', ...change });
+  const most = exchange({ sendAmount: '9.99' });
+  it('a swap with Soroswap’s own fee beside it is made: the two together are the sum that was shown', async () => {
+    builds(classic(most, fee()));
+    expect(await swapping.swap(price(), nothing)).toMatchObject({ is: 'sent' });
+    expect(posted[0].operations.map(({ type }) => type)).toEqual(['pathPaymentStrictSend', 'payment']);
+  });
+  it('one last digit more than the fee that was shown is a rounding', async () => {
+    builds(classic(exchange({ sendAmount: '9.9899999' }), fee({ amount: '0.0100001' })));
+    expect(await swapping.swap(price(), nothing)).toMatchObject({ is: 'sent' });
+  });
+  it.each([
+    ['the fee comes on top of the sum', [exchange(), fee()]],
+    ['two last digits more than the fee that was shown', [exchange({ sendAmount: '9.9899998' }), fee({ amount: '0.0100002' })]],
+    ['half a percent beside a swap that showed a tenth of one', [exchange({ sendAmount: '9.95' }), fee({ amount: '0.05' })]],
+    ['a fee in another coin', [most, fee({ asset: real })]],
+    ['two fees', [exchange({ sendAmount: '9.98' }), fee(), fee()]],
+    ['a fee from another account', [most, fee({ source: other })]],
+    ['the fee before the swap', [fee(), most]],
+    ['something else beside it', [most, Operation.setOptions({ signer: { ed25519PublicKey: other, weight: 1 } })]],
+    ['less may come back', [exchange({ sendAmount: '9.99', destMin: '1.98' }), fee()]],
+    ['a part of the sum that goes nowhere', [exchange({ sendAmount: '9' })]],
+  ])('%s: it is not signed', async (_, operations) => {
+    builds(classic(...operations));
+    expect(await swapping.swap(price(), nothing)).toMatchObject({ is: 'refused', message: expect.stringContaining('not the one shown') });
+    expect(posted).toHaveLength(0);
+  });
+
   // The shape of a swap on mainnet through the router.
   const ROUTER = 'CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH';
   const [paid, got] = [Asset.native().contractId(Networks.PUBLIC), real.contractId(Networks.PUBLIC)];
@@ -125,22 +155,38 @@ describe('only the swap that was shown is signed', () => {
       function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(new xdr.InvokeContractArgs({ contractAddress: new Address(contract).toScAddress(), functionName: name, args })),
       subInvocations: subs,
     });
-  const routed = ({ contract = ROUTER, to = me.publicKey(), least = LEAST, path = [paid, got], moves = pays, asset = paid, fee = '40000', name = 'transfer' } = {}) => {
+  const transfer = (amount: bigint, { asset = paid, name = 'transfer', from = me.publicKey() } = {}, below: xdr.SorobanAuthorizedInvocation[] = []) =>
+    invocation(asset, name, [address(from), address(ROUTER), units(amount)], below);
+  const UNKNOWN = StrKey.encodeContract(Buffer.alloc(32, 7));
+  /** What an account may allow below a swap, and does not: every one but the move of exactly what is paid. */
+  const notBelow: xdr.SorobanAuthorizedInvocation[][] = [
+    [],
+    [transfer(pays + 1n)],
+    [transfer(pays - 1n)],
+    [transfer(pays, { asset: got })],
+    [transfer(pays, { name: 'approve' })],
+    [transfer(pays, { from: other })],
+    [transfer(60_000_000n), transfer(40_000_000n)],
+    [transfer(pays), invocation(UNKNOWN, 'swap_all_my_collateral', [address(me.publicKey())])],
+    [transfer(pays, {}, [invocation(UNKNOWN, 'swap_all_my_collateral', [])])],
+    [invocation(ROUTER, 'swap_exact_tokens_for_tokens', [], [transfer(pays)])],
+  ];
+  const routed = ({ contract = ROUTER, to = me.publicKey(), least = LEAST, path = [paid, got], below = [transfer(pays)], fee = '40000' } = {}) => {
     const args = [units(pays), units(least), nativeToScVal(path.map((one) => new Address(one))), address(to), nativeToScVal(1_800_000_000n, { type: 'u64' })];
     const auth = new xdr.SorobanAuthorizationEntry({
       credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
-      rootInvocation: invocation(contract, 'swap_exact_tokens_for_tokens', args, [invocation(asset, name, [address(me.publicKey()), address(ROUTER), units(moves)])]),
+      rootInvocation: invocation(contract, 'swap_exact_tokens_for_tokens', args, below),
     });
     return new TransactionBuilder(new Account(me.publicKey(), '1'), { fee, networkPassphrase: Networks.PUBLIC })
       .addOperation(Operation.invokeContractFunction({ contract, function: 'swap_exact_tokens_for_tokens', args, auth: [auth] }))
       .setTimeout(60)
       .build();
   };
-  const expected = { account: me.publicKey(), paid: Asset.native(), pays, got: real, least: LEAST, networkPassphrase: Networks.PUBLIC };
+  const expected = { account: me.publicKey(), paid: Asset.native(), pays, kept: 0n, got: real, least: LEAST, networkPassphrase: Networks.PUBLIC };
 
   it('through the router: the call that was shown, and none other', () => {
     expect(() => checkSwap(routed(), expected)).not.toThrow();
-    for (const wrong of [{ to: other }, { least: LEAST - 2n }, { path: [paid, paid] }, { path: [got, paid] }, { moves: pays + 1n }, { asset: got }, { name: 'approve' }, { contract: got }]) {
+    for (const wrong of [{ to: other }, { least: LEAST - 2n }, { path: [paid, paid] }, { path: [got, paid] }, ...notBelow.map((below) => ({ below }))]) {
       expect(() => checkSwap(routed(wrong), expected)).toThrow('not the one shown');
     }
     expect(() => checkSwap(routed({ fee: '10000001' }), expected)).toThrow('network fee');
@@ -155,7 +201,7 @@ describe('only the swap that was shown is signed', () => {
       const call = (tx.operations[0] as Operation.InvokeHostFunction).func.invokeContract();
       const [user, tokenIn, amount, , least] = call.args().map((arg): any => scValToNative(arg));
       const [from, into] = tokenIn === paid ? [Asset.native(), real] : [real, Asset.native()];
-      const shown = { account, paid: from, pays: amount as bigint, got: into, least: least as bigint, networkPassphrase: Networks.PUBLIC };
+      const shown = { account, paid: from, pays: amount as bigint, kept: 0n, got: into, least: least as bigint, networkPassphrase: Networks.PUBLIC };
       expect(user).toBe(account);
       expect(() => checkSwap(tx, shown)).not.toThrow();
       for (const wrong of [{ pays: shown.pays - 1n }, { pays: shown.pays + 1n }, { paid: into }, { got: from }, { got: new Asset('USDC', other) }, { least: shown.least + 2n }, { account: other }]) {
@@ -164,20 +210,23 @@ describe('only the swap that was shown is signed', () => {
     }
   });
 
-  it('through several exchanges at once: for this account alone, by the contract in use, and no more of the coin than is paid', () => {
+  it('through several exchanges at once: for this account alone, by the contract in use, and with nothing allowed but the move of what is paid', () => {
     const SPLITS = 'CARVQXFP4JF5ELLXUMQ6DALR346YVGBMQOHB4ENA7SSVXAYABXLBDDC4';
-    const split = ({ user = me.publicKey(), contract = SPLITS, name = 'swap_exact_in', moves = [60_000_000n, 40_000_000n] } = {}) => {
+    const split = ({ user = me.publicKey(), contract = SPLITS, name = 'swap_exact_in', below = [transfer(pays)] } = {}) => {
       const args = [address(user), address(paid), units(pays), address(got), units(LEAST), xdr.ScVal.scvVec([]), xdr.ScVal.scvVoid()];
-      const transfer = (amount: bigint) => invocation(paid, 'transfer', [address(me.publicKey()), address(ROUTER), units(amount)]);
       const auth = new xdr.SorobanAuthorizationEntry({
         credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
-        rootInvocation: invocation(contract, name, args, [invocation(ROUTER, 'swap_exact_tokens_for_tokens', [], [transfer(moves[0])]), transfer(moves[1])]),
+        rootInvocation: invocation(contract, name, args, below),
       });
       return new TransactionBuilder(new Account(me.publicKey(), '1'), { fee: '40000', networkPassphrase: Networks.PUBLIC }).addOperation(Operation.invokeContractFunction({ contract, function: name, args, auth: [auth] })).setTimeout(60).build();
     };
     expect(() => checkSwap(split(), expected)).not.toThrow();
-    for (const wrong of [{ user: other }, { contract: ROUTER }, { contract: StrKey.encodeContract(Buffer.alloc(32, 7)) }, { name: 'swap_exact_out' }, { moves: [60_000_000n, 40_000_001n] }]) {
+    for (const wrong of [{ user: other }, { contract: ROUTER }, { name: 'swap_exact_out' }, { contract: UNKNOWN, name: 'transfer' }, ...notBelow.map((below) => ({ below }))]) {
       expect(() => checkSwap(split(wrong), expected)).toThrow('not the one shown');
+    }
+    // Soroswap moves to a new contract now and then. Then it takes a newer Veil, and trying again does not help.
+    for (const swapped of [split({ contract: UNKNOWN }), split({ contract: UNKNOWN, name: 'swap' }), routed({ contract: UNKNOWN })]) {
+      expect(() => checkSwap(swapped, expected)).toThrow(/^Veil needs an update to swap this way, so nothing was sent\. /);
     }
     // A call of something else altogether.
     const plain = new TransactionBuilder(new Account(me.publicKey(), '1'), { fee: '100', networkPassphrase: Networks.PUBLIC }).addOperation(new Contract(paid).call('transfer', address(me.publicKey()), address(other), units(pays))).setTimeout(60).build();
@@ -192,6 +241,16 @@ it('a price that was looked at for long is asked for again, and never with less 
   expect(await swapping.swap(price(Date.now() - 1), nothing)).toMatchObject({ is: 'sent' });
   const [least] = posted[0].operations.map((one) => BigInt(Math.round(Number((one as Operation.PathPaymentStrictSend).destMin) * 1e7)));
   expect(least).toBeGreaterThanOrEqual(LEAST);
+});
+
+it('what Soroswap keeps is said with the price: the sum when its quote shows it, and never nothing', async () => {
+  const asked = (rawTrade?: object) => {
+    mockQuote.mockImplementation(async ({ assetIn, assetOut }: { assetIn: string; assetOut: string }) => ({ ...quoteOf(GETS), assetIn, assetOut, rawTrade }));
+    return swapping.readPrice({ account: me.publicKey(), from: xlm, to: usdc, pays });
+  };
+  // In whole coins, or in the smallest unit: Soroswap's pages have the one and the other.
+  for (const swapped of ['9.9900000', '99900000']) expect(await asked({ source_amount: swapped })).toMatchObject({ gets: GETS, exchangeFee: '0.01 XLM, in the price', kept: 100_000n });
+  for (const other of [undefined, {}, { source_amount: '10.0000000' }, { source_amount: '100000000' }, { source_amount: 'x' }]) expect(await asked(other)).toMatchObject({ exchangeFee: 'In the price', kept: 0n });
 });
 
 describe('one whose answer got lost', () => {

@@ -28,7 +28,7 @@ import {
   takeOutOutcome,
   type Pair,
 } from '@/lib/pools/amounts'
-import { closedToDeposits, has, putInProblem, takeOutProblem, toPutIn, xlmForPutIn } from '@/lib/pools/checks'
+import { closedToDeposits, has, putInProblem, SHARE_LINE_LOCKS, takeOutProblem, toPutIn, xlmForPutIn, xlmForTakeOut } from '@/lib/pools/checks'
 import { awayFromMarket, pairName, poolPrice, unverifiedIn, usdOf, type Pool, type Prices } from '@/lib/pools/list'
 import type { SentPoolTx } from '@/lib/pools/unconfirmed'
 import { formatUnits, parseUnits } from '@/lib/yield/units'
@@ -154,7 +154,8 @@ function PutIn({ pool, prices, account, bid, busy, currency, onPut }: Shared & {
         )}
         {needs !== null && needs.locks > 0n && (
           <p className="veil-hint">
-            The first time in a pool locks {formatUnits(needs.locks)} XLM. It stays yours, and it stays locked after you take the rest out.
+            The first time in a pool locks {formatUnits(needs.locks)} XLM. It stays yours, and{' '}
+            {needs.locks > SHARE_LINE_LOCKS ? `${formatUnits(SHARE_LINE_LOCKS)} XLM of it` : 'it'} comes back when you take everything out.
           </p>
         )}
         <button type="button" onClick={() => pair && onPut(pool, pair)} disabled={busy !== null || !account || !pair || problem !== null} className="btn-gold">
@@ -173,6 +174,7 @@ function TakeOut({ pool, prices, account, bid, busy, currency, onOut }: Shared &
   const shares = held === null ? null : partOf(held, typed)
   const out = shares === null ? null : takeOutOutcome(pool, shares)
   const shown = out ?? (held === null ? null : takeOutOutcome(pool, held))
+  const cost = account ? xlmForTakeOut(shares ?? account.shares[pool.id], account, pool.id, bid) : null
   const problem =
     typed.trim() === '' || !account ? null : !out || shares === null ? 'Enter a part from 0 to 100%.' : takeOutProblem(shares, out, account, pool.id, bid)
   return (
@@ -206,9 +208,11 @@ function TakeOut({ pool, prices, account, bid, busy, currency, onOut }: Shared &
           {shown ? `${showAmount(shown.a)} ${pool.a.token.name} and ${showAmount(shown.b)} ${pool.b.token.name}` : '—'}
         </Row>
         {unverifiedIn(pool).length === 0 && <Row label="Worth">{shown ? worth(pool, shown, prices, currency) : '—'}</Row>}
-        <Row label="Network fee">up to {formatUnits(bid)} XLM</Row>
+        <Row label="Network fee">{cost ? `up to ${formatUnits(cost.fee)} XLM` : '—'}</Row>
       </dl>
-      <p className="veil-pool-ticket__know">You get at least 99.5% of these amounts. If the price moves more than that first, nothing is taken out.</p>
+      <p className="veil-pool-ticket__know">
+        You get at least 99.5% of these amounts. If the price moves more than that first, nothing is taken out.{cost?.lock ? ` ${cost.lock}` : ''}
+      </p>
       <div className="veil-form__go">
         {problem && (
           <p className="veil-error" role="alert">

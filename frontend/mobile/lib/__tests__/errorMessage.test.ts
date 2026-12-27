@@ -104,12 +104,13 @@ describe('HTTP client errors', () => {
     );
   });
 
-  it('falls back to the status line when the body says nothing useful', () => {
-    expect(errorMessage(axiosLike(500, {}))).toBe('Request failed with status code 500');
-    expect(errorMessage(axiosLike(502, undefined))).toBe('Request failed with status code 502');
+  it('says that Stellar did not answer when it is down, or gives no reason', () => {
+    for (const error of [axiosLike(500, {}), axiosLike(502, undefined), axiosLike(503, '<html>Service Unavailable</html>'), axiosLike(400, {})]) {
+      expect(errorMessage(error)).toBe('Stellar did not answer just now. Try again in a moment.');
+    }
   });
 
   it('leaves ordinary errors alone', () => {
-    expect(errorMessage(new Error('Account not found: GABC'))).toBe('Account not found: GABC');
+    expect(errorMessage(new Error('There is no meter with this number'))).toBe('There is no meter with this number');
   });
 });

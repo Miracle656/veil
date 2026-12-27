@@ -1,5 +1,5 @@
 /**
- * The movements the user has already been notified about, shared by the
+ * The transactions the user has already been notified about, shared by the
  * foreground notifier (hooks/useNotifications.ts) and the background check
  * (lib/backgroundActivity.ts).
  *
@@ -58,7 +58,8 @@ export async function loadNotifiedMovements(): Promise<boolean> {
       if (raw === null) return false;
       const parsed: unknown = JSON.parse(raw);
       if (!Array.isArray(parsed)) return false;
-      for (const k of parsed) if (typeof k === 'string') seen.add(k);
+      // An entry of an earlier Veil is one payment, "transaction|type|…", and the transaction is what counts.
+      for (const k of parsed) if (typeof k === 'string') seen.add(k.split('|')[0]!);
       return true;
     } catch {
       return false;

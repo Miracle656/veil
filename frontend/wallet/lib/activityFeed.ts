@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createActivityFeed, type ActivityEvent, type ActivityFeed } from '@veil/events'
+import { isFeeFor, sumOf, unitsOf } from './exchangeFee'
 import { getNetwork } from './network'
 import type { TxRecord } from '@/components/TxDetailSheet'
 
@@ -40,6 +41,22 @@ function toTxRecord(event: ActivityEvent): TxRecord {
   }
 }
 
+/** Whether `row` is what the exchange took of a swap. A swap has one fee: the same sum again is that one, and any other a payment. */
+const isInSwap = (row: TxRecord, swap: TxRecord) =>
+  swap.type === 'swapped' && row.type === 'sent' && row.hash === swap.hash && row.asset === swap.asset &&
+  (!swap.exchangeFee || swap.exchangeFee.amount === row.amount) &&
+  isFeeFor({ to: row.counterparty, amount: row.amount }, swap.amount)
+
+const withFee = (swap: TxRecord, { amount, asset }: TxRecord): TxRecord => ({ ...swap, amount: sumOf(unitsOf(swap.amount) + unitsOf(amount)), exchangeFee: { amount, asset } })
+
+/** `rows` with one that was streamed. The exchange's fee goes into its swap, whichever of the two came first, as lib/walletHistory.ts tells them. */
+function withStreamed(rows: TxRecord[], record: TxRecord): TxRecord[] {
+  const swap = rows.find((row) => isInSwap(record, row))
+  if (swap) return swap.exchangeFee ? rows : rows.map((row) => (row === swap ? withFee(swap, record) : row))
+  const fee = rows.find((row) => isInSwap(row, record))
+  return [fee ? withFee(record, fee) : record, ...rows.filter((row) => row !== fee)]
+}
+
 export function initActivityFeed(accountId: string): void {
   if (_feed && _currentAccountId === accountId) return
 
@@ -56,8 +73,11 @@ export function initActivityFeed(accountId: string): void {
       // By row id, not by transaction hash: one transaction can hold a
       // payment and its fee, and both belong in the list.
       if (_records.some(r => r.id === record.id)) return
-      _records = [record, ..._records].slice(0, 200)
-      notify()
+      const rows = withStreamed(_records, record)
+      if (rows !== _records) {
+        _records = rows.slice(0, 200)
+        notify()
+      }
       for (const listener of _liveListeners) listener()
     },
   })
@@ -100,18 +120,17 @@ export function hydrateActivityFeed(records: TxRecord[]): void {
 
 export function appendActivityFeed(newRecords: TxRecord[]): void {
   // A row is a repeat when its id is already here. A row from the indexer
-  // (id `w-…`) also gives way to Horizon's for the same transaction, whichever
-  // of the two came first. A deposit's row (id `d-…`) is not Horizon's: it takes
-  // the place of the one payment it is about (lib/depositActivity.ts).
+  // (id `w-…`) also gives way to Horizon's for the same transaction. A deposit's
+  // row (id `d-…`) is not Horizon's: it takes the place of the one payment it is
+  // about (lib/depositActivity.ts).
   const fromIndexer = (r: TxRecord) => r.id.startsWith('w-')
   const fromHorizon = (r: TxRecord) => !fromIndexer(r) && !r.id.startsWith('d-')
-  const horizonHas = (r: TxRecord, rows: TxRecord[]) =>
-    fromIndexer(r) && !!r.hash && rows.some(other => fromHorizon(other) && other.hash === r.hash)
+  const horizonHas = (r: TxRecord) =>
+    fromIndexer(r) && !!r.hash && _records.some(other => fromHorizon(other) && other.hash === r.hash)
   const deduped = newRecords.filter(r =>
-    !_records.some(existing => existing.id === r.id) && !horizonHas(r, _records))
+    !_records.some(existing => existing.id === r.id) && !horizonHas(r))
   if (deduped.length === 0) return
-  const kept = _records.filter(r => !horizonHas(r, deduped))
-  _records = [...kept, ...deduped].sort((a, b) => b.timestamp - a.timestamp)
+  _records = [..._records, ...deduped].sort((a, b) => b.timestamp - a.timestamp)
   notify()
 }
 

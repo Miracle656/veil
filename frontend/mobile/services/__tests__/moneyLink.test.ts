@@ -12,7 +12,10 @@ jest.mock('../../lib/walletStore', () => ({ getWalletAddress: async () => null, 
 const mockPasskey = jest.fn(async () => {});
 jest.mock('../../lib/passkey', () => ({ requirePasskey: () => mockPasskey(), assertWithPrf: jest.fn() }));
 jest.mock('../../lib/networkTime', () => ({ networkNow: async () => Math.floor(Date.now() / 1000) }));
-jest.mock('expo-secure-store', () => ({ getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));
+/** An older link that this phone made and nobody has seen, as the secure store has it. */
+let mockUnshared: string | null = null;
+const mockForget = jest.fn(async (_key: string) => {});
+jest.mock('expo-secure-store', () => ({ getItemAsync: async (key: string) => (key.includes('money_link_sent') ? mockUnshared : null), setItemAsync: async () => {}, deleteItemAsync: (key: string) => mockForget(key) }));
 
 import { hydrateNetwork, setNetwork } from '../../lib/network';
 import { USDC_TESTNET_ISSUER } from '../../shared/lib/assets';
@@ -20,6 +23,7 @@ import { deviceStore } from '../../shared/lib/deviceStore';
 import { inLink, resolveDeepLink } from '../../lib/deepLinks';
 import * as moneyLinks from '../../shared/lib/moneyLink';
 import { OTHER_NETWORK } from '../act';
+import { BUSY } from '../linkLedger';
 import * as links from '../moneyLink';
 import * as taking from '../takeLink';
 import { catchAll } from '../testing/http';
@@ -91,6 +95,8 @@ const code = (transaction: string) => ({ status: 400, body: JSON.stringify({ ext
 beforeEach(() => {
   mockMe = mockSender;
   mockPasskey.mockClear();
+  mockUnshared = null;
+  mockForget.mockClear();
   accounts = new Map();
   operations = new Map();
   balances = [];
@@ -201,6 +207,21 @@ describe('making one', () => {
     expect(value).toMatchObject({ address: row.address, note: 'For the taxi' });
     expect(Keypair.fromSecret(refOf(value.url).secret).publicKey()).toBe(row.address);
   });
+  it('with real money costs no more than was said: when Stellar asks for more, nothing is sent', async () => {
+    await setNetwork('mainnet');
+    answers = ['fee', 200];
+    expect(await links.makeLink({ ...order(), network: 'mainnet' }, quiet)).toEqual({ is: 'refused', message: BUSY });
+    expect(posted).toHaveLength(1);
+    expect(BigInt(posted[0].fee)).toBe(links.costOf('USDC', true, 'mainnet').fee);
+    await setNetwork('testnet');
+  });
+  it('says whether money waits in one that only this account takes back', async () => {
+    expect(await links.linksWait('testnet', S)).toBe(false);
+    const made = await make();
+    expect(await links.linksWait('testnet', S)).toBe(true);
+    accounts.delete(made.address);
+    expect(await links.linksWait('testnet', S)).toBe(false);
+  });
   it('is not made while the app shows the other kind of money', async () => {
     await setNetwork('mainnet');
     expect(await links.makeLink(order(), quiet)).toMatchObject({ is: 'refused', message: OTHER_NETWORK });
@@ -303,7 +324,7 @@ describe('an older link', () => {
   const soon = Math.floor(Date.now() / 1000) + 86_400;
   const balance = (until = soon): links.OldRecord => ({
     id: '00000000da0d57da7d4850e7fc10d2a9d0ebc731f7afb40574c03395b17d49149b91f5be', asset: `USDC:${USDC_TESTNET_ISSUER}`, amount: '1.0000000',
-    claimants: [{ destination: S, predicate: { not: { abs_before_epoch: String(until) } } }, { destination: link.publicKey(), predicate: { abs_before_epoch: String(until) } }],
+    claimants: [{ destination: S, predicate: { not: { abs_before_epoch: String(until) } } }, { destination: link.publicKey(), predicate: { unconditional: true } }],
   });
   const ref = { network: 'testnet' as const, secret: link.secret(), balanceId: balance().id };
 
@@ -335,8 +356,61 @@ describe('an older link', () => {
     expect(await taking.lookAtLink(ref, null)).toEqual({ is: 'time-over' });
     const row = (await links.readLinks())!.old[0];
     expect(row.is).toBe('over');
-    expect(await links.takeOldBack(ticket(), row, quiet)).toMatchObject({ is: 'sent', value: { coin: 'USDC', amount: 10_000_000n } });
+    expect(row.xlm).toBe(0n);
+    expect(await taking.takeOldBack(ticket(), row, quiet)).toMatchObject({ is: 'sent', value: { coin: 'USDC', amount: 10_000_000n } });
     expect(balances).toEqual([]);
+  });
+  it('comes back to an account with USDC off when the XLM for turning it on is free, and says so before the passkey', async () => {
+    balances = [balance(soon - 172_800)];
+    const row = (await links.readLinks())!.old[0];
+    // Stellar keeps 1 XLM of an account aside, and 0.5 more for USDC.
+    open(S, [native('1.3000000')]);
+    expect(await taking.takeOldBack(ticket(), row, quiet)).toEqual({ is: 'refused', message: `Your spending account needs 0.50002 XLM to spare for this, and it has 0.3. Nothing was sent. Send at least 0.20002 XLM to ${S} first.` });
+    expect(mockPasskey).not.toHaveBeenCalled();
+    expect(posted).toEqual([]);
+    open(S, [native('1.5000200')]);
+    expect(await taking.takeOldBack(ticket(), row, quiet)).toMatchObject({ is: 'sent', value: { coin: 'USDC', amount: 10_000_000n } });
+    expect(posted[0].operations).toMatchObject([{ type: 'changeTrust' }, { type: 'claimClaimableBalance' }]);
+  });
+  it('comes back whole to its sender, who opens the link: before its time is over, and after', async () => {
+    for (const until of [soon, soon - 172_800]) {
+      balances = [balance(until)];
+      open(link.publicKey(), [native('3.5000000')], { sequence: '1' });
+      expect(await taking.lookAtLink(ref, S)).toMatchObject({ is: 'ready', own: true, amount: 10_000_000n, beside: 35_000_000n });
+      expect(await taking.takeLink(ref, ticket(), quiet)).toMatchObject({ is: 'sent', value: { coin: 'USDC', amount: 10_000_000n, xlm: 35_000_000n } });
+      expect(accounts.has(link.publicKey())).toBe(false);
+    }
+    // Over for everybody else, and for a key whose own time is over too.
+    balances = [balance(soon - 172_800)];
+    expect(await taking.lookAtLink(ref, T)).toEqual({ is: 'time-over' });
+    expect(await taking.takeLink(ref, { network: 'testnet', account: T }, quiet)).toMatchObject({ is: 'refused' });
+    balances[0].claimants[1].predicate = { abs_before_epoch: String(soon - 172_800) };
+    expect(await taking.lookAtLink(ref, S)).toEqual({ is: 'time-over' });
+  });
+  it('that was made ready says what stays in it when only the money is taken back', async () => {
+    balances = [balance(soon - 172_800)];
+    open(link.publicKey(), [native('3.5000000')], { sequence: '1' });
+    const row = (await links.readLinks())!.old[0];
+    expect(row).toMatchObject({ is: 'over', xlm: 35_000_000n, unshared: false });
+    expect(await taking.takeOldBack(ticket(), row, quiet)).toMatchObject({ is: 'sent', value: { coin: 'USDC', amount: 10_000_000n, xlm: 0n, left: 35_000_000n } });
+    // The link still has it, for whoever opens it.
+    expect(await taking.lookAtLink(ref, S)).toMatchObject({ is: 'ready', coin: 'XLM', amount: 35_000_000n });
+    expect(await taking.takeLink(ref, ticket(), quiet)).toMatchObject({ is: 'sent', value: { coin: 'XLM', amount: 35_000_000n } });
+  });
+  it('that was never shared comes back whole from the list, and its key is kept for as long as it moves something', async () => {
+    mockUnshared = JSON.stringify({ made: { balanceId: balance().id, claimUrl: `https://app.useveilapp.xyz/claim/${balance().id}?network=testnet&note=Hello#s=${link.secret()}` } });
+    open(link.publicKey(), [native('3.5000000')], { sequence: '1' });
+    await links.readLinks();
+    await new Promise((done) => setTimeout(done, 5));
+    expect(mockForget).not.toHaveBeenCalled();
+    balances = [balance(soon - 172_800)];
+    const row = (await links.readLinks())!.old[0];
+    expect(row).toMatchObject({ is: 'over', xlm: 35_000_000n, unshared: true });
+    expect(await taking.takeOldBack(ticket(), row, quiet)).toMatchObject({ is: 'sent', value: { coin: 'USDC', amount: 10_000_000n, xlm: 35_000_000n } });
+    expect(accounts.has(link.publicKey())).toBe(false);
+    await links.readLinks();
+    await new Promise((done) => setTimeout(done, 5));
+    expect(mockForget).toHaveBeenCalledTimes(1);
   });
   it('of somebody else’s key is refused', async () => {
     balances = [balance()];

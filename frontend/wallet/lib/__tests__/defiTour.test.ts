@@ -12,7 +12,7 @@ import { TOUR_PLACES, type TourPlace } from '../defiTourState'
 import { TEST_USDC_FOR_PERPS } from '../perps'
 import { PERPS_MARKETS } from '../perpsMarkets'
 import type { PoolAccount } from '../pools/account'
-import { xlmForPutIn } from '../pools/checks'
+import { SHARE_LINE_LOCKS, xlmForPutIn } from '../pools/checks'
 import type { Pool } from '../pools/list'
 import { depositLimits } from '../yield/open'
 
@@ -143,6 +143,7 @@ describe('what a page’s tour says', () => {
     const aqua = { a: { token: { issuer: 'G', key: 'USDC' } }, b: { token: { issuer: 'G', key: 'AQUA' } } }
     const locks = (pool: unknown, tokens: object) => Number(xlmForPutIn(pool as Pool, { tokens, lines: [] as string[] } as unknown as PoolAccount, 0n).locks) / 1e7
     expect(textOf('pools', mainnet, 'What you need')).toContain(`locks ${locks(usdc, { USDC: 1n })} to ${locks(aqua, {})} XLM: still yours`)
+    expect(textOf('pools', mainnet, 'Getting it back')).toContain(`Take out everything, and the pool’s ${Number(SHARE_LINE_LOCKS) / 1e7} XLM comes back too.`)
     expect(textOf('perps', testnet, 'What you put in')).toContain(`Get ${TEST_USDC_FOR_PERPS} test USDC`)
     for (const { code: asset, name } of PERPS_MARKETS) expect(textOf('perps', testnet, 'Up or down')).toMatch(new RegExp(`${asset}|${name}`))
   })

@@ -18,6 +18,8 @@ function horizonFailure(codes: { transaction?: string; operations?: string[] }) 
 }
 
 describe('horizonErrorMessage', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
   it('explains what tx_insufficient_balance actually means', () => {
     // Not "the account is empty" — the balance cannot fall below the reserve,
     // which is 1 XLM plus 0.5 per trustline. An account holding exactly 1 XLM
@@ -45,9 +47,18 @@ describe('horizonErrorMessage', () => {
     ).toContain("isn't enough of that asset");
   });
 
+  // The network's CHANGE_TRUST_CANNOT_DELETE: a pool's line still uses the coin.
+  it('says that a pool still uses a coin that cannot be taken off', () => {
+    expect(horizonErrorMessage(horizonFailure({ transaction: 'tx_failed', operations: ['op_cannot_delete'] }))).toBe(
+      'A pool you are in still uses this coin. Take everything out of that pool first, then try again.',
+    );
+  });
+
   it('names an unrecognised code rather than inventing a meaning for it', () => {
     const message = horizonErrorMessage(horizonFailure({ transaction: 'tx_not_supported' }));
-    expect(message).toContain('tx_not_supported');
+    // In the console: a screen shows no codes.
+    expect(warn).toHaveBeenCalledWith(expect.any(String), 'tx_not_supported');
+    expect(message).toBe('The network rejected this transaction. Nothing moved. Try again in a moment.');
   });
 
   it('is not fooled by objects that are not Horizon failures', () => {

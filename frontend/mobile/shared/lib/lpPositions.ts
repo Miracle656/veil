@@ -87,7 +87,8 @@ export type LpPositionStatus = 'known' | 'unknown_pair' | 'load_failed'
 export type PoolFetchResult =
   | { status: 'ok'; record: HorizonLiquidityPoolRecord }
   | { status: 'not_found' }
-  | { status: 'error' }
+  /** `busy`: Horizon says it is asked too often. */
+  | { status: 'error'; busy?: true }
 
 /** Accepted entry in a pool lookup map: either a fetch result or a raw record. */
 export type PoolLookupEntry = HorizonLiquidityPoolRecord | PoolFetchResult | null | undefined
@@ -422,7 +423,8 @@ export function resolveLpPositions(
 /**
  * Fetch a single Horizon liquidity pool record by ID with a bounded timeout.
  * Distinguishes `not_found` (HTTP 404 / malformed pool) from `error` (timeout,
- * network error, 5xx) so callers never misreport a load failure as a missing pool.
+ * network error, 5xx, another pool's record) so callers never misreport a load
+ * failure as a missing pool.
  */
 export async function fetchHorizonLiquidityPool(
   horizonUrl: string,
@@ -443,11 +445,13 @@ export async function fetchHorizonLiquidityPool(
       ? await fetchFn(url, { signal: controller.signal })
       : await fetchFn(url)
     if (res.status === 404) return { status: 'not_found' }
+    if (res.status === 429) return { status: 'error', busy: true }
     if (!res.ok) return { status: 'error' }
     const record = (await res.json()) as HorizonLiquidityPoolRecord
     if (!record || typeof record.id !== 'string' || !Array.isArray(record.reserves)) {
       return { status: 'not_found' }
     }
+    if (record.id !== poolId) return { status: 'error' }
     return { status: 'ok', record }
   } catch {
     return { status: 'error' }

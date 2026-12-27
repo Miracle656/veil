@@ -22,7 +22,7 @@ import { DeckCardContext, type DeckCard } from './card';
  *
  * One number, `k`, is 0 in the deck and 1 open. A tap, a finger, Android's back and
  * the way back at the top all write it, on the UI thread; the card, the cards below
- * it, its name and the parts of its screen only read it. Nothing is laid out while a
+ * it, its name and the parts of its screen only read it. No size changes while a
  * card moves. The rules (when a finger opens, how long the rest takes) are in `rules`
  * below, where the tests read them.
  *

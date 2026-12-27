@@ -15,7 +15,7 @@ import { catchAll } from '../testing/http';
 const other = Keypair.random().publicKey();
 const HASH = 'ab'.repeat(32);
 const xlm: Held = { code: 'XLM', issuer: null, name: '', usd: null, account: 1_000_000_000n, spending: 900_000_000n, wallet: 0n };
-const now: SendNow = { network: 'testnet', account: mockKey.publicKey(), coins: [xlm], wallet: null, walletShut: null, walletRead: true, fee: 100n, callRoom: 0n };
+const now: SendNow = { network: 'testnet', account: mockKey.publicKey(), coins: [xlm], lines: [], wallet: null, walletShut: null, walletRead: true, fee: 100n, callRoom: 0n };
 const quote = () => quoteSend({ now, coin: xlm, typed: '4', to: { address: other, kind: 'account', name: null, request: null, behind: null }, memo: null });
 const line = { asset_type: 'native', balance: '50.0000000', limit: '', buying_liabilities: '0.0000000', selling_liabilities: '0.0000000' };
 

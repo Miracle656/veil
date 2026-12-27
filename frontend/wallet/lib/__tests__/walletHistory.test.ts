@@ -4,8 +4,11 @@ Object.assign(globalThis, { TextDecoder, TextEncoder })
 import { Keypair, StrKey } from '@stellar/stellar-sdk'
 import { encodeMuxedContract } from '@veil/muxed-contract'
 
+import { VEIL_FEE_ACCOUNT } from '../platformFee'
+import { recentlyPaid } from '../recentlyPaid'
 import { encodeSpendingAddress } from '../spendingAddress'
 import { mapOperations, type HorizonOperation } from '../walletHistory'
+import { CALLS, USDC, byWayOfAnotherCoin, contractCall, swapAndFriend, swapByContract, swapWithQuarter, swapWithTenth, type Told } from './fixtures/exchange'
 
 // Placeholders, not addresses: the mapper only compares strings, and no real
 // account or wallet belongs in a test file.
@@ -134,6 +137,8 @@ describe('the web history shows what the wallet contract did', () => {
     const rows = mapOperations(
       [
         op({ type: 'invoke_host_function', asset_balance_changes: [] }),
+        // What Horizon says of a call that moved nothing at all.
+        op({ type: 'invoke_host_function', asset_balance_changes: null }),
         op({
           type: 'invoke_host_function',
           asset_balance_changes: [{ ...usdc, type: 'transfer', from: POOL, to: BANK, amount: '1.0000000' }],
@@ -208,6 +213,112 @@ describe('classic operations still map as before', () => {
     const rows = mapOperations([op({ ...usdc, from: SPENDING, to: FEES, amount: '1.0000000' })], MINE)
     expect(rows[0].hash).toMatch(/^hash-/)
     expect(rows[0].timestamp).toBe(Math.floor(Date.parse('2026-11-17T10:00:00Z') / 1000))
+  })
+})
+
+describe('a swap, as Horizon tells of it', () => {
+  const people = { me: SPENDING, exchange: FEES, friend: BANK, other: POOL, issuer: 'G-ISSUER' }
+  /** Horizon gives them newest first. */
+  const rowsOf = ({ operations }: Told) => mapOperations([...operations].reverse(), MINE)
+
+  // Breaks: the exchange's fee is on the list as money sent to a stranger, and the swap says less than what was given.
+  it.each([
+    ['0.1%', swapWithTenth(people), { amount: '152277.8529544', asset: 'XLM', destAmount: '16756.9687175', destAsset: 'USDC', exchangeFee: { amount: '152.2778529', asset: 'XLM' } }],
+    ['0.25%', swapWithQuarter(people), { amount: '9.3735629', asset: 'USDC', destAmount: '80.6626230', destAsset: 'XLM', exchangeFee: { amount: '0.0234339', asset: 'USDC' } }],
+  ])('is one row with all that was given and the exchange’s fee of %s in it', (_, told, swap) => {
+    const { id, transaction_hash: hash } = told.operations[0]
+    expect(rowsOf(told)).toEqual([{ id, hash, timestamp: Math.floor(Date.parse(told.at) / 1000), type: 'swapped', counterparty: 'Stellar DEX', ...swap }])
+  })
+
+  it('leaves a payment to a friend in the same transaction where it is', () => {
+    expect(rowsOf(swapAndFriend(people))).toMatchObject([
+      { type: 'sent', amount: '5.0000000', asset: 'USDC', counterparty: BANK },
+      { type: 'swapped', amount: '9.3735629', exchangeFee: { amount: '0.0234339', asset: 'USDC' } },
+    ])
+  })
+
+  it('takes the payment behind it for the fee, and not a small one to a friend before it', () => {
+    const told = swapWithQuarter(people)
+    const friend = { ...told.operations[1], id: 'friend', to: BANK, amount: '0.0100000' }
+    expect(rowsOf({ ...told, operations: [friend, ...told.operations] })).toMatchObject([
+      { type: 'swapped', exchangeFee: { amount: '0.0234339', asset: 'USDC' } },
+      { type: 'sent', id: 'friend', amount: '0.0100000' },
+    ])
+  })
+
+  it('has no such fee when it went through a contract', () => {
+    const [row, ...more] = rowsOf(swapByContract(people))
+    expect(row).toMatchObject({ type: 'swapped', amount: '18.0000000', asset: 'XLM', destAmount: '2.0986253', destAsset: 'USDC' })
+    expect([row.exchangeFee, more]).toEqual([undefined, []])
+  })
+})
+
+describe('a contract call that moves more than one sum', () => {
+  const people = { me: SPENDING, exchange: FEES, friend: BANK, other: POOL, issuer: 'G-ISSUER' }
+  const rowsOf = (moves: Parameters<typeof contractCall>[1]) => mapOperations(contractCall(SPENDING, moves).operations, MINE)
+  const says = (rows: ReturnType<typeof rowsOf>) =>
+    rows.map(({ type, amount, asset, destAmount, destAsset, counterparty }) => `${type} ${amount} ${asset}${destAmount ? ` for ${destAmount} ${destAsset}` : ''}, ${counterparty}`)
+
+  // Breaks: a part of what a call took or gave is told as if it were all, and the rest is nowhere.
+  it.each([
+    ['one swap, with every part of what came', CALLS.inParts, ['swapped 274.5153571 USDC for 2363.2296984 XLM, C-SOME-POOL']],
+    ['one swap, without what was given back', CALLS.givesBack, ['swapped 17.5000000 XLM for 2.0986253 USDC, C-SOME-POOL']],
+    ['one payment, with all that it took, when a friend got another coin for it', CALLS.paysInAnotherCoin, ['sent 4822.8996698 XLM, G-SOMEONE-ELSE']],
+    ['a row for each coin when it took two', CALLS.putsInTwo, ['sent 800.0000000 XLM, C-SOME-POOL', 'sent 100.0000000 USDC, C-SOME-POOL']],
+    ['a row for each coin when it took two for one', CALLS.takesTwoForOne, ['sent 3.0000000 AQUA, C-SOME-POOL', 'received 2.0986253 USDC, C-SOME-POOL', 'sent 18.0000000 XLM, C-SOME-POOL']],
+    ['a row for each coin when it gave two for one', CALLS.givesTwoForOne, ['received 3.0000000 AQUA, C-SOME-POOL', 'received 2.0986253 USDC, C-SOME-POOL', 'sent 18.0000000 XLM, C-SOME-POOL']],
+    ['a row for each who was paid', CALLS.paysThree, ['sent 2.0000000 USDC, G-FEE-COLLECTOR', 'sent 3.0000000 USDC, C-SOME-POOL', 'sent 6.0000000 USDC, G-SOMEONE-ELSE']],
+    ['a row for a friend who got a part of what came', CALLS.swapsAndPays, ['sent 2.0000000 USDC, G-SOMEONE-ELSE', 'received 2.0986253 USDC, C-SOME-POOL', 'sent 18.0000000 XLM, C-SOME-POOL']],
+    ['a row for where it came from, and one for where it went', CALLS.movesOn, ['sent 0.2107798 USDC, G-FEE-COLLECTOR', 'received 0.2107798 USDC, C-SOME-POOL']],
+    ['both ways of what went and came back', CALLS.givesAllBack, ['received 4.4812307 XLM, C-SOME-POOL', 'sent 4.4812307 XLM, C-SOME-POOL']],
+  ])('is %s', (_, moves, told) => {
+    const rows = rowsOf(moves(people))
+    expect(says(rows)).toEqual(told)
+    // The first that it did has the operation's own id, and the others are told apart by theirs. The newest is on top.
+    const [{ id }] = contractCall(SPENDING, moves(people)).operations
+    expect(rows.map((row) => row.id).reverse()).toEqual(rows.map((_, i) => (i ? `${id}.${i}` : id)))
+  })
+
+  it('has a row for each address of a shop that was paid', () => {
+    const shop = Keypair.random().publicKey()
+    const rows = rowsOf([7n, 104n].map((noted) => ({ from: SPENDING, to: shop, coin: USDC, units: 50_000_000n, noted })))
+    expect(rows.map(({ amount, counterparty }) => `${amount} ${counterparty}`)).toEqual(['104', '7'].map((id) => `5.0000000 ${encodeSpendingAddress(shop, id)}`))
+  })
+
+  it('has one row for a coin that was made for the person in parts', () => {
+    const made = ['0.6701753', '0.7443343', '0.7663684'].map((amount) => ({ asset_type: 'credit_alphanum4', asset_code: 'KALE', asset_issuer: 'G-ISSUER', type: 'mint', to: SPENDING, amount }))
+    expect(says(mapOperations([op({ type: 'invoke_host_function', asset_balance_changes: made })], MINE))).toEqual(['received 2.1808780 KALE, unknown'])
+  })
+
+  // Breaks: "People you have paid" has the account that collects Veil's fee on it.
+  it('names the one who was paid, and not Veil', () => {
+    const paid = (to: string, units: bigint) => ({ from: SPENDING, to, coin: USDC, units })
+    expect(recentlyPaid(rowsOf([paid(BANK, 100_000_000n), paid(VEIL_FEE_ACCOUNT, 500_000n)]))).toEqual([BANK])
+  })
+})
+
+describe('money that somebody pays by way of another coin', () => {
+  const kinds = ['path_payment_strict_send', 'path_payment_strict_receive']
+  const other = { other: POOL, issuer: 'G-ISSUER' }
+
+  // Breaks: money from somebody else is on the list as a swap that the person never made.
+  it.each(kinds)('is received: what arrived, and from whom (%s)', (kind) => {
+    const [row, ...more] = mapOperations(byWayOfAnotherCoin({ from: BANK, to: SPENDING, ...other }, 66_000_400, kind).operations, MINE)
+    expect(row).toMatchObject({ type: 'received', amount: '24.6443494', asset: 'USDZ', counterparty: BANK })
+    expect([row.destAmount, more]).toEqual([undefined, []])
+  })
+
+  it.each(kinds)('is sent: what left, and to whom (%s)', (kind) => {
+    const [row, ...more] = mapOperations(byWayOfAnotherCoin({ from: SPENDING, to: BANK, ...other }, 66_000_400, kind).operations, MINE)
+    expect(row).toMatchObject({ type: 'sent', amount: '22.8200000', asset: 'EURZ', counterparty: BANK })
+    expect([row.destAmount, more]).toEqual([undefined, []])
+  })
+
+  it('names the address with a number (M) that was paid', () => {
+    const shop = Keypair.random().publicKey()
+    const M = encodeSpendingAddress(shop, '104')
+    const [paid] = byWayOfAnotherCoin({ from: SPENDING, to: shop, ...other }).operations
+    expect(mapOperations([{ ...paid, to_muxed: M }], MINE)[0].counterparty).toBe(M)
   })
 })
 

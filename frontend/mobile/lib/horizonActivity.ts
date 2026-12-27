@@ -1,9 +1,11 @@
 import { Address, Asset, Horizon, StrKey, scValToNative, xdr, rpc as SorobanRpc } from '@stellar/stellar-sdk';
 
+import { coinOf, exchangeFees, givenFor, isOwnSwap, sumOf } from '../shared/lib/exchangeFee';
+import { whatMoved, type Transfer } from '../shared/lib/whatMoved';
 import { getNetwork } from './network';
 import { getFeePayerAddress } from './activity';
 import { withVeilFees, type TxRecord } from './activityFeed';
-import { isDustAmount } from './dust';
+import { DUST_AMOUNT_LABEL, isDustAmount } from './dust';
 
 /** Trim a Horizon amount ("2500.0000000") to a clean grouped number. */
 function fmt(raw: string | undefined): string {
@@ -42,48 +44,113 @@ const sacScan: { key: string; lastLedger: number; records: TxRecord[] } = {
   records: [],
 };
 
-/** Scan one [start, end] window, following the cursor a few pages. */
+/** The number of the network's last ledger. It is in what a node says of itself, which is a few bytes. Asked for the last ledger, the node sends all of it. */
+async function lastLedgerOf(server: SorobanRpc.Server): Promise<number> {
+  const said = await server.getHealth().catch(() => null);
+  return said?.latestLedger || (await server.getLatestLedger()).sequence;
+}
+
+/** Scan one [start, end] window, with both of these ledgers, following the cursor a few pages. `latestLedger` is the last that the node had. */
 async function scanWindow(
   server: SorobanRpc.Server,
   filters: SorobanRpc.Server.GetEventsRequest['filters'],
   startLedger: number,
   endLedger: number,
-): Promise<SorobanRpc.Api.EventResponse[]> {
+): Promise<{ events: SorobanRpc.Api.EventResponse[]; latestLedger: number }> {
   const events: SorobanRpc.Api.EventResponse[] = [];
+  let latestLedger = Infinity;
   let cursor: string | undefined;
   for (let page = 0; page < 4; page++) {
     // Follow-up pages: cursor and ledger range are mutually exclusive per the
     // RPC, so the walk can overrun endLedger into already-covered ledgers —
     // the id-dedupe downstream absorbs the overlap.
     const res = await server.getEvents(
-      cursor ? { cursor, filters, limit: EVENTS_PAGE } : { startLedger, endLedger, filters, limit: EVENTS_PAGE },
+      // The RPC leaves out the ledger that is given as the end.
+      cursor ? { cursor, filters, limit: EVENTS_PAGE } : { startLedger, endLedger: endLedger + 1, filters, limit: EVENTS_PAGE },
     );
     events.push(...res.events);
+    latestLedger = Math.min(latestLedger, res.latestLedger);
     cursor = (res as { cursor?: string }).cursor;
     // The RPC gives a cursor with every answer. A page that is not full has all there was.
     if (!cursor || res.events.length < EVENTS_PAGE) break;
   }
-  return events;
+  return { events, latestLedger };
 }
 
+/** The contract that this network has for a coin, "native" or "CODE:ISSUER". It is worked out once in a look, since that takes a hash. */
+function coinContracts(networkPassphrase: string): (coin: string) => string {
+  const known = new Map<string, string>();
+  return (coin) => {
+    const [code, issuer] = coin.split(':');
+    const contract = known.get(coin) ?? (coin === 'native' ? Asset.native() : new Asset(code, issuer)).contractId(networkPassphrase);
+    known.set(coin, contract);
+    return contract;
+  };
+}
+
+/** An operation as Horizon tells it. */
+type Operation = Transfer & { id: string; created_at?: string; paging_token?: string; [field: string]: unknown };
+
+/** A transfer in the network's events, as the payment that Horizon would tell. Null when it cannot be read, or is not from the contract of its coin. */
+function paymentOf(ev: SorobanRpc.Api.EventResponse, contractOf: (coin: string) => string): Operation | null {
+  try {
+    // The coin is in the fourth topic, and the coin's own contract is the one that knows of its transfers.
+    const [, from, to, coin] = ev.topic.map((part) => String(scValToNative(part)));
+    if (ev.contractId?.contractId() !== contractOf(coin)) return null;
+    // A transfer to an address with a number (M…, W…) carries the amount and the number together.
+    const value = scValToNative(ev.value) as bigint | { amount: bigint; to_muxed_id?: unknown };
+    const { amount, to_muxed_id } = typeof value === 'object' ? value : { amount: value, to_muxed_id: undefined };
+    const units = BigInt(amount);
+    if (units < 0n) return null;
+    return {
+      id: ev.id,
+      type: 'payment',
+      transaction_hash: ev.txHash,
+      created_at: ev.ledgerClosedAt,
+      from,
+      to,
+      amount: sumOf(units),
+      ...(coin === 'native' ? { asset_type: 'native' } : { asset_type: 'credit', asset_code: coin.split(':')[0], asset_issuer: coin.split(':')[1] }),
+      to_muxed_id,
+    };
+  } catch {
+    return null;
+  }
+}
 
 /**
- * The asset code carried in a SAC transfer's fourth topic.
- *
- * The Stellar Asset Contract emits "native" for XLM and "CODE:ISSUER" for an
- * issued asset. Falls back to XLM when the topic is absent, which is what older
- * events look like.
+ * The transfers of one operation as one, where they are. On Stellar's exchange an operation pays
+ * each offer that it takes and is paid by it, and its last transfer hands over all that was bought:
+ * that is one swap, or one payment by way of another coin. So is a contract that takes one coin and
+ * gives another. Two coins that go into a pool, or come out of it, are one move. Anything else
+ * is a payment for each coin and each address.
  */
-export function assetFromTopic(topic: unknown): string {
-  if (!topic) return 'XLM';
-  try {
-    const raw = String(scValToNative(topic as never));
-    if (!raw || raw === 'native') return 'XLM';
-    const code = raw.split(':')[0];
-    return code && code.length > 0 ? code : 'XLM';
-  } catch {
-    return 'XLM';
+function inOne(legs: Operation[], mine: Set<string>): Operation[] {
+  const out = legs.filter(({ from, to }) => mine.has(from!) && !mine.has(to!));
+  const into = legs.filter(({ from, to }) => !mine.has(from!) && mine.has(to!));
+
+  const pool = legs.length !== 2 ? '' : out.length === 2 ? out[0]!.to! : into.length === 2 ? into[0]!.from! : '';
+  if (StrKey.isValidLiquidityPool(pool)) {
+    const [type, reserves] = out.length ? ['liquidity_pool_deposit', 'reserves_deposited'] : ['liquidity_pool_withdraw', 'reserves_received'];
+    return [{ ...legs[0]!, type, liquidity_pool_id: pool, [reserves]: legs.map((one) => ({ asset: coinOf(one), amount: one.amount })) }];
   }
+
+  // What only went from one address of the person's to the other is told as that.
+  const moved = whatMoved(legs, mine);
+  return moved.length ? moved : legs;
+}
+
+/** The events of one look, as the operations that Horizon would tell, in the order of the ledger. */
+function operationsOf(events: SorobanRpc.Api.EventResponse[], mine: Set<string>, networkPassphrase: string): Operation[] {
+  const operations = new Map<string, Operation[]>();
+  const contractOf = coinContracts(networkPassphrase);
+  // The same event can be in two answers. Its id begins with the number of its operation.
+  for (const ev of new Map(events.map((one) => [one.id, one])).values()) {
+    const leg = paymentOf(ev, contractOf);
+    const of = `${ev.txHash} ${ev.id.split('-')[0]}`;
+    if (leg) operations.set(of, [...(operations.get(of) ?? []), leg]);
+  }
+  return [...operations.values()].flatMap((legs) => inOne(legs, mine));
 }
 
 async function loadContractSacActivity(addresses: string[], limit: number): Promise<TxRecord[]> {
@@ -93,7 +160,7 @@ async function loadContractSacActivity(addresses: string[], limit: number): Prom
   try {
     const mine = new Set(addresses);
     const server = new SorobanRpc.Server(net.rpcUrl);
-    const latest = await server.getLatestLedger();
+    const latest = await lastLedgerOf(server);
 
     const transferSym = xdr.ScVal.scvSymbol('transfer').toXDR('base64');
     const topics = addresses.flatMap((a) => {
@@ -111,15 +178,22 @@ async function loadContractSacActivity(addresses: string[], limit: number): Prom
     const filters = [{ type: 'contract' as const, topics }];
 
     const events: SorobanRpc.Api.EventResponse[] = [];
-    const incremental = !!cached && cached.lastLedger > 0 && latest.sequence - cached.lastLedger < CHUNK;
+    // One address can stand for several nodes, and the one that knows the events can be behind: the next look goes on from there.
+    let readTo = latest;
+    const scan = async (startLedger: number, endLedger: number) => {
+      const read = await scanWindow(server, filters, startLedger, endLedger);
+      events.push(...read.events);
+      readTo = Math.min(readTo, read.latestLedger);
+    };
+    const incremental = !!cached && cached.lastLedger > 0 && latest - cached.lastLedger < CHUNK;
     if (incremental) {
-      if (latest.sequence > cached.lastLedger) {
+      if (latest > cached.lastLedger) {
         // One small window since the last scan; on failure keep the cache and
         // DON'T advance, so the next poll retries the same span.
         try {
-          events.push(...(await scanWindow(server, filters, cached.lastLedger + 1, latest.sequence)));
+          await scan(cached.lastLedger + 1, latest);
         } catch {
-          return cached.records.slice(0, limit);
+          return upTo(limit, cached.records);
         }
       }
     } else {
@@ -127,10 +201,10 @@ async function loadContractSacActivity(addresses: string[], limit: number): Prom
       // recent activity. A failed chunk retries once at half width (the RPC's
       // cost estimate varies with ledger contents), then concedes its slice.
       for (let c = 0; c < BACKSCAN_CHUNKS; c++) {
-        const endLedger = latest.sequence - c * CHUNK;
+        const endLedger = latest - c * CHUNK;
         for (const width of [CHUNK, Math.floor(CHUNK / 2)]) {
           try {
-            events.push(...(await scanWindow(server, filters, Math.max(1, endLedger - width + 1), endLedger)));
+            await scan(Math.max(1, endLedger - width + 1), endLedger);
             break;
           } catch {
             // fall through to the narrower width, or concede the chunk
@@ -140,53 +214,22 @@ async function loadContractSacActivity(addresses: string[], limit: number): Prom
       }
     }
 
-    const fresh: TxRecord[] = [];
-    for (const ev of events) {
-      try {
-        const topic = ev.topic;
-        const from = String(scValToNative(topic[1]!));
-        const to = String(scValToNative(topic[2]!));
-        // A transfer to an address with a number (M…, W…) carries the amount and the number together.
-        const value = scValToNative(ev.value) as bigint | { amount: bigint; to_muxed_id?: unknown };
-        const numbered = typeof value === 'object' && value.to_muxed_id != null ? String(value.to_muxed_id) : undefined;
-        const amountNum = Number(typeof value === 'object' ? value.amount : value) / 10_000_000;
-        if (!Number.isFinite(amountNum)) continue;
-        const sent = mine.has(from);
-        fresh.push({
-          id: ev.id,
-          type: sent ? 'sent' : 'received',
-          amount: amountNum.toLocaleString('en-US', { maximumFractionDigits: 4 }),
-          isDust: isDustAmount(amountNum),
-          // The SAC puts the asset in the fourth topic ("native", or
-          // "CODE:ISSUER"), which is why the filters above reserve a slot for
-          // it. Hardcoding XLM here labelled every USDC movement as XLM.
-          asset: assetFromTopic(topic[3]),
-          counterparty: sent ? to : from,
-          timestamp: ev.ledgerClosedAt ? Math.floor(new Date(ev.ledgerClosedAt).getTime() / 1000) : 0,
-          hash: ev.txHash,
-          ...(numbered && { numbered }),
-        });
-      } catch {
-        // skip malformed event
-      }
-    }
+    const operations = operationsOf(events, mine, net.networkPassphrase);
+    const fees = exchangeFees(operations, mine);
+    const counted = new Set(fees.values());
+    const fresh = operations.filter((op) => !counted.has(op)).flatMap((op) => rowOf(op, mine, fees.get(op)) ?? []);
 
-    // Merge with the cache, dedupe by event id, newest first.
-    const seen = new Set<string>();
-    const merged: TxRecord[] = [];
-    for (const r of [...fresh, ...(incremental && cached ? cached.records : [])]) {
-      if (seen.has(r.id)) continue;
-      seen.add(r.id);
-      merged.push(r);
-    }
+    // Merge with the cache, newest first. A transaction that was read again is as it was read last.
+    const again = new Set(fresh.map(({ hash }) => hash));
+    const merged = [...fresh, ...(incremental && cached ? cached.records.filter(({ hash }) => !again.has(hash)) : [])];
     merged.sort((a, b) => b.timestamp - a.timestamp);
 
     sacScan.key = key;
-    sacScan.lastLedger = latest.sequence;
+    sacScan.lastLedger = readTo;
     sacScan.records = merged.slice(0, MAX_CACHED);
-    return sacScan.records.slice(0, limit);
+    return upTo(limit, sacScan.records);
   } catch {
-    return cached ? cached.records.slice(0, limit) : [];
+    return cached ? upTo(limit, cached.records) : [];
   }
 }
 
@@ -194,54 +237,34 @@ async function loadContractSacActivity(addresses: string[], limit: number): Prom
 type BalanceChange = {
   asset_type?: string;
   asset_code?: string;
+  asset_issuer?: string;
   type?: string;
   from?: string;
   to?: string;
   amount?: string;
+  /** The number in the address that was paid. */
+  destination_muxed_id?: string;
 };
 
 /**
- * Turn a Soroban invocation into a feed row using Horizon's
+ * Turn a Soroban invocation into feed rows using Horizon's
  * `asset_balance_changes`. This is what makes a swap legible: the op carries
  * every leg (XLM out, USDC in, plus the router's internal hops), so an
  * invocation that both spends and receives is a SWAP rather than two unrelated
- * transfers to contract addresses nobody recognizes. Legs between two
- * addresses that are both ours, or neither, are the router's business and are
- * ignored.
+ * transfers to contract addresses nobody recognizes. The events of the same call
+ * have the same legs, and lib/whatMoved makes the same rows of both.
+ *
+ * The first row has the operation's id. The others are "….1", since "…-1" is an event's.
  */
-export function invocationToRecord(
+export function invocationToRecords(
   changes: BalanceChange[],
   mine: Set<string>,
   base: { id: string; timestamp: number; hash?: string },
-): TxRecord | null {
-  const sent = changes.filter((c) => c.from && mine.has(c.from) && !(c.to && mine.has(c.to)));
-  const received = changes.filter((c) => c.to && mine.has(c.to) && !(c.from && mine.has(c.from)));
-
-  const assetOfChange = (c: BalanceChange) => assetOf(c.asset_type, c.asset_code);
-
-  if (sent.length > 0 && received.length > 0) {
-    const from = sent[0]!;
-    const to = received[received.length - 1]!;
-    return {
-      ...base,
-      type: 'swapped',
-      amount: fmt(from.amount),
-      isDust: isDustAmount(from.amount),
-      asset: assetOfChange(from),
-      counterparty: String(to.from ?? 'unknown'),
-      destAmount: fmt(to.amount),
-      destAsset: assetOfChange(to),
-    };
-  }
-  if (sent.length > 0) {
-    const c = sent[0]!;
-    return { ...base, type: 'sent', amount: fmt(c.amount), isDust: isDustAmount(c.amount), asset: assetOfChange(c), counterparty: String(c.to ?? 'unknown') };
-  }
-  if (received.length > 0) {
-    const c = received[0]!;
-    return { ...base, type: 'received', amount: fmt(c.amount), isDust: isDustAmount(c.amount), asset: assetOfChange(c), counterparty: String(c.from ?? 'unknown') };
-  }
-  return null; // nothing of ours moved (e.g. a pure read, or a deploy)
+): TxRecord[] {
+  const legs = changes.map((one): Operation => ({ ...one, id: base.id, type: 'payment', to_muxed_id: one.destination_muxed_id }));
+  return whatMoved(legs, mine)
+    .flatMap((one) => rowOf(one, mine) ?? [])
+    .map((row, i) => ({ ...row, ...base, id: i ? `${base.id}.${i}` : base.id }));
 }
 
 type Reserve = { asset?: string; amount?: string };
@@ -261,6 +284,38 @@ function poolMove(op: Record<string, unknown>, pool: 'in' | 'out', base: Pick<Tx
     destAmount: second.amount,
     destAsset: second.asset,
   };
+}
+
+/**
+ * The row of a payment, or of a move into a pool or out of it. Null for every other operation.
+ *
+ * A payment by way of another coin leaves as one coin and arrives as another: whoever sent it sees
+ * what left, and whoever was paid sees what arrived. It is a swap only when it came back to the
+ * person. The exchange's `fee` for that is part of what was given.
+ */
+function rowOf(op: Operation, mine: Set<string>, fee?: Operation): TxRecord | null {
+  const { type } = op;
+  const base = { id: String(op.id), timestamp: op.created_at ? Math.floor(new Date(op.created_at).getTime() / 1000) : 0, hash: op.transaction_hash };
+  if (type === 'liquidity_pool_deposit' || type === 'liquidity_pool_withdraw') return poolMove(op, type === 'liquidity_pool_deposit' ? 'in' : 'out', base);
+  if (type !== 'payment' && !type.startsWith('path_payment')) return null;
+
+  const sent = !!op.from && mine.has(op.from);
+  const arrived = { sum: op.amount, asset: assetOf(op.asset_type, op.asset_code) };
+  const left = op.source_amount === undefined ? arrived : { sum: givenFor(op, fee), asset: assetOf(op.source_asset_type, op.source_asset_code) };
+  const { sum, asset } = sent ? left : arrived;
+  const row = { ...base, amount: fmt(sum), isDust: isDustAmount(sum), asset, counterparty: String((sent ? op.to : op.from) ?? 'unknown') };
+  if (isOwnSwap(op, mine)) {
+    return {
+      ...row,
+      type: 'swapped',
+      ...(op.through && { counterparty: op.through }),
+      destAmount: fmt(arrived.sum),
+      destAsset: arrived.asset,
+      ...(fee && { exchangeFee: { amount: isDustAmount(fee.amount) ? DUST_AMOUNT_LABEL : fmt(fee.amount), asset } }),
+    };
+  }
+  // The number in the address that was paid: which of the person's deposit addresses it was.
+  return { ...row, type: sent ? 'sent' : 'received', ...(op.to_muxed_id != null && { numbered: String(op.to_muxed_id) }) };
 }
 
 /**
@@ -289,11 +344,18 @@ export type HorizonActivityPage = {
  * `mine` is every address that counts as us (the fee-payer and, for a smart
  * wallet, the contract), so direction is judged against both.
  */
-/** A classic page plus the operation each row came from, for paging. */
+/** A classic page plus where each row's transaction ends, for paging. */
 type ClassicActivityPage = HorizonActivityPage & {
-  /** Row id → paging token of the operation that produced it. */
+  /** By a row's id, the paging token of the oldest operation of its transaction. */
   rowTokens: Map<string, string>;
 };
+
+/** The first `limit` rows, and what is left of the last one's transaction. */
+function upTo(limit: number, rows: TxRecord[]): TxRecord[] {
+  let end = limit;
+  while (rows[end]?.hash && rows[end]!.hash === rows[end - 1]!.hash) end++;
+  return rows.slice(0, end);
+}
 
 const leftover = new Map<string, string>();
 /** What an account that was closed still had. The operation does not say it, only its effects do. Null when they were not read. */
@@ -311,15 +373,19 @@ async function leftIn(server: Horizon.Server, operation: string): Promise<string
   }
 }
 
+/** How many answers are read, one after the other, until there is something to tell. */
+const MOST_ANSWERS = 5;
+
 async function loadClassicActivity(
   account: string,
   mine: Set<string>,
   limit: number,
   cursor?: string,
   loud = false,
+  answers = 1,
 ): Promise<ClassicActivityPage> {
   const server = new Horizon.Server(getNetwork().horizonUrl);
-  let records: Array<Record<string, unknown>>;
+  let answer: Operation[];
   const asked = Math.min(200, Math.max(limit, limit * 4));
   try {
     // Over-fetch: many operation types (manage_data breadcrumbs, change_trust,
@@ -335,7 +401,7 @@ async function loadClassicActivity(
     // immediately before it, so consecutive pages never overlap.
     if (cursor) operations = operations.cursor(cursor);
     const page = await operations.call();
-    records = page.records as unknown as Array<Record<string, unknown>>;
+    answer = page.records as unknown as Operation[];
   } catch (error) {
     // A first load degrades to an empty feed. An explicitly requested older
     // page must fail loudly instead: the screen keeps its rows and offers a
@@ -346,6 +412,13 @@ async function loadClassicActivity(
     return { records: [], nextCursor: null, ended: true, rowTokens: new Map() };
   }
 
+  // An answer that is full can end inside a transaction. That one is for the next page, where it is whole.
+  const last = answer[answer.length - 1]?.transaction_hash;
+  const cut = answer.length < asked ? -1 : answer.findIndex((op) => op.transaction_hash === last);
+  const records = cut > 0 ? answer.slice(0, cut) : answer;
+  // Horizon gives the newest first.
+  const fees = exchangeFees([...records].reverse(), mine);
+  const counted = new Set(fees.values());
   const out: TxRecord[] = [];
   // Which operation produced each row, and where the loop stopped. The cursor
   // has to point at the last operation whose row was SHOWN. The page is
@@ -356,20 +429,19 @@ async function loadClassicActivity(
   const rowTokens = new Map<string, string>();
   let lastShownIndex = -1;
   let exhausted = true;
+  let addedFrom = 0;
 
   for (let i = 0; i < records.length; i++) {
     const r = records[i]!;
-    const addedFrom = out.length;
 
     if (String(r['type'] ?? '') === 'invoke_host_function') {
       const changes = (r['asset_balance_changes'] as BalanceChange[] | undefined) ?? [];
       const createdAt = String(r['created_at'] ?? '');
-      const record = invocationToRecord(changes, mine, {
+      out.push(...invocationToRecords(changes, mine, {
         id: String(r['id'] ?? ''),
         timestamp: createdAt ? Math.floor(new Date(createdAt).getTime() / 1000) : 0,
         hash: r['transaction_hash'] ? String(r['transaction_hash']) : undefined,
-      });
-      if (record) out.push(record);
+      }));
     } else {
       const type = String(r['type'] ?? '');
       const id = String(r['id'] ?? '');
@@ -377,24 +449,7 @@ async function loadClassicActivity(
       const createdAt = String(r['created_at'] ?? '');
       const timestamp = createdAt ? Math.floor(new Date(createdAt).getTime() / 1000) : 0;
 
-      if (type === 'payment') {
-        const sent = r['from'] === account;
-        out.push({
-          id,
-          type: sent ? 'sent' : 'received',
-          amount: fmt(r['amount'] as string),
-          isDust: isDustAmount(r['amount'] as string),
-          asset: assetOf(r['asset_type'] as string, r['asset_code'] as string),
-          counterparty: String((sent ? r['to'] : r['from']) ?? 'unknown'),
-          timestamp,
-          hash,
-          // The number in the address that was paid: which of the person's deposit addresses it was.
-          ...(r['to_muxed_id'] != null && { numbered: String(r['to_muxed_id']) }),
-        });
-      } else if (type === 'liquidity_pool_deposit' || type === 'liquidity_pool_withdraw') {
-        const record = poolMove(r, type === 'liquidity_pool_deposit' ? 'in' : 'out', { id, timestamp, hash });
-        if (record) out.push(record);
-      } else if (type === 'create_account') {
+      if (type === 'create_account') {
         const sent = r['funder'] === account;
         out.push({
           id,
@@ -412,29 +467,23 @@ async function loadClassicActivity(
         if (amount !== null) {
           out.push({ id, type: 'received', amount: fmt(amount), isDust: isDustAmount(amount), asset: 'XLM', counterparty: String(r['account'] ?? 'unknown'), timestamp, hash, step: 'closed' });
         }
-      } else if (type.startsWith('path_payment')) {
-        const sent = r['from'] === account;
-        out.push({
-          id,
-          type: 'swapped',
-          amount: fmt((r['source_amount'] as string) ?? (r['amount'] as string)),
-          isDust: isDustAmount((r['source_amount'] as string) ?? (r['amount'] as string)),
-          asset: assetOf(r['source_asset_type'] as string, r['source_asset_code'] as string),
-          counterparty: String((sent ? r['to'] : r['from']) ?? 'unknown'),
-          timestamp,
-          hash,
-          destAmount: fmt(r['amount'] as string),
-          destAsset: assetOf(r['asset_type'] as string, r['asset_code'] as string),
-        });
+      } else {
+        // A swap has the exchange's fee in it, so the payment itself is not told besides.
+        const record = counted.has(r) ? null : rowOf(r, mine, fees.get(r));
+        if (record) out.push(record);
       }
     }
 
+    // A page ends where a transaction ends.
+    const next = records[i + 1];
+    if (next && next.transaction_hash === r.transaction_hash) continue;
     if (out.length > addedFrom) {
       lastShownIndex = i;
       const token = r['paging_token'] ? String(r['paging_token']) : '';
       if (token) {
         for (let k = addedFrom; k < out.length; k++) rowTokens.set(out[k]!.id, token);
       }
+      addedFrom = out.length;
     }
     if (out.length >= limit) {
       exhausted = false;
@@ -447,11 +496,19 @@ async function loadClassicActivity(
   const cursorIndex = exhausted ? records.length - 1 : lastShownIndex;
   const cursorRecord = cursorIndex >= 0 ? records[cursorIndex] : undefined;
   // Fewer than were asked for: the account has no operation before these.
-  const ended = exhausted && records.length < asked;
+  const ended = exhausted && answer.length < asked;
   const nextCursor =
     cursorRecord && cursorRecord['paging_token'] ? String(cursorRecord['paging_token']) : null;
 
-  return { records: withVeilFees(out), nextCursor, ended, rowTokens };
+  const read = { records: withVeilFees(out), nextCursor, ended, rowTokens };
+  // Many operations move no money: a full answer can have nothing to tell, while there is something before it.
+  if (out.length > 0 || ended || !nextCursor || answers === MOST_ANSWERS) return read;
+  try {
+    return await loadClassicActivity(account, mine, limit, nextCursor, loud, answers + 1);
+  } catch (error) {
+    if (cursor || loud) throw error;
+    return read;
+  }
 }
 
 /**
@@ -511,18 +568,18 @@ export async function loadHorizonActivityPage(
   const merged = [...classic.records, ...contractRecords.filter((r) => !r.hash || !seen.has(r.hash))].sort(
     (a, b) => b.timestamp - a.timestamp,
   );
-  let kept = merged.slice(0, limit);
+  let kept = upTo(limit, merged);
   // Asked by identity, not by whether a row has a paging token: a classic row
   // that is already on screen must never be added a second time.
   const classicIds = new Set(classic.records.map((r) => r.id));
   if (classic.records.length > 0 && !kept.some((r) => classicIds.has(r.id))) {
     // The trim dropped every classic row. Contract rows cannot be paged, so
     // dropping one to make room would lose it for good; instead keep the newest
-    // classic row as one extra row. Exceeding the limit by one in this rare case
-    // is safe because the cursor below resumes after that classic row, so older
-    // classic rows still arrive on the next page and every contract row shown
-    // here stays reachable on screen.
-    kept = [...kept, classic.records[0]!].sort((a, b) => b.timestamp - a.timestamp);
+    // classic transaction besides. Exceeding the limit in this rare case is safe
+    // because the cursor below resumes after that transaction, so older classic
+    // rows still arrive on the next page and every contract row shown here stays
+    // reachable on screen.
+    kept = [...kept, ...upTo(1, classic.records)].sort((a, b) => b.timestamp - a.timestamp);
   }
   // Resume after the oldest classic row still on screen: classic rows the trim
   // removed are older than it, so the next page returns them instead of

@@ -161,7 +161,7 @@ function Where({ coin, shut, mask }: { coin: Held; shut: string | null; mask: (w
         <>
           <Line first={coin.wallet === 0n} name="Kept by Stellar" value={mask(`${rounded(kept)} XLM`)} testID="token-kept" />
           <Words as="detail" muted style={styles.said}>
-            Stellar holds 1 XLM to keep an account open, and 0.5 more for each other coin it holds. It is yours, and it cannot be sent.
+            Stellar holds 1 XLM to keep an account open, 0.5 more for each other coin it holds, and 1 more for each pool you are in. It is yours, and it cannot be sent.
           </Words>
         </>
       ) : null}

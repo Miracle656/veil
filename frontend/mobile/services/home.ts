@@ -2,16 +2,19 @@
  * What Home shows: all the money of the wallet, by asset, in both places that a
  * wallet keeps it (its own contract and its spending account), and what an XLM is
  * worth. Either everything was read, or it throws: a sum that leaves a part out would
- * tell somebody that their money is gone.
+ * tell somebody that their money is gone. What is in a pool is not in the sum: it has
+ * a row of its own.
  */
 import { Asset, Horizon, rpc } from '@stellar/stellar-sdk';
 
 import { fetchPrice } from '../lib/fetchPrice';
 import { getWalletAddress } from '../lib/walletStore';
-import { isHorizonNotFound } from '../shared/lib/horizonError';
+import { isHorizonBusy, isHorizonNotFound } from '../shared/lib/horizonError';
+import { parseLpShares, type HorizonBalanceEntry } from '../shared/lib/lpPositions';
 import { getUsdcIssuer } from '../shared/lib/network';
 import { fetch } from '../shared/lib/onPhone';
 import { candlesUrl, parseCandles } from '../shared/lib/perpsMarketData';
+import { poolsIn, readEach, type Pool } from '../shared/lib/pools/list';
 import { balanceUnits } from '../shared/lib/yield/spending';
 import type { Ticket } from './act';
 import { reading, spendingAccount, type VeilNetwork } from './read';
@@ -30,34 +33,36 @@ export interface HomeNow {
   address: string;
   /** XLM first, then USDC, then the rest by name. Nothing at all: the wallet has never had anything. */
   held: Held[];
+  /** The person's shares of Stellar's own pools, by the pool's id. */
+  pooled: Readonly<Record<string, bigint>>;
 }
 
-/** Android drops a request now and then, so it is asked once more before it counts as no answer. */
+/** Android drops a request now and then, so it is asked once more before it counts as no answer. Not when it was asked too often. */
 async function twice<T>(ask: () => Promise<T>): Promise<T> {
   try {
     return await ask();
   } catch (error) {
-    if (isHorizonNotFound(error)) throw error;
+    if (isHorizonNotFound(error) || isHorizonBusy(error)) throw error;
     await new Promise((ok) => setTimeout(ok, 400));
     return ask();
   }
 }
 
-type Line = { asset_type: string; asset_code?: string; asset_issuer?: string; balance: string };
-
-/** What the account holds. Nothing when it is not on the network yet. */
-async function inAccount(network: VeilNetwork, account: string): Promise<Held[]> {
+/** What the account holds, and its shares of pools. Nothing when it is not on the network yet. */
+async function inAccount(network: VeilNetwork, account: string): Promise<Pick<HomeNow, 'held' | 'pooled'>> {
   const found = await twice(() => new Horizon.Server(network.horizonUrl).loadAccount(account)).catch((error: unknown) => {
     if (isHorizonNotFound(error)) return null;
     throw error;
   });
-  return ((found?.balances ?? []) as unknown as Line[]).flatMap(({ asset_type, asset_code, asset_issuer, balance }): Held[] =>
+  const lines = (found?.balances ?? []) as unknown as HorizonBalanceEntry[];
+  const held = lines.flatMap(({ asset_type, asset_code, asset_issuer, balance }): Held[] =>
     asset_type === 'native'
       ? [{ code: 'XLM', issuer: null, units: balanceUnits(balance) }]
       : asset_type.startsWith('credit_alphanum') && asset_code && asset_issuer
         ? [{ code: asset_code, issuer: asset_issuer, units: balanceUnits(balance) }]
         : [],
   );
+  return { held, pooled: Object.fromEntries(parseLpShares(lines).map(({ poolId, shares }) => [poolId, balanceUnits(shares)])) };
 }
 
 /** What the wallet's contract holds of one asset. */
@@ -78,7 +83,7 @@ export function readHome(): Promise<HomeNow | null> {
     if (!address) return null;
     const contract = address.startsWith('C') ? address : null;
     // A wallet without a spending account on this phone has only what its contract holds.
-    const held = contract && !account ? [] : await inAccount(network, contract ? account! : address);
+    const { held, pooled } = contract && !account ? { held: [], pooled: {} } : await inAccount(network, contract ? account! : address);
     if (contract) {
       // XLM and USDC can lie in the contract without the account ever having had any.
       for (const one of [{ code: 'XLM', issuer: null }, { code: 'USDC', issuer: getUsdcIssuer() }]) {
@@ -92,7 +97,16 @@ export function readHome(): Promise<HomeNow | null> {
     const usdc = getUsdcIssuer();
     // USDC that has nothing in it, and that the wallet never turned on, is not a line of its own.
     const shown = held.filter(({ code, issuer, units }) => units > 0n || !contract || code !== 'USDC' || issuer !== usdc);
-    return { network: network.name, address, held: shown.sort((a, b) => rank(a, usdc) - rank(b, usdc) || a.code.localeCompare(b.code)) };
+    return { network: network.name, address, held: shown.sort((a, b) => rank(a, usdc) - rank(b, usdc) || a.code.localeCompare(b.code)), pooled };
+  });
+}
+
+/** One of Stellar's own pools, by its id, as it is now. Throws when it does not answer. */
+export function readPool(id: string): Promise<Pool> {
+  return reading(async (network) => {
+    const [pool] = poolsIn(await readEach(network.horizonUrl, [id]), network.name);
+    if (!pool) throw new Error('The pool could not be read just now.');
+    return pool;
   });
 }
 

@@ -14,7 +14,9 @@
  */
 import type { TxRecord } from '@/components/TxDetailSheet'
 import { encodeMuxedContract } from '@veil/muxed-contract'
+import { exchangeFees, givenFor, isOwnSwap } from './exchangeFee'
 import { encodeSpendingAddress, isSpendingAddress } from './spendingAddress'
+import { whatMoved } from './whatMoved'
 
 /** How many operations to ask Horizon for per page. Many yield no row. */
 export const HISTORY_PAGE_SIZE = 100
@@ -23,6 +25,7 @@ export const HISTORY_PAGE_SIZE = 100
 export interface BalanceChange {
   asset_type?: string
   asset_code?: string
+  asset_issuer?: string
   type?: string
   from?: string
   to?: string
@@ -43,33 +46,40 @@ export interface HorizonOperation {
   to?: string
   /** The address that was paid when it had a number in it (M…). `to` is then its plain account. */
   to_muxed?: string
+  /** The number in it. */
+  to_muxed_id?: string
   amount?: string
   asset_type?: string
   asset_code?: string
+  asset_issuer?: string
   source_amount?: string
   source_asset_type?: string
   source_asset_code?: string
+  source_asset_issuer?: string
+  /** Who gave what came, when a contract made the swap (lib/whatMoved.ts). */
+  through?: string
   // create_account
   funder?: string
   account?: string
   starting_balance?: string
   // account_merge: `account` was closed into this one, with `amount` (lib/closedAccounts.ts)
   into?: string
-  // invoke_host_function
-  asset_balance_changes?: BalanceChange[]
+  // invoke_host_function. Null when the call moved nothing.
+  asset_balance_changes?: BalanceChange[] | null
 }
 
 function assetOf(type: string | undefined, code: string | undefined): string {
   return type === 'native' || !type ? 'XLM' : code ?? 'XLM'
 }
 
-function seconds(createdAt: string): number {
+export function seconds(createdAt: string): number {
   const ms = new Date(createdAt).getTime()
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0
 }
 
-/** Who a contract's transfer went to: the address it was sent to, where Horizon names its number, and not the wallet or account behind it. */
-function paidTo({ to, destination_muxed_id: id }: BalanceChange): string | undefined {
+/** Who was paid: the address that it was sent to, where Horizon names its number, and not the wallet or account behind it. */
+function paidTo({ to, to_muxed, to_muxed_id: id }: HorizonOperation): string | undefined {
+  if (to_muxed && isSpendingAddress(to_muxed)) return to_muxed
   if (!to || !id || !/^\d{1,20}$/.test(id)) return to
   try {
     if (to.startsWith('G')) return encodeSpendingAddress(to, id)
@@ -82,56 +92,16 @@ function paidTo({ to, destination_muxed_id: id }: BalanceChange): string | undef
 
 type Base = Pick<TxRecord, 'id' | 'timestamp' | 'hash'>
 
-/**
- * One contract call as one row.
- *
- * A call that both spends and receives is a swap. Legs between two addresses
- * that are both ours (the wallet topping up its spending account), or neither
- * ours (a router's internal hops), are not shown.
- */
-function invocationToRecord(changes: BalanceChange[], mine: Set<string>, base: Base): TxRecord | null {
-  const isMine = (address: string | undefined) => !!address && mine.has(address)
-  const sent = changes.filter((c) => isMine(c.from) && !isMine(c.to))
-  const received = changes.filter((c) => isMine(c.to) && !isMine(c.from))
-
-  if (sent.length > 0 && received.length > 0) {
-    const out = sent[0]
-    const back = received[received.length - 1]
-    return {
-      ...base,
-      type: 'swapped',
-      amount: out.amount ?? '0',
-      asset: assetOf(out.asset_type, out.asset_code),
-      counterparty: back.from ?? 'unknown',
-      destAmount: back.amount ?? '0',
-      destAsset: assetOf(back.asset_type, back.asset_code),
-    }
-  }
-  if (sent.length > 0) {
-    const c = sent[0]
-    return {
-      ...base,
-      type: 'sent',
-      amount: c.amount ?? '0',
-      asset: assetOf(c.asset_type, c.asset_code),
-      counterparty: paidTo(c) ?? 'unknown',
-    }
-  }
-  if (received.length > 0) {
-    const c = received[0]
-    return {
-      ...base,
-      type: 'received',
-      amount: c.amount ?? '0',
-      asset: assetOf(c.asset_type, c.asset_code),
-      counterparty: c.from ?? 'unknown',
-    }
-  }
-  return null
+/** A contract call as the payments and swaps that it comes to, newest first like all the rest. The first that it did has its id. Any other operation is itself. */
+function asPayments(op: HorizonOperation, mine: ReadonlySet<string>): HorizonOperation[] {
+  if (op.type !== 'invoke_host_function') return [op]
+  const { id, created_at, transaction_hash } = op
+  const transfers = (op.asset_balance_changes ?? []).map((one): HorizonOperation => ({ ...one, id, created_at, transaction_hash, type: 'payment', to_muxed_id: one.destination_muxed_id }))
+  return whatMoved(transfers, mine).map((one, i) => ({ ...one, id: i ? `${id}.${i}` : id })).reverse()
 }
 
 /**
- * Map operations to history rows.
+ * Map operations, newest first as Horizon gives them, to history rows.
  *
  * `mine` is every address that counts as this wallet: the spending account
  * and the wallet contract. Direction is judged against both, so a cash-out
@@ -143,23 +113,39 @@ export function mapOperations(operations: HorizonOperation[], mine: Iterable<str
   const rows: TxRecord[] = []
   /** What was left in the accounts that were closed into this one, by the transaction and the account. */
   const closed = new Map<string, string>()
+  const all = operations.flatMap((op) => asPayments(op, ours))
+  const fees = exchangeFees([...all].reverse(), ours)
+  const inTheirSwap = new Set(fees.values())
 
-  for (const op of operations) {
+  for (const op of all) {
+    if (inTheirSwap.has(op)) continue
     const base: Base = { id: op.id, timestamp: seconds(op.created_at), hash: op.transaction_hash }
 
-    if (op.type === 'invoke_host_function') {
-      const row = invocationToRecord(op.asset_balance_changes ?? [], ours, base)
-      if (row) rows.push(row)
-    } else if (op.type === 'payment') {
+    if (isOwnSwap(op, ours)) {
+      const fee = fees.get(op)
+      const asset = assetOf(op.source_asset_type, op.source_asset_code)
+      rows.push({
+        ...base,
+        type: 'swapped',
+        amount: givenFor(op, fee),
+        asset,
+        counterparty: op.through ?? 'Stellar DEX',
+        destAmount: op.amount ?? '0',
+        destAsset: assetOf(op.asset_type, op.asset_code),
+        ...(fee && { exchangeFee: { amount: fee.amount ?? '0', asset } }),
+      })
+    } else if (op.type === 'payment' || op.type.startsWith('path_payment')) {
       const sent = !!op.from && ours.has(op.from)
       // A payment between two of our own addresses is not income or spending.
       if (sent && op.to && ours.has(op.to)) continue
+      // By way of another coin, what left is not what arrived.
+      const other = sent && op.type !== 'payment'
       rows.push({
         ...base,
         type: sent ? 'sent' : 'received',
-        amount: op.amount ?? '0',
-        asset: assetOf(op.asset_type, op.asset_code),
-        counterparty: (sent ? (op.to_muxed && isSpendingAddress(op.to_muxed) ? op.to_muxed : op.to) : op.from) ?? 'unknown',
+        amount: (other ? op.source_amount : op.amount) ?? '0',
+        asset: other ? assetOf(op.source_asset_type, op.source_asset_code) : assetOf(op.asset_type, op.asset_code),
+        counterparty: (sent ? paidTo(op) : op.from) ?? 'unknown',
         memo: op.transaction?.memo,
       })
     } else if (op.type === 'create_account') {
@@ -175,16 +161,6 @@ export function mapOperations(operations: HorizonOperation[], mine: Iterable<str
       if (!op.amount || !op.into || !ours.has(op.into) || !op.account || ours.has(op.account)) continue
       closed.set(`${op.transaction_hash} ${op.account}`, op.amount)
       rows.push({ ...base, type: 'received', amount: op.amount, asset: 'XLM', counterparty: op.account })
-    } else if (op.type.startsWith('path_payment')) {
-      rows.push({
-        ...base,
-        type: 'swapped',
-        amount: op.source_amount ?? op.amount ?? '0',
-        asset: assetOf(op.source_asset_type, op.source_asset_code),
-        counterparty: 'Stellar DEX',
-        destAmount: op.amount ?? '0',
-        destAsset: assetOf(op.asset_type, op.asset_code),
-      })
     }
   }
   return closed.size ? inOneRow(rows, closed) : rows
@@ -205,11 +181,22 @@ function inOneRow(rows: TxRecord[], closed: Map<string, string>): TxRecord[] {
   })
 }
 
+/**
+ * An answer without its last transaction, when it has as many operations as were asked for: it can
+ * end inside that one, and half a swap cannot be told right.
+ */
+export function wholeOnes<T extends { transaction_hash: string }>(operations: T[], asked: number): T[] {
+  const last = operations[asked - 1]?.transaction_hash
+  const whole = operations.filter((op) => op.transaction_hash !== last)
+  return whole.length ? whole : operations
+}
+
 /** The most rows the first load keeps. */
 export const HISTORY_MAX_ROWS = 100
 
 /**
- * Join rows read from Horizon with rows read from the indexer.
+ * Join rows read from Horizon with others: those of the indexer, and those that
+ * were remembered or streamed.
  *
  * One transaction can hold several payments. A send from this wallet is two:
  * the payment itself and the Veil fee. They share a transaction hash, so the
@@ -217,10 +204,10 @@ export const HISTORY_MAX_ROWS = 100
  * dropped the payment it belonged to. Rows are told apart by their own id.
  *
  * The indexer and Horizon can both report the same transfer, under different
- * ids. Horizon is the fuller record, so an indexer row is kept only when
+ * ids. Horizon is the fuller record, so another row is kept only when
  * Horizon has nothing at all for that transaction.
  */
-export function mergeHistory(horizon: TxRecord[], indexer: TxRecord[]): TxRecord[] {
+export function mergeHistory(horizon: TxRecord[], others: TxRecord[]): TxRecord[] {
   const seenIds = new Set<string>()
   const horizonHashes = new Set<string>()
   const rows: TxRecord[] = []
@@ -231,7 +218,7 @@ export function mergeHistory(horizon: TxRecord[], indexer: TxRecord[]): TxRecord
     if (row.hash) horizonHashes.add(row.hash)
     rows.push(row)
   }
-  for (const row of indexer) {
+  for (const row of others) {
     if (seenIds.has(row.id)) continue
     if (row.hash && horizonHashes.has(row.hash)) continue
     seenIds.add(row.id)

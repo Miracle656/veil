@@ -31,6 +31,8 @@ jest.mock('../lib/walletStore', () => ({ ...jest.requireActual('../lib/walletSto
 jest.mock('../lib/feePayerSource', () => ({ ...jest.requireActual('../lib/feePayerSource'), getFeePayerInfo: async () => ({ address: mockMe, source: mockSource }) }));
 const mockReadiness = jest.fn();
 jest.mock('../lib/receiveReadiness', () => ({ ...jest.requireActual('../lib/receiveReadiness'), checkReceiveReadiness: () => mockReadiness() }));
+const mockTurnOn = jest.fn();
+jest.mock('../lib/enableUsdc', () => ({ ...jest.requireActual('../lib/enableUsdc'), enableUsdc: () => mockTurnOn() }));
 const mockNow = jest.fn();
 const mockMakes = jest.fn();
 const mockRemoves = jest.fn();
@@ -50,6 +52,7 @@ jest.mock('../services/deposits', () => ({
 }));
 
 import ReceiveRoute from '../app/receive';
+import { FeePayerShort } from '../lib/feePayerCheck';
 import { count, firstOpen, receipt, standing, stillToCome, type One } from '../components/money/people';
 
 const units = (n: number) => BigInt(Math.round(n * 1e7));
@@ -133,6 +136,20 @@ describe('Receive', () => {
   it('says what cannot come in, with the way to change it', async () => {
     mockReadiness.mockResolvedValue({ state: 'needs-trustline' });
     expect(byId(await open(), 'receive-usdc')).toBeDefined();
+  });
+  it('keeps on the page why USDC was not turned on, with the address in it, until the next try', async () => {
+    mockReadiness.mockResolvedValue({ state: 'needs-trustline' });
+    const short = new FeePayerShort(mockMe, 0.1, 0.51);
+    mockTurnOn.mockRejectedValueOnce(short);
+    const tree = await open();
+    press(tree, 'receive-usdc');
+    await settle(2);
+    expect(byId(tree, 'receive-no')).toBeDefined();
+    expect(wordsOf(tree).filter((words) => words === short.message)).toHaveLength(1);
+    mockTurnOn.mockReturnValueOnce(new Promise(() => undefined));
+    press(tree, 'receive-usdc');
+    await settle(1);
+    expect(byId(tree, 'receive-no')).toBeUndefined();
   });
   it('says above the address that it would be lost with this phone, and only then', async () => {
     expect(byId(await open(), 'receive-only-here')).toBeUndefined();

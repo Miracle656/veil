@@ -19,7 +19,7 @@ import { Words } from './Words';
  * tap outside and a pull on its top close it. TalkBack starts at its title and
  * cannot leave it. It stays above the keyboard: it moves with it, and only when the
  * keyboard stands still is a long sheet made shorter by as much. Its height is never
- * animated: only React lays the sheet out, and the animation only moves it.
+ * animated: the animation only moves it, and no size changes while it does.
  */
 export function Sheet({
   visible,

@@ -16,6 +16,9 @@ export function shortAddress(address: string): string {
 export const explorer = (kind: 'tx' | 'contract' | 'account' | 'liquidity-pool', id: string, network = getNetworkName()) =>
   `https://stellar.expert/explorer/${network === 'mainnet' ? 'public' : 'testnet'}/${kind}/${id}`
 
+/** "14:05", as this device writes it. */
+export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
 /** A label and its value on one line, in a `veil-rows` list. */
 export function Row({ label, children, className = '' }: { label: ReactNode; children: ReactNode; className?: string }) {
   return (

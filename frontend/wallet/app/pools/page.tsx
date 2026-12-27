@@ -16,7 +16,7 @@ import { useRouter } from 'next/navigation'
 import { ArrowUpRight, X } from 'lucide-react'
 
 import { useWalletNetwork } from '@/components/defi/OnNetwork'
-import { explorer, shortAddress } from '@/components/defi/screen'
+import { clock, explorer, shortAddress } from '@/components/defi/screen'
 import { PoolList } from '@/components/pools/PoolList'
 import { PoolTicket, type PoolAction } from '@/components/pools/PoolTicket'
 import { YourPools } from '@/components/pools/YourPools'
@@ -47,8 +47,6 @@ interface Notice {
 
 /** How long before the network is asked again about a transaction it has not answered for. */
 const ASK_AGAIN_MS = 6_000
-
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 /** What came of a transaction, once the network has said. */
 const settled = ({ what, pool, hash }: SentPoolTx, through: boolean): Notice => ({
@@ -127,17 +125,17 @@ export default function PoolsPage() {
     }, 0)
   }
 
-  const run = async (what: PoolAction, about: Pool, work: () => Promise<string>) => {
+  const run = async (what: PoolAction, about: Pool, work: () => Promise<{ hash: string; stillLocked?: string | null }>) => {
     setBusy(what)
     setNotice(null)
     beginTx()
     try {
-      const hash = await work()
+      const { hash, stillLocked } = await work()
       setNotice({
         text:
           what === 'put'
             ? `Done. Your ${pairName(about)} are in the pool.`
-            : `Done. Your ${pairName(about)} are back in your spending account.`,
+            : `Done. Your ${pairName(about)} are back in your spending account.${stillLocked ? ` ${stillLocked}` : ''}`,
         ok: true,
         hash,
       })
@@ -302,7 +300,7 @@ export default function PoolsPage() {
             checking={checking}
             unanswered={unanswered}
             onCheck={() => void ask()}
-            onPut={(of, most) => void run('put', of, () => putIntoPool(of, most))}
+            onPut={(of, most) => void run('put', of, async () => ({ hash: await putIntoPool(of, most) }))}
             onOut={(of, shares) => void run('out', of, () => takeOutOfPool(of, shares))}
           />
         </div>

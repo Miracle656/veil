@@ -36,6 +36,7 @@ import {
   SmallButton,
   Trouble,
   Words,
+  amountRoom,
   go,
   sayBriefly,
   short,
@@ -83,6 +84,9 @@ import { useRead } from '../services/useRead';
 type Params = { to?: string; link?: string; amount?: string; asset?: string; issuer?: string; memo?: string; memo_type?: string; network?: string; n?: string; mode?: string };
 const one = (value: string | string[] | undefined): string => (Array.isArray(value) ? value[0] : value) ?? '';
 
+/** What has to be seen on the form beside the amount: from the head to whom it is for and one row more, and from the keys to the button. */
+const REST = 625;
+
 export default function SendRoute() {
   const raw = useLocalSearchParams<Params>();
   const params = Object.fromEntries((['to', 'link', 'amount', 'asset', 'issuer', 'memo', 'memo_type', 'network', 'n'] as const).map((name) => [name, carried(one(raw[name]))])) as Required<Omit<Params, 'mode'>>;
@@ -105,7 +109,8 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
   const calm = useReduceMotion();
   const { wallet } = useWallet();
   const { contacts } = useContacts();
-  const { small, large, height, top: status, threeButtons } = useMeasures();
+  const { small, roomy, between, height, top: status } = useMeasures();
+  const { size, short: tight } = amountRoom(between, REST, 152);
   const { doing, busy, told, clear } = useDoing<Doing>();
   const funds = useRead(readSend, { every: 30_000, pause: busy });
   const now = funds.is === 'ready' ? funds.value : null;
@@ -372,24 +377,26 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
           </View>
         }
       >
-        <Block on="sand" style={small && styles.tight}>
+        <Block on="sand" style={!roomy && styles.tight}>
           <View style={styles.top}>
             <Words as="label">Amount</Words>
             <CoinButton code={code} label="You send" onPress={now && now.coins.length > 1 ? () => setOpen('coin') : undefined} testID="send-coin" />
           </View>
-          {/* On the smallest phone "To" still has to be seen above the keys. */}
-          <Amount unit={code} size={small && (large || threeButtons) ? 60 : undefined} testID="send-amount">
+          <Amount unit={code} size={size} testID="send-amount">
             {typed}
           </Amount>
           <Hairline />
           <Under funds={funds} worth={worth} most={all} code={code} lacks={lacks} />
-          <Parts
-            most={most}
-            onPick={(next) => {
-              setNo(null);
-              setTyped(next);
-            }}
-          />
+          {/* Whom it is for has to be seen above the keys: on a small phone this row makes room for it, once something is typed. */}
+          {tight && typed ? null : (
+            <Parts
+              most={most}
+              onPick={(next) => {
+                setNo(null);
+                setTyped(next);
+              }}
+            />
+          )}
           <Whom to={to} who={who} onPress={() => setOpen('to')} />
           {asked ? <Wanted asked={asked} to={to} already={already} pays={coin && amount !== null ? { coin, amount } : null} /> : null}
           {coin && now && coin.wallet > 0n && (now.walletShut || (all !== null && all < coin.spending + coin.wallet && canMove(coin))) ? (
@@ -444,7 +451,6 @@ function Send({ params }: { params: Required<Omit<Params, 'mode'>> }) {
           ticket={now}
           coin={coin.code}
           move={move ?? coin.wallet}
-          has={coin.spending}
           why={alone ? 'Your wallet’s contract holds it, and this payment has to leave from your spending account.' : 'Part of it is in your wallet’s contract and part in your spending account. One payment leaves from one place.'}
           onMoved={() => {
             setOpen(null);
@@ -514,9 +520,9 @@ function Under({ funds, worth, most, code, lacks }: { funds: ReturnType<typeof u
 
 /** To whom: white, 60 high. */
 function Whom({ to, who, onPress }: { to: Recipient | null; who: string | null; onPress: () => void }) {
-  const { small, narrow, large } = useMeasures();
+  const { roomy, narrow, large } = useMeasures();
   return (
-    <Press onPress={onPress} label={to ? `To ${who ? `${who}, ` : ''}${short(to.address)}` : 'To whom?'} hint="Choose who it is for" style={[styles.whom, small && styles.closer]} testID="send-to">
+    <Press onPress={onPress} label={to ? `To ${who ? `${who}, ` : ''}${short(to.address)}` : 'To whom?'} hint="Choose who it is for" style={[styles.whom, !roomy && styles.closer]} testID="send-to">
       <Words muted>To</Words>
       <View style={styles.middle}>
         {to ? (

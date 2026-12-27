@@ -20,6 +20,10 @@ export type Measures = {
   text: number;
   /** Text at 1.15 or more. */
   large: boolean;
+  /** The height between the bars, less what larger text takes of it. */
+  between: number;
+  /** Room for number keys at their full height, and all that stands above them. A phone 800 high has it not. */
+  roomy: boolean;
 };
 
 /** The sizes of this phone. It never measures: it is right in the first frame. */
@@ -29,6 +33,7 @@ export function useMeasures(): Measures {
   const { fontScale } = useWindowDimensions();
   return useMemo(() => {
     const text = Math.min(1.3, Math.max(0.85, fontScale || 1));
-    return { width, height, top, bottom, threeButtons: bottom >= 40, small: height < 780, narrow: width < 380, text, large: text >= 1.15 };
+    const between = height - top - bottom - Math.round(Math.max(0, text - 1) * 50);
+    return { width, height, top, bottom, threeButtons: bottom >= 40, small: height < 780, narrow: width < 380, text, large: text >= 1.15, between, roomy: between >= 830 };
   }, [width, height, top, bottom, fontScale]);
 }

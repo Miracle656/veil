@@ -163,6 +163,7 @@ describe('Liquidity pools’ own page', () => {
     const container = await showFeature('pools')
     expect(factsOf(container)).toEqual(['Open on mainnet', 'Real money, and you can get back less', 'Only tokens Veil has checked'])
     screen.getByRole('heading', { name: 'You can get back less' })
+    expect(container.textContent).toContain('The first time in a pool locks 1 XLM, which comes back when you take everything out.')
     expect(container.textContent).not.toMatch(NOT_OF_MAINNET)
   })
 })

@@ -33,6 +33,8 @@ import {
 } from '@stellar/stellar-sdk';
 import { createHash, generateKeyPairSync, verify } from 'crypto';
 
+import { say } from '../../services/say';
+import { errorMessage } from '../errorMessage';
 import { registerPasskeySigner } from '../passkey';
 import { readAskedCall, signXdrPayload } from '../walletConnect';
 
@@ -81,16 +83,26 @@ jest.mock('../walletStore', () => ({
     require('@stellar/stellar-sdk').StrKey.encodeContract(Buffer.alloc(32, 0x11)),
 }));
 
+let mockPassphrase: string = Networks.TESTNET;
 jest.mock('../network', () => ({
   getNetwork: () => ({
-    name: 'testnet',
-    networkPassphrase: 'Test SDF Network ; September 2015',
+    name: mockPassphrase === 'Test SDF Network ; September 2015' ? 'testnet' : 'mainnet',
+    networkPassphrase: mockPassphrase,
     rpcUrl: 'https://rpc.invalid',
     horizonUrl: 'https://horizon.invalid',
   }),
 }));
 // The network's own time is asked of Horizon, which there is none of here.
 jest.mock('../../shared/lib/txValidity', () => ({ applyTxDeadline: async (builder: { setTimeout: (seconds: number) => void }) => builder.setTimeout(90) }));
+
+/** The XLM, in units, that the spending account has free. */
+let mockFree = 100_000_000n;
+jest.mock('../feePayerCheck', () => ({
+  ...jest.requireActual('../feePayerCheck'),
+  assertFeePayerCanCoverFee: async (address: string, needed: bigint) => {
+    if (needed > mockFree) throw new Error(`${address} needs ${needed} and has ${mockFree}`);
+  },
+}));
 
 /** What the authenticator was asked to sign, and what it returned. */
 const mockCeremonies: { challenge: string; derSignature: Buffer }[] = [];
@@ -169,8 +181,8 @@ function sorobanData(readOnly: xdr.LedgerKey[], resourceFee: number): string {
 
 // Recording mode sees the token call but not the wallet's own storage, because
 // `__check_auth` does not run until the entry is signed. Enforce mode does.
-const RECORDING_DATA = sorobanData([contractInstanceKey(TOKEN)], 50_000);
-const ENFORCE_DATA = sorobanData([contractInstanceKey(TOKEN), contractInstanceKey(WALLET)], 90_000);
+const recordingData = () => sorobanData([contractInstanceKey(TOKEN)], asks.recording);
+const enforceData = () => sorobanData([contractInstanceKey(TOKEN), contractInstanceKey(WALLET)], asks.enforce);
 
 const TRANSFER_ARGS = [
   nativeToScVal(Address.fromString(WALLET)),
@@ -214,6 +226,8 @@ type NonceProbe = () => { error?: string; retval?: xdr.ScVal } | Error;
 
 let nonceProbe: NonceProbe;
 let simulations: { kind: 'recording' | 'nonce' | 'enforce' }[];
+/** What the network asks for the call, in stroops: as first read, and once it is signed. */
+let asks = { recording: 50_000, enforce: 90_000 };
 
 function invokedFunctionName(tx: Transaction): string {
   const op = tx.operations[0] as Operation.InvokeHostFunction;
@@ -237,7 +251,7 @@ async function fakeSimulate(tx: Transaction) {
     if (outcome.error) return SorobanRpc.parseRawSimulation({ ...base, error: outcome.error });
     return SorobanRpc.parseRawSimulation({
       ...base,
-      transactionData: RECORDING_DATA,
+      transactionData: recordingData(),
       minResourceFee: '100',
       results: [{ auth: [], xdr: outcome.retval!.toXDR('base64') }],
     });
@@ -247,8 +261,8 @@ async function fakeSimulate(tx: Transaction) {
   simulations.push({ kind: enforce ? 'enforce' : 'recording' });
   return SorobanRpc.parseRawSimulation({
     ...base,
-    transactionData: enforce ? ENFORCE_DATA : RECORDING_DATA,
-    minResourceFee: enforce ? '90000' : '50000',
+    transactionData: enforce ? enforceData() : recordingData(),
+    minResourceFee: String(enforce ? asks.enforce : asks.recording),
     results: [
       {
         auth: enforce
@@ -266,7 +280,7 @@ async function fakeSimulate(tx: Transaction) {
 function dappTransaction(): string {
   return new TransactionBuilder(new Account(DAPP_SOURCE, '9'), {
     fee: '100',
-    networkPassphrase: Networks.TESTNET,
+    networkPassphrase: mockPassphrase,
   })
     .addOperation(
       Operation.invokeContractFunction({ contract: TOKEN, function: 'transfer', args: TRANSFER_ARGS }),
@@ -300,6 +314,9 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  mockPassphrase = Networks.TESTNET;
+  asks = { recording: 50_000, enforce: 90_000 };
+  mockFree = 100_000_000n;
   authEntriesOverride = null;
   mockCeremonies.length = 0;
   simulations = [];
@@ -674,6 +691,53 @@ describe('H-6: refusing what the simulation should not be allowed to ask for', (
     ).toXDR();
     await expect(signXdrPayload(bumped)).rejects.toThrow(/fee-bump/i);
     expect(mockCeremonies).toHaveLength(0);
+  });
+});
+
+// ── The network's fee ────────────────────────────────────────────────────────
+
+describe('a network fee far above the usual', () => {
+  // Of the 0.5 XLM that may be signed for, 0.01 is the offer to be taken quickly.
+  const FAR_ABOVE = 'The network asks 0.51 XLM for this just now, far more than usual. Nothing was sent.';
+
+  it.each([
+    ['refused before the passkey', { recording: 4_900_001, enforce: 4_900_001 }, 0],
+    ['refused by the spending account when only the signed call shows it', { recording: 4_900_000, enforce: 4_900_001 }, 1],
+  ])('is %s', async (_how, asked, ceremonies) => {
+    mockPassphrase = Networks.PUBLIC;
+    asks = asked;
+    await expect(signXdrPayload(dappTransaction())).rejects.toThrow(FAR_ABOVE);
+    expect(mockCeremonies).toHaveLength(ceremonies);
+  });
+
+  it('is said when an app asks for the call, before anybody is asked to approve it, and not as if it were less later', async () => {
+    mockPassphrase = Networks.PUBLIC;
+    asks = { recording: 4_900_001, enforce: 4_900_001 };
+    const said = 'The network fee of this call is above 0.5 XLM. Veil signs none that high, so nothing was sent.';
+    const error = await readAskedCall(dappTransaction(), false).catch((thrown) => thrown);
+    expect([error.message, say(error), errorMessage(error)]).toEqual([said, said, said]);
+  });
+
+  it('is not one of 0.5 XLM, and the test network has no limit', async () => {
+    mockPassphrase = Networks.PUBLIC;
+    asks = { recording: 4_900_000, enforce: 4_900_000 };
+    expect((TransactionBuilder.fromXDR(await signXdrPayload(dappTransaction()), Networks.PUBLIC) as Transaction).fee).toBe('5000000');
+    mockPassphrase = Networks.TESTNET;
+    asks = { recording: 60_000_000, enforce: 60_000_000 };
+    await expect(sign_()).resolves.toBeDefined();
+  });
+});
+
+describe('the XLM for the fee', () => {
+  // A wallet that nobody used for months has its entry brought back in the same call: about 0.07 XLM, with 0.01 offered.
+  it('is looked for in the spending account before the passkey, as much as the network asks for this call', async () => {
+    mockPassphrase = Networks.PUBLIC;
+    asks = { recording: 703_500, enforce: 703_500 };
+    mockFree = 803_499n;
+    await expect(signXdrPayload(dappTransaction())).rejects.toThrow(`${FEE_PAYER.publicKey()} needs 803500 and has 803499`);
+    expect(mockCeremonies).toHaveLength(0);
+    mockFree = 803_500n;
+    await expect(signXdrPayload(dappTransaction())).resolves.toEqual(expect.any(String));
   });
 });
 

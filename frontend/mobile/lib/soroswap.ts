@@ -1,4 +1,3 @@
-import { errorMessage } from './errorMessage';
 import {
   SoroswapSDK,
   SupportedNetworks,
@@ -10,8 +9,10 @@ import { Asset, Horizon, Keypair, Operation, TransactionBuilder } from '@stellar
 
 import { inclusionFee } from './fees';
 import { getNetwork, getNetworkName } from './network';
+import { PriceMoved } from './priceMoved';
 import { classicAsset, quoteMismatch, type SwapAsset } from './swapAssets';
 import { assertFeePayerCanCoverFee } from './feePayerCheck';
+import { submitClassic } from '../shared/lib/submitClassic';
 import { applyTxDeadline } from '../shared/lib/txValidity';
 
 const SOROSWAP_API_KEY = process.env['EXPO_PUBLIC_SOROSWAP_API_KEY']?.trim() || '';
@@ -35,7 +36,6 @@ function getSoroswapClient(): SoroswapSDK | null {
 
 export interface SwapQuote {
   amountOut: string;
-  priceImpact: number;
   path: string[];
   protocols: string[];
   rawQuote: QuoteResponse | null;
@@ -61,6 +61,36 @@ export type SoroswapQuoteResult =
   | { ok: true; quote: SwapQuote }
   | { ok: false; kind: 'unavailable' | 'no-route' | 'mismatch'; reason: string };
 
+/** What the exchange says no with: the body of its answer, or the connection's own error when there was none. */
+interface No {
+  isAxiosError?: boolean;
+  statusCode?: number;
+  message?: unknown;
+  errorCode?: unknown;
+  extra?: { errorCode?: unknown };
+}
+
+/** Its no in words. An answer that names no status is a page of whoever stands before the exchange. */
+function refusalOf(error: unknown): { kind: 'unavailable' | 'no-route'; reason: string } {
+  const { isAxiosError, statusCode = 500, message } = (error ?? {}) as No;
+  const says = (reason: string, kind: 'unavailable' | 'no-route' = 'unavailable') => ({ kind, reason });
+  if (isAxiosError) return says('The exchange did not answer. Check your connection, then try again in a moment.');
+  if (/no path/i.test(String(message))) return says('There is no way between these two coins just now.', 'no-route');
+  if (/too small/i.test(String(message))) return says('This sum is too small to swap. Type a larger one.');
+  if (statusCode === 429) return says('Too many people are asking the exchange just now. Try again in a moment.');
+  if (statusCode >= 500) return says('The exchange is busy just now. Try again in a moment.');
+  return says('The exchange cannot make this swap just now. Try again in a moment.');
+}
+
+/** What Soroswap's splitting contract and its router answer when less than the least would come back. */
+export const UNDER_LEAST = [7, 507];
+
+/** Whether the exchange does not build it because its price is another one by now. */
+function hasMoved(error: unknown): boolean {
+  const { statusCode, errorCode, extra } = (error ?? {}) as No;
+  return statusCode === 409 || UNDER_LEAST.includes(Number(errorCode ?? extra?.errorCode));
+}
+
 /** Fetch a live swap quote from the Soroswap aggregator router. */
 export async function getSoroswapQuote(params: SwapParams): Promise<SoroswapQuoteResult> {
   const client = getSoroswapClient();
@@ -82,7 +112,6 @@ export async function getSoroswapQuote(params: SwapParams): Promise<SoroswapQuot
       tradeType: TradeType.EXACT_IN,
       protocols: [
         SupportedProtocols.SOROSWAP,
-        SupportedProtocols.PHOENIX,
         SupportedProtocols.AQUA,
         SupportedProtocols.SDEX,
       ],
@@ -90,20 +119,21 @@ export async function getSoroswapQuote(params: SwapParams): Promise<SoroswapQuot
     });
   } catch (err) {
     console.warn('[soroswap] getQuote failed:', err);
-    return { ok: false, kind: 'unavailable', reason: 'Quote failed. Check your connection.' };
+    return { ok: false, ...refusalOf(err) };
   }
 
   if (!result?.amountOut)
     return { ok: false, kind: 'no-route', reason: 'Soroswap found no route for this pair.' };
-  const mismatch = quoteMismatch(result, params.tokenIn, params.tokenOut);
-  if (mismatch) return { ok: false, kind: 'mismatch', reason: mismatch };
+  if (!/^\d+$/.test(String(result.amountOut)))
+    return { ok: false, kind: 'unavailable', reason: 'The exchange gave a price that cannot be read. Try again in a moment.' };
+  if (quoteMismatch(result, params.tokenIn, params.tokenOut))
+    return { ok: false, kind: 'mismatch', reason: 'The exchange gave a price for other coins than these two. Try again in a moment.' };
 
   const routePlan = result.routePlan ?? [];
   return {
     ok: true,
     quote: {
       amountOut: result.amountOut.toString(),
-      priceImpact: Number(result.priceImpactPct || '0'),
       path: routePlan.flatMap((r) => r.swapInfo.path),
       protocols: [...new Set(routePlan.map((r) => r.swapInfo.protocol))],
       rawQuote: result,
@@ -135,19 +165,19 @@ export async function buildSoroswapSwapXdr(
   quote: QuoteResponse,
   feePayerAddress: string
 ): Promise<string> {
+  const client = getSoroswapClient();
+  if (!client) {
+    // No API key configured, so the router is unreachable. Say that rather
+    // than reporting it as a failed build — it is a deployment gap, not
+    // something the user did.
+    throw new SoroswapBuildError(
+      'Swaps are unavailable: this build has no Soroswap API key configured.'
+    );
+  }
+
+  await assertFeePayerCanCoverFee(feePayerAddress);
+
   try {
-    const client = getSoroswapClient();
-    if (!client) {
-      // No API key configured, so the router is unreachable. Say that rather
-      // than reporting it as a failed build — it is a deployment gap, not
-      // something the user did.
-      throw new SoroswapBuildError(
-        'Swaps are unavailable: this build has no Soroswap API key configured.'
-      );
-    }
-
-    await assertFeePayerCanCoverFee(feePayerAddress);
-
     const build = await client.build({
       quote,
       from: feePayerAddress,
@@ -156,16 +186,8 @@ export async function buildSoroswapSwapXdr(
 
     return build.xdr;
   } catch (err) {
-    if (err instanceof SoroswapBuildError) throw err;
     console.warn('[soroswap] buildSwapXdr failed:', err);
-    // Rethrow with the underlying reason attached rather than returning null.
-    //
-    // Swallowing it meant every failure — no liquidity for the pair, an amount
-    // below the router's minimum, and most commonly an account with no funds —
-    // reached the user as the same "Failed to build swap transaction." That
-    // tells them nothing about what to do next, which is the only thing an
-    // error at this point is for.
-    throw new SoroswapBuildError(errorMessage(err), err);
+    throw hasMoved(err) ? new PriceMoved() : new SoroswapBuildError(`${refusalOf(err).reason} Nothing was sent.`, err);
   }
 }
 
@@ -179,6 +201,7 @@ export async function buildSoroswapSwapXdr(
  * the router delivers. It used to be looked up by code in Soroswap's token
  * list, which would trust whichever issuer that list happened to name (#793).
  * Note: a new trustline locks a further 0.5 XLM of base reserve.
+ * Throws an UnconfirmedTransactionError when nobody said whether it went through.
  */
 export async function ensureSwapOutTrustline(signerSecret: string, to: SwapAsset): Promise<void> {
   if (!to.issuer || isTestnet()) return;
@@ -200,5 +223,5 @@ export async function ensureSwapOutTrustline(signerSecret: string, to: SwapAsset
   await applyTxDeadline(builder, server);
   const tx = builder.build();
   tx.sign(kp);
-  await server.submitTransaction(tx);
+  await submitClassic(server, tx);
 }

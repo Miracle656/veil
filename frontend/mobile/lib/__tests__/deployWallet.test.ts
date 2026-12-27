@@ -6,6 +6,8 @@ const mockGetFeePayerAddress = jest.fn();
 const mockReadBreadcrumbs = jest.fn();
 const mockComputeWalletAddress = jest.fn();
 const mockRecoverWalletPublicKey = jest.fn();
+const mockAssertXlm = jest.fn();
+let mockPassphrase = 'Public Global Stellar Network ; September 2015';
 
 jest.mock('../contractSpend', () => ({
   isWalletDeployed: (...a: unknown[]) => mockIsWalletDeployed(...a),
@@ -22,7 +24,11 @@ jest.mock('../walletBreadcrumbs', () => ({
   readBreadcrumbs: (...a: unknown[]) => mockReadBreadcrumbs(...a),
 }));
 jest.mock('../network', () => ({
-  getNetwork: () => ({ factoryContractId: 'CFACTORY', networkPassphrase: 'Public Global Stellar Network ; September 2015' }),
+  getNetwork: () => ({ factoryContractId: 'CFACTORY', networkPassphrase: mockPassphrase }),
+}));
+jest.mock('../feePayerCheck', () => ({
+  ...jest.requireActual('../feePayerCheck'),
+  assertFeePayerCanCoverFee: (...a: unknown[]) => mockAssertXlm(...a),
 }));
 jest.mock('../recoverPasskeyKey', () => ({
   recoverWalletPublicKey: (...a: unknown[]) => mockRecoverWalletPublicKey(...a),
@@ -32,9 +38,10 @@ jest.mock('@veil/sdk', () => ({
   createKeypairSigner: (kp: { publicKey(): string }) => ({ publicKey: kp.publicKey(), signTransaction: jest.fn() }),
 }));
 
-import { Keypair } from '@stellar/stellar-sdk';
+import { Account, Keypair, Networks, Operation, TransactionBuilder } from '@stellar/stellar-sdk';
 
 import { deployWalletIfNeeded, resolveWalletPublicKey } from '../deployWallet';
+import { XLM_FOR } from '../feePayerCheck';
 
 const WALLET = 'CABCH3GZPGJOOZXPLN4EBXTLZSV6BUGFBXIKMNO2VJIPZ7ERENL7PCJ7';
 const SPENDING = Keypair.random();
@@ -44,6 +51,7 @@ const KEY_HEX = Buffer.from(KEY).toString('hex');
 
 beforeEach(() => {
   jest.resetAllMocks();
+  mockPassphrase = Networks.PUBLIC;
   mockSetPasskeyPublicKey.mockResolvedValue(undefined);
 });
 
@@ -96,7 +104,7 @@ describe('deployWalletIfNeeded', () => {
     mockIsWalletDeployed.mockResolvedValue(true);
     const deploy = jest.fn();
 
-    await deployWalletIfNeeded(deploy, WALLET);
+    expect(await deployWalletIfNeeded(deploy, WALLET)).toBe(false);
 
     expect(deploy).not.toHaveBeenCalled();
   });
@@ -166,5 +174,60 @@ describe('deployWalletIfNeeded', () => {
     mockGetSignerSecret.mockResolvedValue(null);
 
     await expect(deployWalletIfNeeded(jest.fn(), WALLET)).rejects.toThrow(/No spending key/);
+  });
+
+  describe('the XLM and the fee', () => {
+    /** The key is on this phone, and the ledger says of the wallet what `made` says. */
+    const phone = (made: () => Promise<boolean>) => {
+      mockIsWalletDeployed.mockImplementation(made);
+      mockGetSignerSecret.mockResolvedValue(SPENDING.secret());
+      mockGetPasskeyPublicKey.mockResolvedValue(KEY_HEX);
+      mockComputeWalletAddress.mockReturnValue(WALLET);
+      mockGetFeePayerAddress.mockResolvedValue('GSPENDING');
+    };
+    const noAnswer = () => Promise.reject(new Error('Request failed with status code 503'));
+    const wallets: [string, () => Promise<boolean>, bigint][] = [
+      ['is not made', async () => false, XLM_FOR.making],
+      ['is made', async () => true, 0n],
+      ['may be made: there was no answer', noAnswer, 0n],
+    ];
+
+    it.each(wallets)('looks for all of the XLM at once for a wallet that %s, before anything is asked for or sent', async (_, made, making) => {
+      phone(made);
+      mockAssertXlm.mockRejectedValue(new Error('too little'));
+      const deploy = jest.fn();
+
+      await expect(deployWalletIfNeeded(deploy, WALLET)).rejects.toThrow('too little');
+      await expect(deployWalletIfNeeded(deploy, WALLET, 7n)).rejects.toThrow('too little');
+
+      // How much there is has to be known when the wallet is made with it.
+      const mustKnow = making > 0n;
+      expect(mockAssertXlm.mock.calls).toEqual([['GSPENDING', making + XLM_FOR.moving, mustKnow], ['GSPENDING', making + 7n, mustKnow]]);
+      expect(mockGetSignerSecret).not.toHaveBeenCalled();
+      expect(mockRecoverWalletPublicKey).not.toHaveBeenCalled();
+      expect(deploy).not.toHaveBeenCalled();
+    });
+
+    it('goes on without an answer when the factory says that the wallet is made already', async () => {
+      phone(noAnswer);
+      expect(await deployWalletIfNeeded(jest.fn(async () => ({ alreadyDeployed: true })), WALLET)).toBe(false);
+      expect(await deployWalletIfNeeded(jest.fn(async () => ({ alreadyDeployed: false })), WALLET)).toBe(true);
+    });
+
+    /** Has the wallet made at `fee`, as the network asks it. Gives whether the key signed. */
+    const signsAt = async (fee: number) => {
+      phone(async () => false);
+      const signed = jest.fn();
+      const tx = new TransactionBuilder(new Account(SPENDING.publicKey(), '1'), { fee: String(fee), networkPassphrase: mockPassphrase }).addOperation(Operation.bumpSequence({ bumpTo: '0' })).setTimeout(30).build();
+      await deployWalletIfNeeded(async (signer) => signed(await signer.signTransaction(tx.toXDR(), { networkPassphrase: mockPassphrase })), WALLET);
+      return signed.mock.calls.length === 1;
+    };
+
+    it('does not sign a fee far above the usual, with real money', async () => {
+      expect(await signsAt(5_000_000)).toBe(true);
+      await expect(signsAt(5_000_001)).rejects.toThrow('The network asks 0.51 XLM for this just now, far more than usual. Nothing was sent. Try again later.');
+      mockPassphrase = Networks.TESTNET;
+      expect(await signsAt(60_000_000)).toBe(true);
+    });
   });
 });

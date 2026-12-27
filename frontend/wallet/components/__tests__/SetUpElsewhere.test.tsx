@@ -32,9 +32,13 @@ jest.mock('../../lib/walletDeployment', () => ({
 jest.mock('../../lib/guardian', () => ({ ...jest.requireActual('../../lib/guardian'), readGuardian: async () => null, readPendingRecovery: async () => null }))
 jest.mock('../../lib/assistantAllowance', () => ({ ...jest.requireActual('../../lib/assistantAllowance'), readAssistantAllowance: async () => null }))
 const mockChain: { is: string; plan: object | null; registry: string | null } = { is: 'unavailable', plan: null, registry: null }
+const mockAsked = jest.fn()
 jest.mock('../../lib/namesPurchase', () => ({
   ...jest.requireActual('../../lib/namesPurchase'),
-  checkNameAvailability: async () => mockChain.is,
+  checkNameAvailability: async (...args: unknown[]) => {
+    mockAsked(...args)
+    return mockChain.is
+  },
   foreignPlatformOrigin: async () => (mockSetup === 'android-app' ? 'android:apk-key-hash:x' : null),
   planFunding: async () => mockChain.plan,
   namesContractId: () => mockChain.registry,
@@ -180,6 +184,8 @@ describe('Names', () => {
     expect(claim().disabled).toBe(false)
     expect(claim().textContent).toMatch(/^Claim with your spending account for/)
     expect(text()).toContain('Your spending account buys the name instead, and the name points to that account.')
+    // So a name that points there is theirs.
+    expect(mockAsked).toHaveBeenLastCalledWith(WALLET, expect.any(String), 1, mockKey.publicKey())
     expect(text()).not.toMatch(/fee-payer|later from mobile/)
     cleanup()
     mockChain.plan = { priceStroops: 80_000_000n, walletStroops: 70_000_000n, feePayerStroops: 20_000_000n, topUpStroops: 10_000_000n, short: false }

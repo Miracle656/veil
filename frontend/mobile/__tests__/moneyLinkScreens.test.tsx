@@ -5,7 +5,7 @@ import { act, byId, draw, press, wordsOf, type Tree } from '../components/kit/te
 
 import ClaimLinksScreen from '../app/claim-links';
 import { SendLink } from '../components/money/SendLink';
-import type { LinksNow } from '../services/moneyLink';
+import { costOf, type LinksNow } from '../services/moneyLink';
 
 const mockPush = jest.fn();
 const mockCopy = jest.fn(async (_text: string) => true);
@@ -29,7 +29,7 @@ let mockXlmInWallet: bigint;
 jest.mock('../services/send', () => ({
   ...jest.requireActual('../services/send'),
   readSend: async () => ({
-    network: 'testnet', account: mockMe, wallet: 'C', walletShut: null, walletRead: true, fee: 100n, callRoom: 0n,
+    network: 'testnet', account: mockMe, wallet: 'C', walletShut: null, walletRead: true, fee: 100n, callRoom: 0n, lines: [`USDC:${jest.requireActual('../lib/assets').USDC_TESTNET_ISSUER}`],
     coins: [
       { code: 'XLM', issuer: null, name: 'Stellar Lumens', account: mockXlm, spending: mockXlm, wallet: mockXlmInWallet, usd: null },
       { code: 'USDC', issuer: jest.requireActual('../lib/assets').USDC_TESTNET_ISSUER, name: 'USD Coin', account: 2_000_000_000n, spending: 2_000_000_000n, wallet: 0n, usd: 1 },
@@ -42,6 +42,8 @@ const mockMake = jest.fn();
 const mockBack = jest.fn();
 const mockReady = jest.fn();
 const mockShow = jest.fn();
+const mockOldBack = jest.fn();
+jest.mock('../services/takeLink', () => ({ takeOldBack: (...a: unknown[]) => mockOldBack(...a) }));
 jest.mock('../services/moneyLink', () => ({
   ...jest.requireActual('../services/moneyLink'),
   readLinks: async () => mockLinks,
@@ -74,7 +76,7 @@ const made = { network: 'testnet', url, note: 'For the taxi', address: 'GA', coi
 beforeEach(() => {
   [mockXlm, mockXlmInWallet] = [100_000_000n, 0n];
   mockLinks = { network: 'testnet', account: mockMe, links: [], old: [] };
-  for (const mock of [mockPush, mockMake, mockBack, mockReady, mockShow]) mock.mockReset();
+  for (const mock of [mockPush, mockMake, mockBack, mockReady, mockShow, mockOldBack]) mock.mockReset();
   mockMake.mockResolvedValue({ is: 'sent', value: made });
 });
 afterEach(() => act(() => tree?.unmount()));
@@ -117,7 +119,7 @@ describe('making one', () => {
     await open(<SendLink amount="5" asset="USDC" />);
     await tap('send-link-next');
     await tap('send-link-who-Has Veil');
-    expect(says()).toContain('only somebody who has a wallet can take it');
+    expect(says()).toContain('Only for somebody whose Veil has some XLM in it already. Not sure? Choose “No wallet yet”.');
     expect(says()).toContain('2 XLM, comes back');
     await tap('send-submit');
     expect(mockMake.mock.calls[0][0]).toMatchObject({ forNew: false });
@@ -148,6 +150,16 @@ describe('making one', () => {
     expect(says()).toContain('Move it first');
     await tap('send-link-next');
     expect(says()).toContain('A link needs XLM beside the money');
+  });
+  it('offers it only when it is enough for the link, with what the move takes', async () => {
+    const { start, kept, fee } = costOf('USDC', true, 'testnet');
+    mockXlm = 30_000_000n;
+    for (const [more, label] of [[300_000n, 'Move it first'], [299_999n, 'Check it']] as const) {
+      mockXlmInWallet = start + kept + fee - mockXlm + more;
+      await open(<SendLink amount="5" asset="USDC" />);
+      expect(says()).toContain(label);
+      act(() => tree!.unmount());
+    }
   });
 });
 
@@ -184,14 +196,28 @@ describe('the list', () => {
   });
   it('an older link is made ready for somebody without a wallet, and comes back when its time is over', async () => {
     const old = { coin: 'USDC' as const, amount: 10_000_000n, claimant: 'G', until: Date.UTC(2027, 0, 1, 12) / 1000, unshared: false };
-    mockLinks.old = [{ ...old, id: 'one', is: 'waiting' }, { ...old, id: 'two', is: 'over' }];
+    mockLinks.old = [{ ...old, id: 'one', is: 'waiting', xlm: 0n }, { ...old, id: 'two', is: 'over', xlm: 0n }];
     mockReady.mockResolvedValue({ is: 'sent', value: undefined });
     await open(<ClaimLinksScreen />);
-    expect(says()).toContain('It can come back to you from 1 January 2027.');
+    expect(says()).toContain('To have it back before 1 January 2027, open the link yourself.');
     expect(byId(tree!, 'back-one')).toBeUndefined();
     expect(byId(tree!, 'back-two')).toBeDefined();
     await tap('ready-one');
     expect(says()).toContain('Anybody with the link can take it now');
+  });
+  it('an older link with XLM of yours in it says how all of it comes back, and what the button leaves', async () => {
+    const old = { coin: 'USDC' as const, amount: 10_000_000n, claimant: 'G', until: 1, is: 'over' as const, xlm: 35_000_000n };
+    mockLinks.old = [{ ...old, id: 'sent', unshared: false }, { ...old, id: 'here', unshared: true }];
+    await open(<ClaimLinksScreen />);
+    expect(says()).toContain('Open the link yourself, and all of it comes back, with the 3.5 XLM that got it ready.');
+    expect(says()).toContain('Take back only 1 USDC');
+    mockOldBack.mockResolvedValueOnce({ is: 'sent', value: { coin: 'USDC', amount: 10_000_000n, xlm: 0n, left: 35_000_000n } });
+    await tap('back-sent');
+    expect(says()).toContain('1 USDC is back. 3.5 XLM is still in the link. Open the link yourself to have that too.');
+    mockOldBack.mockResolvedValueOnce({ is: 'sent', value: { coin: 'USDC', amount: 10_000_000n, xlm: 35_000_000n } });
+    await tap('back-here');
+    expect(says()).toContain('1 USDC and 3.5 XLM are back.');
+    expect(mockOldBack).toHaveBeenLastCalledWith({ network: 'testnet', account: mockMe }, expect.objectContaining({ id: 'here' }), expect.any(Function));
   });
   it('says so when there are none', async () => {
     await open(<ClaimLinksScreen />);

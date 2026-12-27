@@ -15,16 +15,18 @@ import { isFederatedAddress } from '../lib/address';
 import { verifiedAsset } from '../lib/assets';
 import { sendAssetFromContract } from '../lib/contractSpend';
 import { deployWalletIfNeeded, type DeployFn } from '../lib/deployWallet';
+import { XLM_FOR, assertFeePayerCanCoverFee } from '../lib/feePayerCheck';
+import { feeSaid } from '../lib/feeSaid';
 import { lookupName } from '../lib/nameLookup';
-import { friendlyHostError } from '../lib/networkErrors';
 import { buildInTime } from '../lib/networkTime';
-import { WRONG_PLATFORM_ERROR_MESSAGE, fetchContractOrigin, isFirstSpend, isWebOrigin, markFirstSpendCompleted } from '../lib/platformLimitation';
+import { FIRST_SPEND_LIMITATION_MESSAGE, WRONG_PLATFORM_ERROR_MESSAGE, fetchContractOrigin, isFirstSpend, isWebOrigin, markFirstSpendCompleted } from '../lib/platformLimitation';
 import { resolveRequestedAsset } from '../lib/requestedAsset';
 import { buildStellarMemo, parseSep7Uri, validateMemo } from '../lib/sep7';
 import { getPasskeyId, getWalletAddress } from '../lib/walletStore';
+import { DEPOSIT_NETWORKS } from '../shared/lib/depositNetworks';
 import { inDoubt, rememberPaid, settlePaid } from '../shared/lib/depositsPaid';
 import { asDepositAsset, issuerOf } from '../shared/lib/depositToPay';
-import { freeForCall, inclusionFee } from '../shared/lib/fees';
+import { checkFee, freeForCall, inclusionFee } from '../shared/lib/fees';
 import { isHorizonNotFound, loadPayingAccount } from '../shared/lib/horizonError';
 import { NETWORKS } from '../shared/lib/network';
 import { requirePasskey } from '../shared/lib/passkeyAuth';
@@ -48,8 +50,12 @@ export type { PaidAsset };
 
 const UNIT = 10_000_000n;
 const LEAST_TO_OPEN = UNIT;
-/** In XLM. A payment to a contract took 0.0007 to 0.0163 XLM on testnet. */
-const LEAST_CALL_ROOM = 0.05;
+/**
+ * In XLM. A payment out of an account to a contract that never held the coin asked for 0.0443
+ * on Stellar's mainnet on 26 December 2026. This is that, the 0.01 Veil offers for a place in
+ * a ledger, and about a third more. On testnet it was 0.0007 to 0.0163.
+ */
+const LEAST_CALL_ROOM = 0.075;
 
 /** "1,250.5": every digit there is, in groups of three. */
 export function figure(units: bigint): string {
@@ -76,6 +82,8 @@ export interface Held extends PaidAsset {
 export interface SendNow extends Ticket {
   /** XLM first. */
   coins: Held[];
+  /** The coins that are turned on for the spending account, by `coinKey`, also those with nothing in them. */
+  lines: string[];
   /** The wallet's contract (C…), or null for a wallet that is only an account. */
   wallet: string | null;
   /** Why the app cannot move what is in the contract, or null when it can. */
@@ -86,6 +94,8 @@ export interface SendNow extends Ticket {
   fee: bigint;
   /** What has to stay free in XLM while a contract is called. What is not used comes back at once. */
   callRoom: bigint;
+  /** Moving something out of the wallet is its first use, which makes its contract. Also when the network did not say. */
+  unmade?: boolean;
 }
 
 export const coinKey = ({ code, issuer }: PaidAsset): string => (issuer ? `${code}:${issuer}` : code);
@@ -115,6 +125,7 @@ export function readSend(): Promise<SendNow | null> {
         return [{ code: one.asset_code, issuer: one.asset_issuer, account: all, spending: free > 0n ? free : 0n }];
       }),
     ];
+    const turnedOn = coins.slice(1).map(coinKey);
     // The contract can hold dollars that the account was never told to hold.
     const usdc = issuerOf('USDC', network.name);
     if (wallet && usdc && !coins.some(({ issuer }) => issuer === usdc)) coins.push({ code: 'USDC', issuer: usdc, account: 0n, spending: 0n });
@@ -133,7 +144,10 @@ export function readSend(): Promise<SendNow | null> {
         }
       }),
     );
-    const origin = inWallet.some((units) => units > 0n) ? await fetchContractOrigin(network.rpcUrl, wallet) : null;
+    const some = inWallet.some((units) => units > 0n);
+    const origin = some ? await fetchContractOrigin(network.rpcUrl, wallet) : null;
+    // Without an answer it counts as not made: what is moved too much is still there.
+    const unmade = some && (await isFirstSpend(wallet).catch(() => true));
     // The same prices as on Home. A dollar of Circle's is a dollar, also when it is a test one; nothing else of the test network has a price.
     const prices = await readPrices(network.name, coins.map(({ code, issuer }) => ({ code, issuer, units: 0n })));
     const worth = (coin: PaidAsset) => prices[coinKey(coin)] ?? (network.name === 'testnet' && usdc && coin.issuer === usdc ? 1 : null);
@@ -143,8 +157,10 @@ export function readSend(): Promise<SendNow | null> {
       wallet,
       walletShut: origin && isWebOrigin(origin) ? WRONG_PLATFORM_ERROR_MESSAGE : null,
       walletRead,
+      unmade,
       fee,
       callRoom: BigInt(Math.ceil(Math.max(freeForCall(), LEAST_CALL_ROOM) * 1e7)),
+      lines: turnedOn,
       coins: coins
         .map((coin, i) => ({ ...coin, name: coin.issuer ? (verifiedAsset(coin.code, coin.issuer, network.name)?.name ?? coin.code) : 'Stellar Lumens', wallet: inWallet[i], usd: worth(coin) }))
         .filter((coin, i) => i === 0 || coin.account > 0n || coin.wallet > 0n),
@@ -160,24 +176,42 @@ export type Source =
   | { most: bigint };
 
 /** `alone`: only the spending account can pay it. */
-export function sourceOf(now: Pick<SendNow, 'walletShut'>, coin: Held, amount: bigint, alone: boolean): Source {
+export function sourceOf(now: Pick<SendNow, 'walletShut' | 'unmade'>, coin: Held, amount: bigint, alone: boolean): Source {
   const wallet = now.walletShut ? 0n : coin.wallet;
   if (!alone && wallet > 0n && wallet >= amount) return { from: 'wallet' };
   if (coin.spending >= amount) return { from: 'spending' };
-  if (coin.spending + wallet >= amount && canMove(coin)) return { move: amount - coin.spending };
+  if (coin.spending + canCome(now, coin) >= amount) return { move: amount - coin.spending };
   return { most: mostOf(now, coin, alone) };
 }
 
+/** The XLM that is held back when the spending account pays `to` by a call, or 0n for a plain payment. */
+const callRoomFor = ({ network, callRoom }: Pick<SendNow, 'network' | 'callRoom'>, to: Recipient | null): bigint =>
+  to?.address.startsWith('W') ? BigInt(Math.ceil(DEPOSIT_NETWORKS[network].room * 1e7)) : to?.kind === 'contract' ? callRoom : 0n;
+
 /** What the spending account can send to `to`: a contract is paid by a call, whose fee needs more room. */
-export function spendable(now: Pick<SendNow, 'callRoom'>, coin: Held, to: Recipient | null): bigint {
-  const calls = to?.kind === 'contract' || to?.address.startsWith('W');
-  if (coin.issuer || !calls) return coin.spending;
-  return coin.spending > now.callRoom ? coin.spending - now.callRoom : 0n;
+export function spendable(now: Pick<SendNow, 'network' | 'callRoom'>, coin: Held, to: Recipient | null): bigint {
+  const room = coin.issuer ? 0n : callRoomFor(now, to);
+  return coin.spending > room ? coin.spending - room : 0n;
 }
 
 /** What can be sent at once, without moving anything first. */
 export const mostOf = (now: Pick<SendNow, 'walletShut'>, coin: Held, alone: boolean): bigint =>
   !alone && !now.walletShut && coin.wallet > coin.spending ? coin.wallet : coin.spending;
+
+/** What a move takes of the XLM that is moved: the spending account pays for it. */
+const moveTakes = (code: string, unmade?: boolean): bigint => (code === 'XLM' ? XLM_FOR.moving + (unmade ? XLM_FOR.making : 0n) : 0n);
+
+/** How much more of `coin` the spending account can have when all of it is moved out of the wallet. */
+export function canCome({ walletShut, unmade }: Pick<SendNow, 'walletShut' | 'unmade'>, coin: Held): bigint {
+  const takes = moveTakes(coin.code, unmade);
+  return !walletShut && canMove(coin) && coin.wallet > takes ? coin.wallet - takes : 0n;
+}
+
+/** What to move from the wallet when `missing` more is needed: XLM with what the move takes, as far as there is more. */
+export function toMove({ coins: [xlm], unmade }: Pick<SendNow, 'coins' | 'unmade'>, code: string, missing: bigint): bigint {
+  const all = missing + moveTakes(code, unmade);
+  return code === 'XLM' && all > xlm.wallet ? xlm.wallet : all;
+}
 
 /** Moving from the wallet to the spending account knows these two (services/money.ts). */
 export const canMove = (coin: PaidAsset): coin is { code: 'XLM' | 'USDC'; issuer: string | null } => coin.code === 'XLM' ? !coin.issuer : coin.code === 'USDC';
@@ -320,7 +354,7 @@ export interface SendQuote extends Ticket {
   amount: bigint;
   memo: Memo | null;
   from: 'wallet' | 'spending';
-  /** The network's fee, as it is said: exact for a payment between accounts, the most it usually is for a contract. */
+  /** The network's fee, as it is said. */
   fee: string;
   /** What stays of this coin, in both places. */
   keeps: bigint;
@@ -339,7 +373,12 @@ export type Quoted = { ok: true; quote: SendQuote } | { ok: false; why: string; 
 
 const together = (...notes: (string | null)[]): string | null => notes.filter(Boolean).join(' ') || null;
 
-const CONTRACT_FEE = 'Usually less than 0.02 XLM';
+/** The XLM that has to be free for a payment out of the wallet, which its first one makes. Without an answer whether it is that one, what any payment needs: at the press it is looked for again. */
+function xlmOutOfWallet(first: boolean | null, toContract: boolean): bigint {
+  const steps = (first ? XLM_FOR.making : 0n) + (toContract ? XLM_FOR.movingToContract : XLM_FOR.moving);
+  const onTestnet = BigInt(Math.ceil(freeForCall() * 1e7));
+  return steps > onTestnet ? steps : onTestnet;
+}
 
 /** Looks whether it can be paid, before the person is asked. Asks the network about the address. */
 export function quoteSend({ now, coin, typed, to, memo }: { now: SendNow; coin: Held; typed: string; to: Recipient; memo: Memo | null }): Promise<Quoted> {
@@ -377,9 +416,12 @@ export function quoteSend({ now, coin, typed, to, memo }: { now: SendNow; coin: 
     if ('move' in source) return no(`${rounded(source.move)} ${coin.code} of this is still in your wallet. Move it first, then send.`, { move: source.move });
     if ('most' in source) return no('That is more than you can send.');
     // The spending account pays every fee, also when the money itself comes from the contract.
-    const xlm = now.coins[0];
+    const toContract = to.kind === 'contract';
+    const first = source.from === 'wallet' ? await isFirstSpend(now.wallet).catch(() => null) : false;
     if (source.from === 'wallet' || coin.issuer) {
-      if (xlm.spending <= (source.from === 'wallet' || to.kind === 'contract' ? now.callRoom : 0n)) return no(`You need a little XLM in your spending account for the network fee, and it has too little free. Add some XLM to it first.`);
+      const needs = source.from === 'wallet' ? xlmOutOfWallet(first, toContract) : callRoomFor(now, to) || now.fee;
+      const short = await assertFeePayerCanCoverFee(now.account, needs).then(() => null, (error: Error) => error.message);
+      if (short) return no(short);
     }
 
     const all = coin.account + coin.wallet;
@@ -394,7 +436,7 @@ export function quoteSend({ now, coin, typed, to, memo }: { now: SendNow; coin: 
       amount,
       memo: memo?.text.trim() ? { ...memo, text: memo.text.trim() } : null,
       from: source.from,
-      fee: source.from === 'wallet' || to.kind === 'contract' ? CONTRACT_FEE : `${formatUnits(now.fee)} XLM`,
+      fee: to.address.startsWith('W') ? DEPOSIT_NETWORKS[network.name].feeSaid : source.from === 'wallet' || toContract ? feeSaid({ first, toContract }) : `At most ${formatUnits(now.fee)} XLM`,
       keeps: all - (mine ? 0n : amount),
       opens,
       note: together(earlier, mine ? 'This address is your own. The money goes out and comes straight back, so only the network fee is spent.' : opens ? 'This account is not on Stellar yet. Your payment opens it.' : null),
@@ -405,10 +447,11 @@ export function quoteSend({ now, coin, typed, to, memo }: { now: SendNow; coin: 
     if (to.kind === 'numbered') {
       const numbered = await quotePay({ request: to.request!, asset, typed });
       if (!numbered.ok) return no(numbered.why);
-      return { ok: true, quote: { ...quote, numbered: numbered.quote, fee: to.address.startsWith('W') ? CONTRACT_FEE : quote.fee } };
+      return { ok: true, quote: { ...quote, numbered: numbered.quote } };
     }
-    if (source.from === 'wallet' && (await isFirstSpend(now.wallet).catch(() => false))) {
-      return { ok: true, quote: { ...quote, note: together(earlier, 'This first payment links your wallet to this app for good. The website can then no longer move what is in the wallet.') } };
+    if (first !== false) {
+      const links = first ? 'This first payment links your wallet to this app for good. The website can then no longer move what is in the wallet.' : FIRST_SPEND_LIMITATION_MESSAGE;
+      return { ok: true, quote: { ...quote, note: together(earlier, links) } };
     }
     return { ok: true, quote };
   });
@@ -420,10 +463,8 @@ export function quoteSend({ now, coin, typed, to, memo }: { now: SendNow; coin: 
 export function send(quote: SendQuote, deploy: DeployFn, told: Told): Promise<Ended> {
   if (quote.numbered) return pay(quote.numbered, told);
   const ticket = { network: quote.network, account: quote.account };
-  return act(ticket, told, async () => ({ hash: quote.from === 'wallet' ? await fromWallet(quote, deploy, told) : await fromSpending(quote), value: undefined }), words);
+  return act(ticket, told, async () => ({ hash: quote.from === 'wallet' ? await fromWallet(quote, deploy, told) : await fromSpending(quote), value: undefined }));
 }
-
-const words = (error: unknown): string => friendlyHostError(error instanceof Error ? error.message : String(error)) ?? say(error);
 
 const assetOf = ({ code, issuer }: PaidAsset): Asset => (issuer ? new Asset(code, issuer) : Asset.native());
 
@@ -482,6 +523,7 @@ async function fromSpending(quote: SendQuote): Promise<string> {
         signerSecret: key.secret(),
         rpcUrl: network.rpcUrl,
         networkPassphrase: network.networkPassphrase,
+        check: (its) => checkFee(its.fee, network.networkPassphrase),
         onSending: (it) => keep.sending(it.hash, it.validUntil),
       });
     }
@@ -501,7 +543,7 @@ async function fromWallet(quote: SendQuote, deploy: DeployFn, told: Told): Promi
   told({ is: 'passkey' });
   let until: number | null = null;
   try {
-    await deployWalletIfNeeded(deploy, wallet);
+    await deployWalletIfNeeded(deploy, wallet, to.kind === 'contract' ? XLM_FOR.movingToContract : XLM_FOR.moving);
     const hash = await sendAssetFromContract(wallet, to.address, formatUnits(amount), asset.issuer ? { code: asset.code, issuer: asset.issuer } : undefined, (sent) => {
       until = sent.until;
       keep.sending(sent.hash, sent.until);
@@ -513,7 +555,7 @@ async function fromWallet(quote: SendQuote, deploy: DeployFn, told: Told): Promi
   } catch (error) {
     const hash = keep.hash();
     // Once it is out, only an answer of the network's own is a no.
-    const lost = [NO_ANSWER, SOMETHING_WRONG].includes(words(error)) || /timed out/i.test(error instanceof Error ? error.message : '');
+    const lost = [NO_ANSWER, SOMETHING_WRONG].includes(say(error)) || /timed out/i.test(error instanceof Error ? error.message : '');
     if (hash && lost) throw new UnconfirmedTransactionError('', hash, until);
     keep.failed(error);
     throw error;

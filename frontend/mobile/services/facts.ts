@@ -2,6 +2,7 @@
  * What is the person's in each DeFi tool, in a few words, for the strips on Home.
  * Only what was read: a strip whose tool did not answer says nothing.
  */
+import { withRounding } from '../lib/poolRounding';
 import { SOURCE_CHAINS } from '../shared/lib/cctpChains';
 import { holdsUsdc } from './money';
 import { reading, spendingAccount } from './read';
@@ -57,9 +58,10 @@ export function poolsFact(now: PoolsNow | undefined): string | undefined {
   if (mine.length === 0 || !now?.has) return undefined;
   if (mine.length > 1) return `In ${mine.length} pools`;
   const [{ mine: share, pool }] = mine;
+  const { a, b } = withRounding(pool, share!.amounts);
   const sides = [
-    { code: pool.a.token.name, units: share!.amounts.a },
-    { code: pool.b.token.name, units: share!.amounts.b },
+    { code: pool.a.token.name, units: a },
+    { code: pool.b.token.name, units: b },
   ];
   return sides.map(({ code, units }) => `${money(units, true)} ${code.split(' ')[0]}`).join(' + ');
 }

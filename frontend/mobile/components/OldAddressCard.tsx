@@ -22,6 +22,8 @@ function refusalText(reason: string, shortfallXlm?: number): string {
       return shortfallXlm
         ? `Your current spending address needs about ${shortfallXlm} more XLM before it can receive this. Add XLM to it and try again. Nothing was moved.`
         : 'Your current spending address needs a little more XLM before it can receive this. Add XLM to it and try again. Nothing was moved.';
+    case 'too-little-for-fee':
+      return `That address needs about ${shortfallXlm ?? 1} more XLM to pay the network fee. Send it there and try again. Nothing was moved.`;
     case 'legacy-empty':
       return 'That address holds nothing to bring across.';
     case 'below-reserve':

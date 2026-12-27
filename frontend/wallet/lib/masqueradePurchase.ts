@@ -8,7 +8,8 @@
  * (`./walletInvoke.ts`, and the USDC helpers in `./namesPurchase.ts`): a `C…`
  * wallet authorises through `__check_auth` and a passkey, a platform-locked
  * wallet falls back to its `G…` fee-payer, and a contract holds USDC without a
- * trustline so the only pre-flight that matters is balance.
+ * trustline so the only pre-flight that matters is balance. The `G…` buys as
+ * well when it is the account that the Veil name is on (`choosePurchase`).
  *
  * ## Two things have to be true before the money moves
  *
@@ -85,25 +86,6 @@ export async function holdsAName(address: string): Promise<boolean | null> {
   return null
 }
 
-/** How many figures this address holds. Null when it cannot be read. */
-export async function figuresHeld(address: string): Promise<number | null> {
-  const contractId = masqueradeContractId()
-  if (!contractId) return null
-
-  const net = getNetwork()
-  const rpc = new SorobanRpc.Server(net.rpcUrl)
-  const value = await simulateRead(
-    rpc,
-    contractId,
-    'balance',
-    [nativeToScVal(address, { type: 'address' })],
-    net.networkPassphrase,
-  )
-  if (typeof value === 'bigint') return Number(value)
-  if (typeof value === 'number') return value
-  return null
-}
-
 /** What the contract itself says a figure costs, in stroops. */
 export async function priceFromChain(): Promise<bigint | null> {
   const contractId = masqueradeContractId()
@@ -115,59 +97,75 @@ export async function priceFromChain(): Promise<bigint | null> {
   return typeof value === 'bigint' ? value : null
 }
 
-/** Everything the shop needs about one address, read together. */
+/** Which of a person's two accounts buys: the `C…` wallet or the `G…` spending account. */
+export type Payer = 'wallet' | 'spending'
+
+/** What was read about both accounts. Null means unreadable. */
 export interface BuyerState {
-  /** Null when the registry could not be reached. */
-  hasName: boolean | null
-  /** USDC in the `C…` wallet, in stroops. Null when unreadable. */
-  walletStroops: bigint | null
-  /** USDC on the `G…` fee-payer, in stroops. */
-  feePayerStroops: bigint
-  /** Figures already held by the wallet. */
-  held: number | null
+  hasName: Record<Payer, boolean | null>
+  /** USDC, in stroops. */
+  stroops: Record<Payer, bigint | null>
   priceStroops: bigint
-  /** Shortfall on the wallet contract; 0n when it can already pay. */
+}
+
+/** The account that buys, and what the shop needs to know about it. */
+export interface Purchase {
+  /** `buy` is called as this account: it pays, and the figure is minted to it. */
+  payer: Payer
+  /** False only when both accounts were read and neither holds a name. */
+  hasName: boolean | null
+  priceStroops: bigint
+  /** What the wallet gets from the spending account first; 0n when it can already pay. */
   topUpStroops: bigint
-  /** True when wallet and fee-payer together still fall short. */
+  /** True when the money this purchase can use was read, and falls short. */
   short: boolean
 }
 
-/**
- * Read both balances, the name gate and the price in one pass.
- *
- * The name is checked against the **wallet contract**, because that is the
- * address `buy` is called for. A fee-payer purchase checks its own address —
- * see `buyFigureAsFeePayer`, which is a different buyer as far as the gate is
- * concerned.
- */
+/** Read both balances, the name gate of both accounts and the price in one pass. */
 export async function readBuyerState(
   walletAddress: string,
-  feePayerAddress: string,
+  spendingAddress: string | null,
 ): Promise<BuyerState> {
-  const [hasName, wallet, feePayer, held, price] = await Promise.all([
+  const [walletName, spendingName, wallet, spending, price] = await Promise.all([
     holdsAName(walletAddress),
+    spendingAddress ? holdsAName(spendingAddress) : false,
     usdcBalance(walletAddress),
-    usdcBalance(feePayerAddress),
-    figuresHeld(walletAddress),
+    spendingAddress ? usdcBalance(spendingAddress) : 0n,
     priceFromChain(),
   ])
+  return {
+    hasName: { wallet: walletName, spending: spendingName },
+    stroops: { wallet, spending },
+    priceStroops: price ?? FIGURE_PRICE_STROOPS,
+  }
+}
 
-  const priceStroops = price ?? FIGURE_PRICE_STROOPS
-  const feePayerStroops = feePayer ?? 0n
-  const topUpStroops =
-    wallet === null || wallet >= priceStroops ? 0n : priceStroops - wallet
+/**
+ * Pick the account that buys.
+ *
+ * The contract's gate is a Veil name on the **buyer**, and a name is on the
+ * account that paid for it, which can be either. The wallet goes first when
+ * both hold one: it can be topped up from the spending account. One that this
+ * website cannot sign for (`walletSigns`) goes last.
+ */
+export function choosePurchase(
+  { hasName, stroops, priceStroops }: BuyerState,
+  walletSigns: boolean,
+): Purchase {
+  const [first, other]: Payer[] = walletSigns ? ['wallet', 'spending'] : ['spending', 'wallet']
+  const payer = hasName[other] && !hasName[first] ? other : first
+  const has = stroops[payer]
+  // Unreadable is not short: "not enough" because an RPC call failed would
+  // send someone to top up an account that is already full.
+  const missing = has === null || has >= priceStroops ? 0n : priceStroops - has
+  const answers = Object.values(hasName)
 
   return {
-    hasName,
-    walletStroops: wallet,
-    feePayerStroops,
-    held,
+    payer,
+    hasName: answers.includes(true) ? true : answers.includes(null) ? null : false,
     priceStroops,
-    topUpStroops,
-    // Unreadable is not short: saying "insufficient funds" to a funded wallet
-    // because an RPC call failed sends someone to top up an account that is
-    // already full. That exact bug shipped once on the names page.
-    short: wallet !== null && topUpStroops > feePayerStroops,
+    topUpStroops: payer === 'wallet' ? missing : 0n,
+    short: missing > (payer === 'wallet' ? (stroops.spending ?? 0n) : 0n),
   }
 }
 
@@ -208,13 +206,12 @@ export async function buyFigure(params: BuyFigureParams): Promise<string> {
 /**
  * Buy a figure with the fee-payer `G…` account instead of the wallet contract.
  *
- * For a wallet that can never be signed from this platform — see
- * `registerNameAsFeePayer` for why that state exists and why it cannot be
- * recovered from in the browser.
+ * For a name that is on the `G…`: the app buys one there when that is where the
+ * USDC is, and so does this website for a wallet that can never be signed from
+ * this platform (`registerNameAsFeePayer`).
  *
  * The gate moves with the buyer: the figure goes to the `G…`, so it is the
- * `G…` that must hold a name. For a wallet that bought its name this way too,
- * that is already the case.
+ * `G…` that must hold a name.
  */
 export async function buyFigureAsFeePayer(params: {
   feePayerKeypair: Keypair

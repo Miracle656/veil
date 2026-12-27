@@ -73,9 +73,9 @@ describe('RecoverySettingsScreen — move refusal and shortfall handling', () =>
     jest.useRealTimers();
   });
 
-  it('handles destination-reserve by displaying shortfall XLM, copyable spending address, and routing to save spending key', async () => {
+  it.each(['destination-reserve', 'too-little-for-fee'])('handles %s by displaying shortfall XLM, copyable spending address, and routing to save spending key', async (state) => {
     mockCheckPasskeyRecoveryDetails.mockResolvedValue({
-      state: 'destination-reserve',
+      state,
       shortfallXlm: 2,
     });
 

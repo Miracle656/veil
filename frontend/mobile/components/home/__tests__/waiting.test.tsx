@@ -56,8 +56,10 @@ it('says that it is slow, then that nothing came, and takes an answer that comes
   // Pressed: it is seen to ask again.
   await act(async () => void home.again());
   expect(home.trouble).toBeNull();
-  await act(async () => answer({ network: 'testnet', address: 'C1', held: [{ code: 'XLM', issuer: null, units: 99_850_000_000n }] }));
-  expect([home.total?.text, home.trouble]).toEqual(['9,985', null]);
+  expect(home.pooled).toEqual({});
+  await act(async () => answer({ network: 'testnet', address: 'C1', held: [{ code: 'XLM', issuer: null, units: 99_850_000_000n }], pooled: { S: 5n } }));
+  // What is in a pool has a row of its own and is not in the sum.
+  expect([home.total?.text, home.trouble, home.pooled]).toEqual(['9,985', null, { S: 5n }]);
   act(() => tree.unmount());
 });
 

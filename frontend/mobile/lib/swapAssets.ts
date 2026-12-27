@@ -204,10 +204,10 @@ export function pathPaysOut(record: PathRecordAssets, to: SwapAsset): boolean {
   return record.destination_asset_code === to.code && record.destination_asset_issuer === to.issuer;
 }
 
-/** "No route from … to …", naming both issuers, for an unroutable pair. */
+/** "There is no way from … to …", naming both issuers, for an unroutable pair. */
 export function noRouteMessage(from: SwapAsset, to: SwapAsset, network: NetworkName): string {
   return (
-    `No route from ${swapAssetLabel(from, network)} to ${swapAssetLabel(to, network)}. ` +
-    'Try a different amount or asset — Veil will not substitute another asset.'
+    `There is no way from ${swapAssetLabel(from, network)} to ${swapAssetLabel(to, network)} just now. ` +
+    'Try another sum or another coin.'
   );
 }

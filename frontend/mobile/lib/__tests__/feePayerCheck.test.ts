@@ -71,6 +71,29 @@ describe('feePayerCheck', () => {
       await expect(assertFeePayerCanCoverFee(G_ADDR)).rejects.toThrow(FeePayerShort);
     });
 
+    it('looks for as much as it is asked for, to the last unit, and says how much is needed and how much there is', async () => {
+      const holds = (balance: string) => mockLoadAccount.mockResolvedValueOnce({ subentry_count: 0, balances: [{ asset_type: 'native', balance }] });
+      holds('1.6600000');
+      await expect(assertFeePayerCanCoverFee(G_ADDR, 6_600_000n)).resolves.toBeUndefined();
+      holds('1.6599999');
+      await expect(assertFeePayerCanCoverFee(G_ADDR, 6_600_000n)).rejects.toThrow(
+        `Your spending account needs 0.66 XLM to spare for this, and it has 0.6599999. Nothing was sent. Send at least 0.0000001 XLM to ${G_ADDR} first.`,
+      );
+      // An account that is not open yet has to hold 1 XLM besides.
+      mockLoadAccount.mockRejectedValueOnce({ response: { status: 404 } });
+      await expect(assertFeePayerCanCoverFee(G_ADDR, 6_600_000n)).rejects.toThrow(
+        `Your spending account is not open yet. Nothing was sent. Send at least 1.66 XLM to ${G_ADDR} first.`,
+      );
+    });
+
+    it('lets through what it could not look at, unless it has to be known', async () => {
+      mockLoadAccount.mockRejectedValue(new Error('Failed to fetch'));
+      await expect(assertFeePayerCanCoverFee(G_ADDR, 6_600_000n)).resolves.toBeUndefined();
+      await expect(assertFeePayerCanCoverFee(G_ADDR, 6_600_000n, true)).rejects.toThrow(
+        /^Stellar did not answer when Veil checked your XLM, so nothing was sent[.] Try again in a moment[.]$/,
+      );
+    });
+
     it('passes silently if the account has sufficient spendable balance', async () => {
       mockLoadAccount.mockResolvedValue({
         subentry_count: 0,
@@ -88,10 +111,9 @@ describe('feePayerCheck', () => {
 
   describe('Error messages', () => {
     it('FeePayerNotFunded contains the address and required amount', () => {
-      const needed = 0.02;
-      const err = new FeePayerNotFunded(G_ADDR, needed);
+      const err = new FeePayerNotFunded(G_ADDR, 0.02);
       expect(err.message).toContain(G_ADDR);
-      expect(err.message).toContain(needed.toString());
+      expect(err.message).toContain('1.02');
       expect(err.name).toBe('FeePayerNotFunded');
     });
 
@@ -101,7 +123,7 @@ describe('feePayerCheck', () => {
       const err = new FeePayerShort(G_ADDR, have, needed);
       expect(err.message).toContain(G_ADDR);
       expect(err.message).toContain(needed.toString());
-      expect(err.message).toContain(have.toFixed(7));
+      expect(err.message).toContain(have.toString());
       expect(err.name).toBe('FeePayerShort');
     });
   });
@@ -123,6 +145,14 @@ describe('feePayerCheck', () => {
         sellingLiabilities: 0.5,
         spendableXlm: 2.5,
       });
+    });
+
+    it('counts what the account keeps for others, and not what others keep for it', async () => {
+      const balances = [{ asset_type: 'native', balance: '5.0000000', selling_liabilities: '0.1000000' }];
+      mockLoadAccount.mockResolvedValueOnce({ subentry_count: 1, num_sponsoring: 3, num_sponsored: 0, balances });
+      await expect(queryFeePayerBalance(G_ADDR)).resolves.toMatchObject({ reserve: 3, spendableXlm: 1.9 });
+      mockLoadAccount.mockResolvedValueOnce({ subentry_count: 3, num_sponsoring: 0, num_sponsored: 3, balances });
+      await expect(queryFeePayerBalance(G_ADDR)).resolves.toMatchObject({ reserve: 1, spendableXlm: 3.9 });
     });
 
     it('reports a failed read as unknown (infinite spendable), not empty', async () => {

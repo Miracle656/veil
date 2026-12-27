@@ -48,8 +48,8 @@ const grouped = (typed: string): string => {
 
 /** How large the figure of a naira page is, on every step, and the room it stands on. */
 const useCashFigure = () => {
-  const { width, small } = useMeasures();
-  const most = small ? 84 : 120;
+  const { width, roomy } = useMeasures();
+  const most = roomy ? 120 : 84;
   return { most, room: width - 2 * BLOCK_SIDE, height: Math.ceil(most * 1.14) };
 };
 

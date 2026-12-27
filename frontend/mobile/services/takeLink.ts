@@ -18,7 +18,7 @@ import { freeXlm, type HorizonAccount } from '../shared/lib/yield/spending';
 import { formatUnits } from '../shared/lib/yield/units';
 import { act, type Ended, type Ticket, type Told } from './act';
 import { accountNow, askList, baseReserve, bidOn, knownCoin, passphraseOf, sendLink, whoHasIt } from './linkLedger';
-import { oldLinkIn, rememberTaken, type LinkCoin, type OldRecord } from './moneyLink';
+import { claimOldBack, oldLinkIn, rememberTaken, unsharedRef, type CameBack, type LinkCoin, type OldLinkRow, type OldRecord } from './moneyLink';
 import type { VeilNetworkName } from './read';
 
 /** What stands in a link. The key is held in memory only (lib/deepLinks.ts). */
@@ -55,7 +55,7 @@ const somebody = () => Keypair.random().publicKey();
 interface Found {
   link: Keypair;
   account: LinkAccount | null;
-  old: (OldBalance & { sender: string; until: number }) | null;
+  old: (OldBalance & { sender: string; until: number; keyUntil: number | null }) | null;
   /** The older link's balance is not there any more. */
   claimed: boolean;
 }
@@ -70,7 +70,12 @@ async function find({ network, secret, balanceId }: LinkRef): Promise<Found> {
   const record = balance?.body as OldRecord | null | undefined;
   const it = record ? oldLinkIn(record) : null;
   if (record && it?.claimant !== link.publicKey()) throw new Error('This link is not right. Ask for it again.');
-  return { link, account, old: it && balanceId ? { id: balanceId, asset: it.asset, amount: it.amount, sender: it.sender, until: it.until } : null, claimed: !!balanceId && !record };
+  return { link, account, old: it && balanceId ? { id: balanceId, asset: it.asset, amount: it.amount, sender: it.sender, until: it.until, keyUntil: it.keyUntil } : null, claimed: !!balanceId && !record };
+}
+/** An older link whose time is over is for its sender alone. With the link they have all of it back at once, also the XLM that got it ready. */
+function isOver({ old }: Found, me: string | null): boolean {
+  const now = Date.now() / 1000;
+  return !!old && now >= old.until && (old.sender !== me || (old.keyUntil !== null && now >= old.keyUntil));
 }
 
 /** What became of an older link whose balance is gone and whose account is not open. */
@@ -104,7 +109,7 @@ export async function lookAtLink(ref: LinkRef, me: string | null): Promise<Look>
   const inIt = account ? contentOf(account) : { xlm: 0n, coin: null, coins: 0 };
   const asset = old?.asset ?? inIt.coin?.asset ?? Asset.native();
   if (inIt.coins > 1 || !knownCoin(asset, network)) return { is: 'other-coin' };
-  if (old && Date.now() / 1000 >= old.until) return { is: 'time-over' };
+  if (isOver(found, me)) return { is: 'time-over' };
 
   const [base, mine] = await Promise.all([baseReserve(network), me ? accountNow(network, me) : null]);
   const native = asset.isNative();
@@ -148,7 +153,7 @@ export function takeLink(ref: LinkRef, ticket: Ticket, told: Told<Took>, { justM
     const { link } = found;
     const at = link.publicKey();
     if (!found.account && !found.old) return already(ref, at, me);
-    if (found.old && Date.now() / 1000 >= found.old.until) throw new Error('The time of this link is over, so it goes back to whoever sent it.');
+    if (isOver(found, me)) throw new Error('The time of this link is over, so it goes back to whoever sent it.');
     const asset = found.old?.asset ?? (found.account && contentOf(found.account).coin?.asset) ?? Asset.native();
     if (!knownCoin(asset, network) || (found.account && contentOf(found.account).coins > 1)) throw new Error('Veil does not know this coin, so it does not take it.');
     const native = asset.isNative();
@@ -198,6 +203,12 @@ export function takeLink(ref: LinkRef, ticket: Ticket, told: Told<Took>, { justM
       throw refused ? new Error(STILL_THERE) : error;
     }
   });
+}
+
+/** Takes an older link back, once its time is over. XLM in it comes too when this phone has the link itself, and otherwise stays in the link. */
+export async function takeOldBack(ticket: Ticket, row: Pick<OldLinkRow, 'id' | 'xlm' | 'unshared'>, told: Told<CameBack>): Promise<Ended<CameBack>> {
+  const ref = row.unshared && row.xlm > 0n ? await unsharedRef(ticket.network, row.id) : null;
+  return ref ? takeLink(ref, ticket, told) : claimOldBack(ticket, row, told);
 }
 
 /** Who has it now. Null while it is still there, or when the ledger does not say. */

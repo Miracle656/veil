@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { firstFee } from '../../lib/feeSaid';
+import { FIRST_SPEND_LIMITATION_MESSAGE } from '../../lib/platformLimitation';
 import type { Doing } from '../../services/act';
 import { formatUnits, moveFromWallet, type Coin, type Money } from '../../services/money';
 import { useDoing } from '../../services/useDoing';
@@ -62,17 +64,26 @@ export function MoveMoney({ money, coin, onMoved, onBusy }: { money: Money; coin
   }, [busy]);
   const amount = money.wallet[coin];
   const press = async () => {
-    const needs = (coin === 'XLM' ? money.spending.xlm : (money.spending.usdc ?? 0n)) + amount;
-    const ended = await moveFromWallet(money, { coin, needs, deploy: wallet.deploy }, told);
+    const ended = await moveFromWallet(money, { coin, amount, deploy: wallet.deploy }, told);
     if (ended.is === 'sent') onMoved(`${has(amount)} ${coin} is ready to use.`);
   };
   return (
     <View style={styles.body}>
       <Words>Your wallet’s contract holds it. Trading, lending and pools use your spending account. It stays yours, and your passkey moves it.</Words>
+      <MoveCosts first={money.unmade} turnsOn={coin === 'USDC' && money.spending.usdc === null} />
       <ActionButton label="Move it with your passkey" words={{ sending: 'Moving it' }} doing={doing} onPress={() => void press()} testID="move" />
     </View>
   );
 }
+
+/** What a move does and takes: the link to this app when it may be the wallet's first use, the network's fee, and what Stellar keeps aside when it turns USDC on in the spending account. */
+export const MoveCosts = ({ first, turnsOn }: { first?: boolean; turnsOn: boolean }) => (
+  <>
+    {first ? <Words as="detail">{FIRST_SPEND_LIMITATION_MESSAGE}</Words> : null}
+    {turnsOn ? <Words as="small" muted>Your spending account holds USDC for the first time. Stellar keeps 0.5 XLM of yours aside for it, and gives it back when you stop.</Words> : null}
+    <Words as="small" muted>{`The network fee is usually less than 0.02 XLM. ${firstFee('It')}`}</Words>
+  </>
+);
 
 /** The question in a sheet of its own. */
 export function MoveSheet({ visible, onClose, money, coin, onMoved, held, onBusy }: { visible: boolean; onClose: () => void; money: Money | null | undefined; coin: Coin; onMoved: (words: string) => void; held?: boolean; onBusy?: (busy: boolean) => void }) {

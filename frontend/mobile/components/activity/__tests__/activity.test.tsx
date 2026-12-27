@@ -111,6 +111,17 @@ it('opens a swap with both of its sides', async () => {
   act(() => tree.unmount());
 });
 
+it.each([false, true])('names the fee of the exchange in an opened swap (eye closed: %s)', async (hidden) => {
+  mockHidden = hidden;
+  mockPage.mockResolvedValue({ records: [record('5', { type: 'swapped', amount: '9.3736', asset: 'USDC', destAmount: '80.6626', destAsset: 'XLM', exchangeFee: { amount: '0.0234', asset: 'USDC' } })], nextCursor: null });
+  const tree = await open();
+  press(tree, 'payment-5');
+  const words = wordsOf(tree);
+  expect(words).toEqual(expect.arrayContaining(['You gave', hidden ? '••••' : '9.3736 USDC', 'Exchange fee', hidden ? '••••' : '0.0234 USDC, in what you gave']));
+  if (hidden) expect(words.join(' ')).not.toMatch(/9\.37|0\.02|80\.66/);
+  act(() => tree.unmount());
+});
+
 it('covers every sum with the eye closed, also in an opened one', async () => {
   mockHidden = true;
   const tree = await open();
@@ -232,6 +243,14 @@ describe('from a notification', () => {
     const again = await open();
     expect(sheet(again)).toBeDefined();
     act(() => again.unmount());
+  });
+
+  it('opens what the transaction is now, when that is no longer the payment it was told as', async () => {
+    rememberNotifiedEvent('w-43', movementKey({ ...ALL[3], id: 'w-43', type: 'sent', counterparty: 'the exchange' }));
+    mockParams = { eventId: 'w-43', eventType: 'sent' };
+    const tree = await open();
+    expect(wordsOf(tree)).toEqual(expect.arrayContaining(['You gave', '10 XLM']));
+    act(() => tree.unmount());
   });
 
   it.each([

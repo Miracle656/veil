@@ -220,11 +220,15 @@ export function interpretOpenNameFailure(code: string | undefined): ChainAvailab
  * transfer, so once `state` says Open, codes 9 and 10 cannot have come from
  * veil-names — anything outside the shape, reserved and term codes is the SAC
  * saying the buyer cannot pay.
+ *
+ * `spendingAddress` is the same person's other account. A name it bought, here or
+ * in the app, leads to it and is theirs all the same.
  */
 export async function checkNameAvailability(
   walletAddress: string,
   name: string,
   years: number,
+  spendingAddress: string | null = null,
 ): Promise<ChainAvailability> {
   const contractId = namesContractId()
   if (!contractId) return 'unknown'
@@ -250,7 +254,7 @@ export async function checkNameAvailability(
       [nativeToScVal(name, { type: 'string' })],
       net.networkPassphrase,
     )
-    return holder === walletAddress ? 'yours' : 'taken'
+    return typeof holder === 'string' && [walletAddress, spendingAddress].includes(holder) ? 'yours' : 'taken'
   }
   if (state === 1) return 'in_recovery'
   if (state !== 2) return 'unknown'

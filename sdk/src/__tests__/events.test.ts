@@ -88,24 +88,41 @@ describe('mapHorizonOpToEvent', () => {
     expect(event!.counterparty).toBe('Friendbot')
   })
 
-  it('maps path_payment_strict_send to path_payment with source and dest fields', () => {
-    const event = mapHorizonOpToEvent(
+  describe.each(['path_payment_strict_send', 'path_payment_strict_receive'])('%s', (type) => {
+    const op = (ends: Partial<RawHorizonOp>) =>
       makeOp({
-        type: 'path_payment_strict_send',
+        type,
         source_asset_type: 'native',
         source_amount: '5.0000000',
         asset_type: 'credit_alphanum4',
         asset_code: 'USDC',
         amount: '4.9000000',
-      }),
-      ACCOUNT_ID,
-    )
-    expect(event!.type).toBe('path_payment')
-    expect(event!.asset).toBe('XLM')
-    expect(event!.amount).toBe('5.0000000')
-    expect(event!.destAsset).toBe('USDC')
-    expect(event!.destAmount).toBe('4.9000000')
-    expect(event!.counterparty).toBe('Stellar DEX')
+        ...ends,
+      })
+
+    it('is a path_payment with source and dest fields when it comes back to the account', () => {
+      const event = mapHorizonOpToEvent(op({ from: ACCOUNT_ID, to: ACCOUNT_ID }), ACCOUNT_ID)
+      expect(event!.type).toBe('path_payment')
+      expect(event!.asset).toBe('XLM')
+      expect(event!.amount).toBe('5.0000000')
+      expect(event!.destAsset).toBe('USDC')
+      expect(event!.destAmount).toBe('4.9000000')
+      expect(event!.counterparty).toBe('Stellar DEX')
+    })
+
+    // Breaks: money from somebody else is told as a swap, and nobody learns who paid.
+    it('is a payment_received with what arrived when somebody else paid it', () => {
+      const event = mapHorizonOpToEvent(op({ from: 'GBBB', to: ACCOUNT_ID }), ACCOUNT_ID)
+      expect(event).toMatchObject({ type: 'payment_received', amount: '4.9000000', asset: 'USDC', counterparty: 'GBBB' })
+      expect(event!.destAsset).toBeUndefined()
+    })
+
+    it('is a payment_sent with what left when it goes to somebody else, and names the whole address', () => {
+      const event = mapHorizonOpToEvent(op({ from: ACCOUNT_ID, to: 'GBBB' }), ACCOUNT_ID)
+      expect(event).toMatchObject({ type: 'payment_sent', amount: '5.0000000', asset: 'XLM', counterparty: 'GBBB' })
+      expect(event!.destAsset).toBeUndefined()
+      expect(mapHorizonOpToEvent(op({ from: ACCOUNT_ID, to: 'GBBB', to_muxed: 'MBBB' }), ACCOUNT_ID)!.counterparty).toBe('MBBB')
+    })
   })
 
   it('returns null for op types that are not tracked', () => {

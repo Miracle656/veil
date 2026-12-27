@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useLayoutEffect, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedProps, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import Svg, { Line } from 'react-native-svg';
@@ -16,7 +16,8 @@ export function Stops() {
   const calm = useReduceMotion();
   const { width } = useMeasures();
   const run = useSharedValue(0);
-  useEffect(() => {
+  // Before the screen is drawn without it, so that it never runs after it has gone.
+  useLayoutEffect(() => {
     if (calm) return;
     run.value = withRepeat(withTiming(-16, { duration: 700, easing: Easing.linear }), -1);
     return () => cancelAnimation(run);

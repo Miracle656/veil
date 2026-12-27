@@ -12,7 +12,7 @@ export { Silver } from './Silver';
 export { Pill } from './Pill';
 export { Switch } from './Switch';
 export { Keypad, typed, type Key } from './Keypad';
-export { Amount, Caret } from './Amount';
+export { Amount, amountRoom, Caret } from './Amount';
 export { Field } from './Field';
 export { Row, Line } from './Row';
 export { Choice } from './Choice';

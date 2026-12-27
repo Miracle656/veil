@@ -2,6 +2,8 @@
 import { TextEncoder, TextDecoder } from 'util'
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
+import { Keypair } from '@stellar/stellar-sdk'
+
 import { fetchPrice, usdValue } from '../fetchPrice'
 import { BLEND_TEST_USDC_ISSUER, USDT0_MAINNET_ISSUER } from '../assets'
 import * as network from '../network'
@@ -172,6 +174,30 @@ describe('falls back to the SDEX order book when Lens is unavailable', () => {
       answer('not a number')
       await expect(price).resolves.toBeNull()
     })
+  })
+
+  it('leaves a book alone for a while when Horizon says it is asked too often, and no other', async () => {
+    const asked: string[] = []
+    let answer: unknown = { ok: false, status: 429 }
+    global.fetch = jest.fn(async (url: unknown) => {
+      if (!String(url).includes('/order_book')) return { ok: false, status: 503 }
+      asked.push(String(url).includes('=native') ? 'XLM' : 'EURC')
+      return answer
+    }) as unknown as typeof fetch
+    const later = jest.spyOn(Date, 'now')
+    const now = Date.now()
+    const issuer = Keypair.random().publicKey()
+    expect(await fetchPrice('XLM', null)).toBeNull()
+    answer = book('1.0', '1.1')
+    expect(await fetchPrice('XLM', null)).toBeNull()
+    expect(await fetchPrice('EURC', issuer)).toBeCloseTo(1.05, 6)
+    expect(asked).toEqual(['XLM', 'EURC'])
+    // A while later, and also when the device's clock was set back meanwhile.
+    for (const time of [now + 15_000, now - 3_600_000]) {
+      later.mockReturnValue(time)
+      expect(await fetchPrice('XLM', null)).toBeCloseTo(1.05, 6)
+    }
+    later.mockRestore()
   })
 
   it('still prefers Lens when it answers', async () => {

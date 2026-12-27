@@ -24,30 +24,16 @@ import {
   Keypair,
 } from '@stellar/stellar-sdk';
 
+import { emptyPoolLines, freedWith } from '../shared/lib/pools/list';
 import { buildInTime } from './networkTime';
 import { getNetwork, getNetworkName } from './network';
 import { getSignerSecret } from './walletStore';
 import { usdcIssuerFor } from './receiveReadiness';
 import { getAssetIssuer } from './assets';
 import { TRUSTLINE_RESERVE_COST_XLM } from './reserves';
-
-/** Reserve for one trustline (0.5 XLM) plus room for the fee. */
-export const MIN_XLM_FOR_TRUSTLINE = 0.6;
-export class NotEnoughXlm extends Error {
-  constructor(readonly have: number, readonly address: string, readonly assetCode: string = 'USDC') {
-    super(
-      `This account holds ${have} XLM. Adding a ${assetCode} trustline needs about ${MIN_XLM_FOR_TRUSTLINE} XLM of refundable reserve. Send XLM to ${address} to continue.`,
-    );
-    this.name = 'NotEnoughXlm';
-  }
-}
-
-export class AccountNotFunded extends Error {
-  constructor(readonly address: string) {
-    super(`This account does not exist on the network yet. Send XLM to ${address} to activate it.`);
-    this.name = 'AccountNotFunded';
-  }
-}
+import { FeePayerNotFunded, FeePayerShort, XLM_FOR, inXlm } from './feePayerCheck';
+import { inclusionFee } from './fees';
+import { freeXlm } from '../shared/lib/yield/spending';
 
 export class MissingTrustline extends Error {
   constructor(readonly assetCode: string = 'USDY') {
@@ -72,9 +58,10 @@ export class NonZeroBalanceError extends Error {
  * Issuer is verified against the asset registry (V176).
  *
  * Resolves with the transaction hash, or with `null` when the trustline is
- * already there — an existing trustline is success, not an error.
+ * already there — an existing trustline is success, not an error. `approve` is
+ * asked before it is signed, once it is known that the account has the XLM for it.
  */
-export async function enableTrustline(assetCode: string): Promise<string | null> {
+export async function enableTrustline(assetCode: string, approve?: () => Promise<void>): Promise<string | null> {
   const secret = await getSignerSecret();
   if (!secret) throw new Error('This device has no signing key for the classic account.');
 
@@ -102,7 +89,7 @@ export async function enableTrustline(assetCode: string): Promise<string | null>
     account = await server.loadAccount(kp.publicKey());
   } catch (err) {
     const status = (err as { response?: { status?: number } })?.response?.status;
-    if (status === 404) throw new AccountNotFunded(kp.publicKey());
+    if (status === 404) throw new FeePayerNotFunded(kp.publicKey(), inXlm(XLM_FOR.turningOn));
     throw err;
   }
 
@@ -118,13 +105,13 @@ export async function enableTrustline(assetCode: string): Promise<string | null>
   );
   if (already) return null;
 
-  const native = balances.find((b) => b.asset_type === 'native');
-  const xlm = Number(native?.balance ?? '0');
-  if (!(xlm >= MIN_XLM_FOR_TRUSTLINE)) throw new NotEnoughXlm(xlm, kp.publicKey(), upperCode);
+  const free = freeXlm(account);
+  if (free < XLM_FOR.turningOn) throw new FeePayerShort(kp.publicKey(), inXlm(free), inXlm(XLM_FOR.turningOn));
+  await approve?.();
 
   const tx = await buildInTime(
     new TransactionBuilder(account, {
-    fee: BASE_FEE,
+    fee: inclusionFee(),
     networkPassphrase: network.networkPassphrase,
   })
     .addOperation(Operation.changeTrust({ asset })),
@@ -139,8 +126,8 @@ export async function enableTrustline(assetCode: string): Promise<string | null>
 /**
  * Add the canonical USDC trustline to the wallet's classic account.
  */
-export async function enableUsdc(): Promise<string | null> {
-  return enableTrustline('USDC');
+export async function enableUsdc(approve?: () => Promise<void>): Promise<string | null> {
+  return enableTrustline('USDC', approve);
 }
 
 /**
@@ -160,8 +147,11 @@ export async function enableUsdt0(): Promise<string | null> {
 /**
  * Remove a trustline for an asset when its balance is zero.
  * Setting the trustline limit to 0 removes it and returns 0.5 XLM reserve to the account.
+ *
+ * The line of a pool that uses the asset and has nothing left in it goes first, in the same transaction, and returns
+ * 1 XLM: the network keeps the asset's line until then. Gives the XLM that is free again.
  */
-export async function removeTrustline(assetCode: string): Promise<string> {
+export async function removeTrustline(assetCode: string): Promise<{ hash: string; freedXlm: number }> {
   const secret = await getSignerSecret();
   if (!secret) throw new Error('This device has no signing key for the classic account.');
 
@@ -192,6 +182,7 @@ export async function removeTrustline(assetCode: string): Promise<string> {
     balance: string;
     buying_liabilities?: string;
     selling_liabilities?: string;
+    liquidity_pool_id?: string;
   }>;
 
   const line = balances.find(
@@ -218,17 +209,13 @@ export async function removeTrustline(assetCode: string): Promise<string> {
     );
   }
 
-  const tx = await buildInTime(
-    new TransactionBuilder(account, {
-    fee: BASE_FEE,
-    networkPassphrase: network.networkPassphrase,
-  })
-    .addOperation(Operation.changeTrust({ asset, limit: '0' })),
-    server,
-  );
+  const builder = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: network.networkPassphrase });
+  const poolLines = emptyPoolLines(balances, { code: upperCode, issuer });
+  for (const line of [...poolLines, asset]) builder.addOperation(Operation.changeTrust({ asset: line, limit: '0' }));
+  const tx = await buildInTime(builder, server);
 
   tx.sign(kp);
   const res = await server.submitTransaction(tx);
-  return res.hash;
+  return { hash: res.hash, freedXlm: freedWith(poolLines.length) };
 }
 

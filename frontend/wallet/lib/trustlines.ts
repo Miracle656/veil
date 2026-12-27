@@ -6,9 +6,9 @@ import {
   StellarToml,
   TransactionBuilder,
   type Account,
+  type LiquidityPoolAsset,
   type Transaction,
 } from '@stellar/stellar-sdk'
-import { TRUSTLINE_RESERVE_COST_XLM } from './reserves'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 /**
@@ -101,7 +101,7 @@ export function getRemovalRefusalReason(trustline: Trustline): string | null {
     return `Cannot remove trustline for ${trustline.code}: its balance ("${trustline.balance}") could not be read. Refresh and try again.`
   }
   if (bal > 0) {
-    return `Cannot remove trustline for ${trustline.code}: balance is ${trustline.balance} (must be 0 to remove and reclaim ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve).`
+    return `Cannot remove trustline for ${trustline.code}: balance is ${trustline.balance} (must be 0 to remove and reclaim its XLM reserve).`
   }
   if (trustline.hasOpenOffers) {
     return `Cannot remove trustline for ${trustline.code}: you still have open offers on this asset. Cancel them first, then remove the trustline.`
@@ -121,14 +121,18 @@ export function buildChangeTrustTx(params: {
   issuer: string
   remove?: boolean
   limit?: string
+  /** Lines of pools that use it and have nothing in them (emptyPoolLines). The network removes no line that a pool's still uses, so they go first. */
+  poolLines?: readonly LiquidityPoolAsset[]
 }): Transaction {
   const asset = new Asset(params.code, params.issuer)
   const limit = params.remove ? REMOVE_TRUSTLINE_LIMIT : params.limit
 
-  return new TransactionBuilder(params.account, {
+  const tx = new TransactionBuilder(params.account, {
     fee: inclusionFee(),
     networkPassphrase: params.networkPassphrase,
   })
+  for (const line of params.poolLines ?? []) tx.addOperation(Operation.changeTrust({ asset: line, limit: REMOVE_TRUSTLINE_LIMIT }))
+  return tx
     .addOperation(
       Operation.changeTrust(limit !== undefined ? { asset, limit } : { asset }),
     )

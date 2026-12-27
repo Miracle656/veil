@@ -497,6 +497,15 @@ describe('signTransaction', () => {
 
     expect(errorOf(replyOf(handled)).code).toBe(SEP43_ERROR.externalService);
   });
+
+  it('says in words what the network answered, as an external service error too', async () => {
+    const { context, fake } = makeContext();
+    fake.signTransactionXdr.mockRejectedValueOnce(new Error('Smart-wallet transaction failed to simulate: HostError: Error(Storage, MissingValue)'));
+
+    const handled = await bridge.handleProviderMessage(providerMessage('signTransaction', { xdr: signingTransaction() }), context);
+
+    expect(errorOf(replyOf(handled))).toMatchObject({ code: SEP43_ERROR.externalService, message: expect.stringMatching(/^Stellar would not take this just now\./) });
+  });
 });
 
 // ── 4. Standalone auth entries ────────────────────────────────────────────────

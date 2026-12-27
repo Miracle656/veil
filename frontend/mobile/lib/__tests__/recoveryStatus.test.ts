@@ -157,6 +157,10 @@ describe('deriveRecoveryStatus', () => {
       'Your spending account needs about 1 more XLM before it can be moved. Send it to your spending address, then press the check again.',
     ],
     [
+      'too-little-for-fee',
+      'Your spending account needs about 1 more XLM before it can be moved. Send it to your spending address, then press the check again.',
+    ],
+    [
       'pool-shares',
       'It holds liquidity pool shares, which cannot be moved automatically. Withdraw your pool shares, then press the check again.',
     ],
@@ -279,7 +283,7 @@ describe('after the screen has given up on the passkey', () => {
 });
 
 describe('a spending key that is on this phone alone', () => {
-  const said = (prf: 'random' | 'unsupported' | 'missing' | 'lent-out' | 'open-position' | 'soroswap-shares' | 'deposit-addresses' | 'not-read') =>
+  const said = (prf: 'random' | 'unsupported' | 'missing' | 'lent-out' | 'open-position' | 'soroswap-shares' | 'deposit-addresses' | 'money-links' | 'not-read') =>
     deriveRecoveryStatus({ walletAddress: 'C', signerSecret: 'S', prf, backupLastExportedAt: null, recoveryServerCount: 0 }).mechanisms[0];
 
   it('is never said to be in a recovery file', () => {
@@ -291,7 +295,7 @@ describe('a spending key that is on this phone alone', () => {
 
   it('stays where it is while something would be left behind: what to take out is said, and the same check is offered again', () => {
     expect(said('lent-out').detail).toContain('Open Yield in DeFi');
-    for (const prf of ['lent-out', 'open-position', 'soroswap-shares', 'deposit-addresses', 'not-read'] as const) {
+    for (const prf of ['lent-out', 'open-position', 'soroswap-shares', 'deposit-addresses', 'money-links', 'not-read'] as const) {
       expect(said(prf)).toMatchObject({ needsCheck: true, ready: false, detail: expect.stringMatching(/check again/i) });
     }
   });

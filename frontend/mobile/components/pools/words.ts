@@ -1,4 +1,5 @@
 /** Pools in words. */
+import { withRounding } from '../../lib/poolRounding';
 import { showPrice, type Pair, type PoolNow } from '../../services/pools';
 import { has } from '../kit/MoveMoney';
 
@@ -10,14 +11,20 @@ export function priceWords({ pool, price }: PoolNow): string {
   return `1${plain(a) ? ` ${a}` : ''} is ${showPrice(price)}${plain(b) ? ` ${b}` : ''}`;
 }
 
-/** To the cent, rounded down. The network keeps up to one smallest unit of what goes in, and that is not shown as a cent lost. */
-const cents = (units: bigint): string => has(units > 1n ? units + 1n : units);
+/** Each to the cent, rounded down. */
+const cents = (pool: PoolNow['pool'], pair: Pair): [string, string] => {
+  const { a, b } = withRounding(pool, pair);
+  return [has(a), has(b)];
+};
 
 /** "1.00 + 1.97", in the order of the pool's name. */
-export const bothWords = ({ a, b }: Pair): string => `${cents(a)} + ${cents(b)}`;
+export const bothWords = ({ pool }: Pick<PoolNow, 'pool'>, pair: Pair): string => cents(pool, pair).join(' + ');
 
 /** "1.00 XLM and 1.97 USDC". */
-export const spokenPair = ({ pool }: Pick<PoolNow, 'pool'>, { a, b }: Pair): string => `${cents(a)} ${pool.a.token.name} and ${cents(b)} ${pool.b.token.name}`;
+export const spokenPair = ({ pool }: Pick<PoolNow, 'pool'>, pair: Pair): string => {
+  const [a, b] = cents(pool, pair);
+  return `${a} ${pool.a.token.name} and ${b} ${pool.b.token.name}`;
+};
 
 /** "0.30%". */
 export const feeWords = (fee: number): string => `${(fee * 100).toFixed(2)}%`;

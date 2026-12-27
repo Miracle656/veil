@@ -51,6 +51,7 @@ import {
 } from '../lib/cashOutOrderState';
 import { NotEnoughToSend, orderNoted, paidOnLedger, payOrder, previewSpendFee, settleOrder } from '../services/orderPay';
 import { consumeCashOutHandoff } from '../lib/cashOutHandoff';
+import { USUAL_FEE, firstFee } from '../lib/feeSaid';
 import { getNairaOrder, saveNairaOrder, updateNairaOrder, wentIn } from '../lib/nairaOrders';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import type { PlatformFee } from '../lib/platformFee';
@@ -980,7 +981,7 @@ export default function CashOutScreen() {
           <View style={styles.above}>
             {estimatedUsdc !== null ? <Line name="You send, about" value={`${coins(estimatedUsdc, 'usdc')} USDC`} /> : null}
             {veilFee ? <Line name="Veil fee" value={feeWords(veilFee.amount, veilFee.assetCode)} testID="cash-out-fee" /> : null}
-            <Line name="Network fee" value="Under 0.01 XLM" />
+            <Line name="Network fee" value={USUAL_FEE} />
             <Line name="To" value={verified.accountName} />
             <Line name="Bank" value={verified.bankName || bankName(verified.bankCode)} />
             <Line name="Account" value={verified.accountNumber} />
@@ -988,7 +989,7 @@ export default function CashOutScreen() {
           </View>
           <Hairline />
           <SaveRecipientSwitch value={saveForNextTime} onChange={setSaveForNextTime} />
-          <Words as="detail" muted>Nothing is paid yet. The order fixes the exact USDC, and then you have ten minutes to pay it.</Words>
+          <Words as="detail" muted>{`Nothing is paid yet. The order fixes the exact USDC, and then you have ten minutes to pay it. ${firstFee()}`}</Words>
         </Block>
       </Screen>
     );

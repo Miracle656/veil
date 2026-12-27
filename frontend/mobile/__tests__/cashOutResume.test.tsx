@@ -377,6 +377,22 @@ describe('an order that the page cannot vouch for', () => {
     await unmount(tree);
   });
 
+  it('says what the network takes before the order is made', async () => {
+    mockActiveOrder.mockResolvedValue(null);
+    (offramp.verifyBankAccount as jest.Mock).mockResolvedValue({ bankCode: '001', bankName: 'Test Bank', accountNumber: '0000000001', accountName: 'Sample One' });
+    const tree = await renderScreen();
+    typeAmount(tree, '1000');
+    press(tree, 'cash-out-continue');
+    await act(async () => {
+      tree.root.findAll((node) => typeof node.props?.onPick === 'function')[0].props.onPick('001:0000000001');
+    });
+    await flush();
+    press(tree, 'cash-out-to-review');
+    expect(allText(tree)).toContain('Usually less than 0.02 XLM');
+    expect(allText(tree)).toContain('The network fee is about 0.1 XLM more the first time you use this wallet');
+    await unmount(tree);
+  });
+
   it('asks with the same key for the same order, and with a new one when something changed', async () => {
     mockActiveOrder.mockResolvedValue(null);
     const create = (offramp.createOrder as jest.Mock).mockReset().mockRejectedValue(new (offramp.OfframpTimeout as never as new () => Error)());

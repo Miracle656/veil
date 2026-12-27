@@ -2,6 +2,11 @@
  * @jest-environment node
  */
 
+import { Keypair, StrKey } from '@stellar/stellar-sdk'
+
+const mockRead = jest.fn()
+jest.mock('../sorobanRead', () => ({ ...jest.requireActual('../sorobanRead'), simulateRead: (...args: unknown[]) => mockRead(...args) }))
+
 import {
   MAINNET_NAMES_CONTRACT_ID,
   TESTNET_NAMES_CONTRACT_ID,
@@ -9,6 +14,7 @@ import {
 } from '../namesContractId'
 import {
   NAME_ERROR_MESSAGES,
+  checkNameAvailability,
   formatUsdc,
   interpretOpenNameFailure,
   nameErrorMessage,
@@ -135,6 +141,30 @@ describe('nameErrorMessage', () => {
     for (const code of [3, 4, 5, 6, 7, 8, 9, 10, 13]) {
       expect(NAME_ERROR_MESSAGES[code]).toBeTruthy()
     }
+  })
+})
+
+describe('checkNameAvailability', () => {
+  const wallet = StrKey.encodeContract(Buffer.alloc(32, 7))
+  const spending = Keypair.random().publicKey()
+  const saved = process.env.NEXT_PUBLIC_NAMES_CONTRACT_ID
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_NAMES_CONTRACT_ID = StrKey.encodeContract(Buffer.alloc(32, 8))
+  })
+  afterEach(() => {
+    if (saved === undefined) delete process.env.NEXT_PUBLIC_NAMES_CONTRACT_ID
+    else process.env.NEXT_PUBLIC_NAMES_CONTRACT_ID = saved
+  })
+
+  // Either account buys names, here and in the app, and a name leads to the one that paid.
+  it.each([
+    ['the wallet', wallet, spending, 'yours'],
+    ['the spending account', spending, spending, 'yours'],
+    ['somebody else', Keypair.random().publicKey(), spending, 'taken'],
+    ['nobody knows whom', null, null, 'taken'],
+  ])('a name that leads to %s', async (_who, leadsTo, its, is) => {
+    mockRead.mockImplementation(async (_rpc, _contract, method) => (method === 'state' ? 0 : leadsTo))
+    expect(await checkNameAvailability(wallet, 'ada', 1, its)).toBe(is)
   })
 })
 

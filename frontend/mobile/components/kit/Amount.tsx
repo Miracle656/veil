@@ -2,13 +2,26 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { useReduceMotion } from '../../hooks/useReduceMotion';
-import { BLOCK_SIDE } from '../../theme/measures';
+import { BLOCK_SIDE, TARGET } from '../../theme/measures';
 import { FACE } from '../../theme/type';
 import { useGround } from './ground';
 import { useMeasures } from './useMeasures';
 import { fitAnton } from './Words';
 
 const UNIT = 20;
+/** What the line of an amount takes, for each dp of its letters. */
+const LINE = 1.08;
+
+/**
+ * How large the amount above number keys is: as large as leaves `rest` for all else that has to be seen, the keys
+ * and the button too. Where that would be less than 56 it is `short`: a row of 48 goes once something is typed.
+ */
+export function amountRoom(between: number, rest: number, most: number): { size: number; short: boolean } {
+  const fits = (room: number) => Math.floor(room / LINE);
+  const size = fits(between - rest);
+  if (size >= 56) return { size: Math.min(most, size), short: false };
+  return { size: Math.min(72, Math.max(48, fits(between - rest + TARGET))), short: true };
+}
 
 /**
  * The amount as it is typed on the `Keypad`: Anton 152 [88], a caret behind it, and
@@ -17,8 +30,8 @@ const UNIT = 20;
 export function Amount({ children, unit, size, testID }: { children: string; unit: string; /** Left out: as in Send. */ size?: number; testID?: string }) {
   const ground = useGround();
   const calm = useReduceMotion();
-  const { width, small, text } = useMeasures();
-  const most = size ?? (small ? 88 : 152);
+  const { width, roomy, text } = useMeasures();
+  const most = size ?? (roomy ? 152 : 88);
   const shown = children || '0';
   const fits = fitAnton(shown, most, width - 2 * BLOCK_SIDE, unit.length * UNIT * text * 0.72 + 30);
   const foot = fits * 0.146;

@@ -13,7 +13,7 @@
  * right. `sendAssetFromContract` is now one of the three.
  */
 
-import { Account, Contract, Keypair, TransactionBuilder, rpc as SorobanRpc, xdr } from '@stellar/stellar-sdk';
+import { Account, Contract, Keypair, TransactionBuilder, rpc as SorobanRpc, scValToNative, xdr } from '@stellar/stellar-sdk';
 
 import { getFeePayerAddress } from './activity';
 import { inclusionFee } from './fees';
@@ -23,6 +23,7 @@ import { submitSoroban, type OnSending } from './sendPayment';
 import { signAndSubmitSorobanXdr } from './sorobanTx';
 import { signXdrPayload } from './walletConnect';
 import { getSignerSecret } from './walletStore';
+import { LOOK_LIMIT_MS, withTimeLimit } from '../shared/lib/txUnconfirmed';
 
 /**
  * Invoke `method(...args)` on `contractId`, authorised by the wallet's passkey.
@@ -68,10 +69,10 @@ export async function invokeAsWallet(
  * Invoke `method(...args)` on `contractId` as the spending account itself.
  *
  * A classic account authorises a Soroban call with its ordinary signature, so
- * there is no passkey prompt and no `__check_auth`. The web wallet buys names
- * and figures this way for a wallet whose passkey it cannot use, which leaves
- * the name on the spending account; anything gated on that name then has to be
- * bought by the same account, on the phone as well.
+ * there is no passkey prompt and no `__check_auth`. A name that is paid from
+ * here is bought this way, on the phone and on the web, which leaves it on the
+ * spending account; anything gated on that name then has to be bought by the
+ * same account.
  *
  * `expected` is the account the caller read the gate and the balance for. If
  * the key on this device is no longer that account, nothing is sent: the
@@ -83,6 +84,8 @@ export async function invokeAsSpendingAccount(
   method: string,
   args: xdr.ScVal[],
   flow: string,
+  /** As in {@link invokeAsWallet}. */
+  onSending?: OnSending,
 ): Promise<string> {
   const secret = await getSignerSecret();
   if (!secret) throw new Error('No spending account on this device yet.');
@@ -110,7 +113,39 @@ export async function invokeAsSpendingAccount(
     networkPassphrase: network.networkPassphrase,
     horizonUrl: network.horizonUrl,
     flow,
+    onSending,
   });
+}
+
+/** Run a call without sending it. The network does not ask whether `source` exists. */
+async function simulate(source: string, contractId: string, method: string, args: xdr.ScVal[]) {
+  const network = getNetwork();
+  const server = new SorobanRpc.Server(network.rpcUrl);
+  const tx = new TransactionBuilder(new Account(source, '0'), {
+    fee: inclusionFee(),
+    networkPassphrase: network.networkPassphrase,
+  })
+    .addOperation(new Contract(contractId).call(method, ...args))
+    .setTimeout(30)
+    .build();
+  return server.simulateTransaction(tx);
+}
+
+/**
+ * Try a call as the spending account, with nothing signed and nothing sent: the XLM that
+ * has to be free for it (stroops, its place in a ledger included), or the network's words
+ * against it. A wallet's own look at its passkey does not run here. So its cost is not in
+ * the first, and a number in the second is never the wallet's.
+ */
+export async function tryCall(
+  spendingAddress: string,
+  contractId: string,
+  method: string,
+  args: xdr.ScVal[],
+): Promise<{ fee: bigint } | { refused: string }> {
+  const tried = await withTimeLimit(simulate(spendingAddress, contractId, method, args), LOOK_LIMIT_MS);
+  if (SorobanRpc.Api.isSimulationError(tried)) return { refused: tried.error };
+  return { fee: BigInt(tried.minResourceFee) + BigInt(inclusionFee()) };
 }
 
 /**
@@ -127,31 +162,16 @@ export async function simulateRead(
   args: xdr.ScVal[],
 ): Promise<unknown | null> {
   try {
-    const network = getNetwork();
-    const server = new SorobanRpc.Server(network.rpcUrl);
-
     // Simulation does not check the source account, so any address serves and
     // none of this needs a funded account. It must not need the FEE-PAYER
     // either: requiring one meant a phone with no wallet yet could not read
     // the Veil-ians grid at all, and the screen reported that as "could not
     // read which pieces are available" — a browse blocked by a signing key it
     // was never going to use.
-    const probe = Keypair.random().publicKey();
-    const account = new Account(probe, '0');
-
-    const tx = new TransactionBuilder(account, {
-      fee: inclusionFee(),
-      networkPassphrase: network.networkPassphrase,
-    })
-      .addOperation(new Contract(contractId).call(method, ...args))
-      .setTimeout(30)
-      .build();
-
-    const sim = await server.simulateTransaction(tx);
+    const sim = await simulate(Keypair.random().publicKey(), contractId, method, args);
     if (SorobanRpc.Api.isSimulationError(sim)) return null;
     const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result;
     if (!result?.retval) return null;
-    const { scValToNative } = await import('@stellar/stellar-sdk');
     return scValToNative(result.retval);
   } catch {
     return null;

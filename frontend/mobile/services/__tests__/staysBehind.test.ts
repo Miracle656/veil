@@ -7,6 +7,8 @@ jest.mock('../yield', () => ({ readYield: () => mockYield() }));
 jest.mock('../lentBefore', () => ({ readLentBefore: () => mockBefore() }));
 jest.mock('../perps', () => ({ readTrader: () => mockTrader() }));
 jest.mock('../deposits', () => ({ keptDeposits: () => mockDeposits() }));
+const mockWait = jest.fn();
+jest.mock('../moneyLink', () => ({ linksWait: (...a: unknown[]) => mockWait(...a) }));
 let mockName = 'testnet';
 const mockPooled = jest.fn();
 jest.mock('../../lib/soroswapLpPositions', () => ({ holdsSoroswapShares: (owner: string) => mockPooled(owner) }));
@@ -21,6 +23,7 @@ beforeEach(() => {
   mockTrader.mockReset().mockResolvedValue({ positions: [], unread: [], waiting: null });
   mockPooled.mockReset().mockResolvedValue(false);
   mockDeposits.mockReset().mockResolvedValue({ addresses: [] });
+  mockWait.mockReset().mockResolvedValue(false);
 });
 
 it('nothing', async () => expect(await whatStaysBehind()).toBeNull());
@@ -48,6 +51,17 @@ it('a share in a Soroswap pool of this account, on either network', async () => 
     expect(await whatStaysBehind()).toBe('soroswap-shares');
     expect(mockPooled).toHaveBeenLastCalledWith('GME');
     mockPooled.mockRejectedValueOnce(new Error('no answer'));
+    expect(await whatStaysBehind()).toBe('not-read');
+  }
+});
+
+it('money that waits in a link, on either network', async () => {
+  for (const network of ['testnet', 'mainnet']) {
+    mockName = network;
+    mockWait.mockResolvedValueOnce(true);
+    expect(await whatStaysBehind()).toBe('money-links');
+    expect(mockWait).toHaveBeenLastCalledWith(network, 'GME');
+    mockWait.mockRejectedValueOnce(new Error('no answer'));
     expect(await whatStaysBehind()).toBe('not-read');
   }
 });

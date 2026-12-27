@@ -252,7 +252,7 @@ describe('ensureWalletDeployed', () => {
   })
 
   // Breaks: an empty spending account surfaces the raw simulation text instead of the address the user must top up.
-  it.each(['insufficient balance', 'account underfunded', 'balance too low', 'txInsufficientFee'])(
+  it.each(['insufficient balance', 'account underfunded', 'balance too low', 'Transaction rejected: AAAAAAAAAAD////5AAAAAA== (txInsufficientBalance)'])(
     'turns a deploy rejection (%s) into the funded-address error',
     async (message) => {
       getLedgerEntries.mockResolvedValue({ entries: [] } as never)
@@ -268,6 +268,16 @@ describe('ensureWalletDeployed', () => {
       expect(deploy).toHaveBeenCalledWith(expect.objectContaining({ publicKey: feePayer.publicKey() }))
     },
   )
+
+  // Breaks: an offer below what the network takes at a busy moment sends the user to top up a spending address that has enough.
+  it('says to try again when the network takes only higher offers just now', async () => {
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
+    deploy.mockRejectedValue(new Error('Transaction rejected: AAAAAAAAAAD////3AAAAAA== (txInsufficientFee)'))
+
+    await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).rejects.toThrow(
+      /^Stellar is very busy just now, so your wallet is not set up yet\. Try again in a moment\.$/,
+    )
+  })
 
   // Breaks: an SDK that rejects with a string instead of an Error is rethrown raw, losing the funded-address instruction.
   it('recognises an unfunded rejection that is not an Error object', async () => {

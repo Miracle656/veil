@@ -6,7 +6,7 @@
  * own when the browser has no wallet to unlock (app/lock/page.tsx). It ends on
  * the page the person was going to, or Home (lib/unlockReturn.ts).
  */
-import { useState, useEffect, type ReactNode } from 'react'
+import { useRef, useState, useEffect, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Stage, WholeAddress, useStepFocus } from '@/components/ui/Job'
@@ -42,6 +42,8 @@ export function CreateWallet({ title, lead, short }: {
   const [spending, setSpending] = useState<string | null>(null)
   const contract = useContractAddress(address)
   const words = useStepFocus<HTMLDivElement>(step)
+  /** The button and the screen itself both go on: only the first of the two does, since the page to go to is used once. */
+  const gone = useRef(false)
 
   // Warn before they tap rather than after it fails: an in-app webview
   // cannot create a passkey at all, and finding that out from a WebAuthn
@@ -103,6 +105,8 @@ export function CreateWallet({ title, lead, short }: {
   }
 
   function handleContinue() {
+    if (gone.current) return
+    gone.current = true
     router.push(takeUnlockReturn() ?? '/dashboard')
   }
 

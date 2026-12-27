@@ -31,6 +31,7 @@ import { loadHoldings } from '../lib/holdings';
 import { getWalletAddress } from '../lib/walletStore';
 import { NotEnoughToSend, orderNoted, payOrder, previewSpendFee, settleOrder } from '../services/orderPay';
 import { AIRTIME_FEE_FREE_LINE, AIRTIME_FEE_FREE_VALUE, isAirtimeFeeFree } from '../lib/airtimeFee';
+import { USUAL_FEE, firstFee } from '../lib/feeSaid';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import type { PlatformFee } from '../lib/platformFee';
 import {
@@ -542,13 +543,13 @@ export default function AirtimeScreen() {
           <View style={styles.lines}>
             {ready ? <Line name="You pay, about" value={feeWords(cost, code)} testID="airtime-cost" /> : null}
             {feeFree ? <Line name="Veil fee" value={AIRTIME_FEE_FREE_VALUE} /> : veilFee === undefined ? <Line name="Veil fee" value="Asking" /> : veilFee ? <Line name="Veil fee" value={feeWords(veilFee.amount, veilFee.assetCode)} testID="airtime-fee" /> : null}
-            <Line name="Network fee" value="Under 0.01 XLM" />
+            <Line name="Network fee" value={USUAL_FEE} />
             <Line name="To" value={localPhone(phoneDigits)} />
             <Line name="Network" value={network} />
             <Rate state={rateState} words={rate ? `${naira(rate)} for 1 ${code}` : ''} again={() => void loadRate()} />
           </View>
           <SaveRecipientSwitch value={saveForNextTime} onChange={setSaveForNextTime} />
-          <Words as="detail" muted>Nothing is paid yet. Airtime cannot be taken back from a phone, so look at the number once more.</Words>
+          <Words as="detail" muted>{`Nothing is paid yet. Airtime cannot be taken back from a phone, so look at the number once more. ${firstFee()}`}</Words>
         </Block>
       </Screen>
     );

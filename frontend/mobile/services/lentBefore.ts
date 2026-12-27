@@ -15,6 +15,7 @@ import { requirePasskey } from '../shared/lib/passkeyAuth';
 import { getFeePayerKeypair } from '../shared/lib/passkeySigner';
 import { buildBlendSubmit, loadPool, withdrawAllRequest } from '../shared/lib/blend';
 import { verifiedCodeForContract } from '../shared/lib/blendReserves';
+import { MOST_FEE_OUT, checkFee } from '../shared/lib/fees';
 import { getNetwork } from '../shared/lib/network';
 import { signAndSubmitSorobanXdr } from '../shared/lib/sorobanTx';
 import { checkPoolTransaction } from '../shared/lib/yield/check';
@@ -119,9 +120,6 @@ export interface TookOut {
   left: bigint;
 }
 
-/** In stroops: 5 XLM, as shared/lib/yield/check.ts has it for taking out. */
-const MOST_FEE = 50_000_000n;
-
 /**
  * The last look at what an old key signs on mainnet: one call of that pool, for that
  * asset and amount, out of the old account and to the one in use, and nothing else.
@@ -151,7 +149,7 @@ function checkOldTakeOut(tx: Transaction, { pool, asset, owner, to, amount }: { 
     // Not a shape Veil builds.
   }
   if (!asShown) throw new Error('The transaction was not the one shown, so it was not signed and nothing was sent.');
-  if (BigInt(tx.fee) > MOST_FEE) throw new Error('The network fee asked for is far more than this costs. It was not signed and nothing was sent.');
+  checkFee(tx.fee, tx.networkPassphrase, MOST_FEE_OUT);
 }
 
 /** Takes all of it out, or what the pool can pay now, to the spending account: one transaction, one passkey. */

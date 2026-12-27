@@ -64,9 +64,12 @@ export function Activity() {
     (records: TxRecord[]) => {
       if (!eventId || openedFor.current === eventId) return;
       const ofType = records.filter((record) => record.type === eventType);
-      // One payment can have another id now than when it was announced: then the movement itself is compared.
+      // One payment can have another id now than when it was announced: then the movement itself is compared,
+      // and what is left is its transaction, which can be told in other rows now.
       const movement = movementOfEvent(eventId);
-      const tx = ofType.find((record) => record.id === eventId) ?? (movement ? ofType.find((record) => movementKey(record) === movement) : undefined);
+      const tx =
+        ofType.find((record) => record.id === eventId) ??
+        (movement ? (ofType.find((record) => movementKey(record) === movement) ?? records.find(({ hash }) => !!hash && movement.startsWith(`${hash}|`))) : undefined);
       if (!tx) return;
       openedFor.current = eventId;
       setShown({ tx, open: true });

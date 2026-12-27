@@ -143,7 +143,8 @@ function isDecline(error: unknown): boolean {
  *
  * The message text is already user-facing — `signXdrPayload` runs failures
  * through `simulationErrorMessage()`, which explains what went wrong in prose —
- * so only the code is decided here. External service covers everything the wallet
+ * so only the code is decided here, from what was thrown: the text for the user
+ * does not say where it went wrong. External service covers everything the wallet
  * does not control: RPC, Horizon, simulation, the nonce read.
  */
 function toProviderError(error: unknown): ProviderResponse {
@@ -151,7 +152,7 @@ function toProviderError(error: unknown): ProviderResponse {
     return errorResponse(SEP43_ERROR.userRejected, 'The user rejected this request.');
   }
   const message = errorMessage(error);
-  if (/rpc|horizon|simulat|nonce|ledger|footprint|network|connection|timeout|enforce/i.test(message)) {
+  if (/rpc|horizon|simulat|nonce|ledger|footprint|network|connection|timeout|enforce/i.test(`${error} ${message}`)) {
     return errorResponse(SEP43_ERROR.externalService, message);
   }
   return errorResponse(SEP43_ERROR.internal, message);

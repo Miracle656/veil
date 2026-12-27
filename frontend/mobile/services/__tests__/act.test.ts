@@ -14,8 +14,10 @@ import { NETWORK_HELD_MESSAGE, clearNetworkOverride, getNetworkName, hydrateNetw
 import { PasskeyCeremonyError } from '../../lib/passkeyOutcome';
 import { requirePasskey } from '../../shared/lib/passkeyAuth';
 import { getFeePayerKeypair } from '../../shared/lib/passkeySigner';
+import { NOT_TAKEN_MESSAGE } from '../../shared/lib/submitClassic';
 import { UnconfirmedTransactionError } from '../../shared/lib/txUnconfirmed';
 import { OTHER_ACCOUNT, OTHER_NETWORK, act, type Doing, type Ticket } from '../act';
+import { say } from '../say';
 
 const HASH = 'ab'.repeat(32);
 const key = Keypair.random();
@@ -101,8 +103,15 @@ it('gives a sentence, and never what a network library says', async () => {
   const say = async (error: unknown) =>
     ((await act(ticket, () => {}, async () => { throw error; })) as { message: string }).message;
   expect(await say(new Error('The pool is full.'))).toBe('The pool is full.');
-  for (const raw of ['Network request failed', 'Request failed with status code 504', 'HostError: Error(WasmVm, InvalidAction)', 'undefined is not a function']) {
+  for (const raw of ['Network request failed', 'Request failed with status code 504', 'Unknown', 'HostError: Error(WasmVm, InvalidAction)', 'undefined is not a function']) {
     expect(await say(new Error(raw))).toMatch(/^[A-Z][^:{}#]*\.$/);
     expect(await say(new Error(raw))).not.toContain(raw);
   }
+});
+
+it('says when Stellar is asked too often, and never in place of what is said of a payment', () => {
+  const busy = (words: string) => say(Object.assign(new Error(words), { response: { status: 429 } }));
+  // The SDK takes the words of the answer, and on a phone there are none: it says "Unknown".
+  for (const raw of ['Too Many Requests', 'Unknown', '', 'Request failed with status code 429']) expect(busy(raw)).toBe('Stellar is asked too often just now. Try again in a minute.');
+  expect(busy(NOT_TAKEN_MESSAGE)).toBe(NOT_TAKEN_MESSAGE);
 });

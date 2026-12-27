@@ -3,8 +3,9 @@
  *
  * `register(buyer, name, years)` moves `price × years` of USDC from the buyer
  * to the Veil treasury and mints the name, in one transaction. No pending
- * state, no refund path. The buyer is the smart wallet, so the authorisation
- * runs through `__check_auth` and the passkey.
+ * state, no refund path. The buyer is whichever of the user's two accounts holds
+ * enough USDC (`services/takeName.ts`): the smart wallet, authorised through
+ * `__check_auth` and the passkey, or the spending account, which signs for itself.
  *
  * ## The shape rules are duplicated, and checked against the contract
  *
@@ -19,11 +20,11 @@
  * moment of payment, because the contract is what takes the money.
  */
 
-import { nativeToScVal, xdr } from '@stellar/stellar-sdk';
+import { Keypair, nativeToScVal, xdr } from '@stellar/stellar-sdk';
 
-import { invokeAsWallet, simulateRead } from './contractInvoke';
+import { invokeAsSpendingAccount, invokeAsWallet, simulateRead, tryCall } from './contractInvoke';
 import type { OnSending } from './sendPayment';
-import { namesContractId, usdcContractId } from './veilIans';
+import { namesContractId, type Payer } from './veilIans';
 
 export const SUFFIX = '*useveilapp.xyz';
 export const MIN_NAME_LENGTH = 3;
@@ -89,7 +90,7 @@ export function validateName(input: string): ValidationProblem | null {
  * what comes back, never `available`. Telling somebody a name is free when
  * nothing can grant it to them is how a person pays for nothing.
  */
-export type NameState = 'available' | 'taken' | 'yours' | 'in_recovery' | 'unknown';
+export type NameState = 'available' | 'taken' | 'yours' | 'in_recovery' | 'reserved' | 'unknown';
 
 const str = (v: string): xdr.ScVal => nativeToScVal(v, { type: 'string' });
 const u32 = (v: number): xdr.ScVal => nativeToScVal(v, { type: 'u32' });
@@ -106,9 +107,8 @@ const addr = (a: string): xdr.ScVal => nativeToScVal(a, { type: 'address' });
  *
  * `own` distinguishes a name this user already holds from one somebody else
  * does, which the registry does not answer in one call. It takes every address
- * the user has: a name bought on the web by a phone-made wallet points at the
- * spending account, and reading only the smart wallet called that user's own
- * name "somebody else's".
+ * the user has: a name points at the account that paid for it, and that can be
+ * either.
  */
 export async function nameState(
   name: string,
@@ -122,7 +122,7 @@ export async function nameState(
   if (typeof code !== 'number') return 'unknown';
 
   // 0 Active, 1 Recovery, 2 Open.
-  if (code === 2) return 'available';
+  if (code === 2) return openOrReserved(name);
   if (code === 1) return 'in_recovery';
   if (code !== 0) return 'unknown';
 
@@ -130,6 +130,18 @@ export async function nameState(
   if (mine.length === 0) return 'taken';
   const holder = await simulateRead(id, 'resolve', [str(name)]);
   return typeof holder === 'string' && mine.includes(holder) ? 'yours' : 'taken';
+}
+
+/**
+ * The registry calls a name that Veil keeps back open too, and has no getter for it. Trying
+ * to take the name tells, and does so before the buyer's money is looked at, so this can be
+ * tried as an account that nobody has.
+ */
+async function openOrReserved(name: string): Promise<NameState> {
+  const nobody = Keypair.random().publicKey();
+  const tried = await tryRegister(nobody, { payer: 'spending', address: nobody }, name, MIN_TERM_YEARS).catch(() => null);
+  if (!tried) return 'unknown';
+  return 'refused' in tried && refusedWith(tried.refused) === RESERVED ? 'reserved' : 'available';
 }
 
 /**
@@ -146,62 +158,35 @@ export async function quoteFromChain(name: string, years: number): Promise<bigin
   return typeof value === 'bigint' ? value : null;
 }
 
-/** USDC held by an address, in stroops. Null when it cannot be read. */
-export async function usdcBalance(address: string): Promise<bigint | null> {
-  const value = await simulateRead(usdcContractId(), 'balance', [addr(address)]);
-  return typeof value === 'bigint' ? value : null;
+/** The account that buys a name: it pays, and the name is its own afterwards. */
+export type NameBuyer = { payer: Payer; address: string };
+
+/** The registry, and what `register` is called with. */
+function registration({ address }: NameBuyer, name: string, years: number): [string, 'register', xdr.ScVal[]] {
+  const id = namesContractId();
+  if (!id) throw new Error('Veil names are not available on this network.');
+  return [id, 'register', [addr(address), str(name), u32(years)]];
 }
 
-/** Buy a name. Prompts the passkey. Resolves with the transaction hash. */
+/** Buy a name. Asks for the passkey when the smart wallet buys. Resolves with the transaction hash. */
 export async function registerName(
-  walletAddress: string,
+  buyer: NameBuyer,
   name: string,
   years: number,
   /** Told the hash and its last moment just before it is sent. */
   onSending?: OnSending,
 ): Promise<string> {
-  const id = namesContractId();
-  if (!id) throw new Error('Veil names are not available on this network.');
-  return invokeAsWallet(id, 'register', [addr(walletAddress), str(name), u32(years)], onSending);
+  const call = registration(buyer, name, years);
+  return buyer.payer === 'wallet'
+    ? invokeAsWallet(...call, onSending)
+    : invokeAsSpendingAccount(buyer.address, ...call, 'Veil name', onSending);
 }
 
-/**
- * The registry's own error codes.
- *
- * Only consulted when the failure can be attributed to the registry. A
- * `register` runs code in three contracts that all number their errors from 1:
- * the USDC SAC's `BalanceError` is 10 and `TrustlineMissingError` is 13, which
- * collide exactly with `InRecovery` and `TermTooLong`. Mapping blindly is how
- * buyers were once told a free name was taken.
- */
-const NAME_ERRORS: Record<number, string> = {
-  3: 'That name is too short — names are at least 3 characters.',
-  4: 'That name is too long — names are at most 20 characters.',
-  5: 'Names can only use lowercase letters, digits and underscore.',
-  6: 'An underscore cannot start or end a name, and cannot be doubled.',
-  7: 'That name is reserved and cannot be registered.',
-  8: 'A term must be between 1 and 5 years.',
-  9: 'Somebody already holds that name.',
-  10: 'That name has lapsed but is still in its 90-day recovery window, so only its previous holder can take it.',
-  13: 'That renewal would push the term past the 5-year maximum.',
-};
+/** The number that a contract refused a call with, or '' when there is none in `text`. */
+export const refusedWith = (text: string): string => /Error\(Contract, #(\d+)\)/.exec(text)?.[1] ?? '';
+/** The registry's number for a name that Veil keeps back. */
+export const RESERVED = '7';
 
-export function nameErrorMessage(err: unknown, registryId?: string): string | null {
-  const text = err instanceof Error ? err.message : String(err ?? '');
-  const match = /Error\(Contract, #(\d+)\)/.exec(text);
-  if (!match) return null;
-
-  const id = registryId ?? namesContractId();
-  const contracts = text.match(/C[A-Z2-7]{55}/g);
-  if (contracts && id && !contracts.includes(id)) return null;
-
-  return NAME_ERRORS[Number(match[1])] ?? null;
-}
-
-/** Stroops as a human USDC string. */
-export function formatUsdc(stroops: bigint): string {
-  const whole = stroops / 10_000_000n;
-  const frac = stroops % 10_000_000n;
-  if (frac === 0n) return String(whole);
-  return `${whole}.${frac.toString().padStart(7, '0').replace(/0+$/, '')}`;
-}
+/** The same without signing or sending it: what the spending account needs for it, or what stands in its way. */
+export const tryRegister = async (spendingAddress: string, buyer: NameBuyer, name: string, years: number) =>
+  tryCall(spendingAddress, ...registration(buyer, name, years));

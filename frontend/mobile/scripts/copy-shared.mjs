@@ -42,6 +42,8 @@ export const COPIED = [
   'lib/spendingPayment', 'lib/spendingReady', 'lib/walletSetup',
   // How an order in naira stands.
   'lib/nairaOrderState',
+  // What belongs to a swap in Activity, and what a contract call moved.
+  'lib/exchangeFee', 'lib/whatMoved',
   // Agent limits, with x402.
   'lib/x402', 'lib/v2/agentLimits', 'lib/v2/config', 'lib/v2/relay', 'lib/v2/submit', 'lib/v2/test',
   // Dollars from another chain.

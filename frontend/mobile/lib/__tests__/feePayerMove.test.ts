@@ -6,7 +6,7 @@
  * that died with an uninstall. The repair that existed then would have moved
  * 5.2776763 XLM, replaced the stored key, and left the USDC behind for good.
  */
-import { Account, Keypair, Networks, type Transaction } from '@stellar/stellar-sdk';
+import { Account, Keypair, LiquidityPoolAsset, Networks, type Operation, type Transaction } from '@stellar/stellar-sdk';
 
 import {
   MoveRefusedError,
@@ -17,6 +17,7 @@ import {
   toStroops,
   type MoveAccount,
 } from '../feePayerMove';
+import { poolIdOf } from '../../shared/lib/pools/list';
 
 const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 const usdc = (balance: string, extra: Record<string, unknown> = {}) => ({
@@ -29,6 +30,13 @@ const usdc = (balance: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 const native = (balance: string) => ({ asset_type: 'native', balance });
+/** A line for the pool of XLM and USDC, as Horizon gives it: never with a word on the two coins, and never "authorized". */
+const pool = (balance: string) => ({
+  asset_type: 'liquidity_pool_shares',
+  liquidity_pool_id: poolIdOf({ code: 'XLM', issuer: null }, { code: 'USDC', issuer: USDC_ISSUER }),
+  balance,
+  is_authorized: false,
+});
 
 /** The stranded account as Horizon reported it. */
 const INCIDENT: MoveAccount = {
@@ -67,6 +75,7 @@ describe('planMove — the account from the incident', () => {
       // One trustline closes on the old account, releasing one base reserve.
       freedStroops: 5_000_000n,
       emptyFreedStroops: 0n,
+      poolLines: [],
     });
   });
 
@@ -112,6 +121,35 @@ describe('planMove — the account from the incident', () => {
       const plan = planMove({ from, to: null, xlmStroops: INCIDENT_MOVABLE, hasDestinationKey: true });
       expect(plan).toMatchObject({ ok: true, assets: [], emptyFreedStroops: 0n });
     }
+  });
+});
+
+describe('planMove — a pool that everything was taken out of', () => {
+  // The line of a pool counts as two subentries, and USDC as one.
+  const LEFT: MoveAccount = { balances: [usdc('31.0700000'), pool('0.0000000'), native('8.0000000')], subentry_count: 3 };
+  const plan = (from: MoveAccount, xlm = '5.4') => planMove({ from, to: null, xlmStroops: toStroops(xlm), hasDestinationKey: true });
+
+  it('has its line closed, and the 1 XLM it locks goes across', () => {
+    const it = plan(LEFT);
+    if (!it.ok) throw new Error(it.reason);
+    expect(it.poolLines).toHaveLength(1);
+    expect(it.emptyFreedStroops).toBe(toStroops('1'));
+    expect(it.assets).toMatchObject([{ code: 'USDC', empty: false }]);
+    // That XLM counts for what the new account needs: 0.6 alone could not hold an account and a trustline.
+    expect(plan(LEFT, '0.6').ok).toBe(true);
+    expect(plan(LEFT, '0.4').ok).toBe(false);
+  });
+
+  it('is still a reason to move nothing while anything is in it', () => {
+    expect(plan({ ...LEFT, balances: [pool('0.0000001'), ...LEFT.balances.slice(0, 1), native('8.0000000')] })).toEqual({ ok: false, reason: 'pool-shares' });
+  });
+
+  it('counts towards what one transaction can carry', () => {
+    const coins = (count: number) => Array.from({ length: count }, (_, i) => usdc('1.0000000', { asset_code: `C${i}` }));
+    const pools = (count: number) => coins(count).map(({ asset_code }) => ({ ...pool('0.0000000'), liquidity_pool_id: poolIdOf({ code: 'XLM', issuer: null }, { code: asset_code, issuer: USDC_ISSUER }) }));
+    const account = (lines: number) => ({ balances: [...coins(32), ...pools(lines), native('90.0000000')], subentry_count: 32 + 2 * lines });
+    expect(plan(account(2), '40').ok).toBe(true);
+    expect(plan(account(3), '40')).toEqual({ ok: false, reason: 'too-many-assets' });
   });
 });
 
@@ -319,6 +357,46 @@ describe('submitMove', () => {
     expect(create).toMatchObject({ destination: TO.publicKey(), startingBalance: '1.7056120' });
     expect(openLine!.source).toBe(TO.publicKey());
     expect(tx.signatures).toHaveLength(2);
+  });
+
+  it('closes the line of an emptied pool before the line of its coin, which the network keeps until then', async () => {
+    for (const balance of ['31.0700000', '0.0000000']) {
+      mockSubmit.mockClear();
+      mockLoadAccount.mockImplementation(async (address: string) => {
+        if (address === FROM.publicKey()) return horizonAccount(address, { balances: [usdc(balance), pool('0.0000000'), native('8.0000000')], subentry_count: 3 });
+        throw notFound();
+      });
+      await submitMove({ fromSecret: FROM.secret(), to: TO.publicKey(), toSecret: TO.secret(), xlmAmount: '5.4000000', net, fee: '100' });
+      const { operations } = mockSubmit.mock.calls[0][0] as Transaction;
+      const closed = (operations as Operation.ChangeTrust[])
+        .filter(({ type, limit }) => type === 'changeTrust' && Number(limit) === 0)
+        .map(({ line }) => (line instanceof LiquidityPoolAsset ? 'the pool’s' : 'USDC'));
+      expect(closed).toEqual(['the pool’s', 'USDC']);
+      const across = operations.reduce((sum, op) => {
+        if (op.type === 'createAccount') return sum + toStroops(op.startingBalance);
+        return op.type === 'payment' && op.asset.isNative() ? sum + toStroops(op.amount) : sum;
+      }, 0n);
+      // What was free, and what the two lines locked: 1 XLM and 0.5.
+      expect(fromStroops(across)).toBe('6.9000000');
+    }
+  });
+
+  it('asks for more XLM when what is free is less than the fee, which the network looks for before any line closes', async () => {
+    const coins = ['USDC', 'EURC', 'AQUA'].map((asset_code) => usdc('5.0000000', { asset_code }));
+    const [a, b, c] = coins.map(({ asset_code, asset_issuer }) => ({ code: asset_code, issuer: asset_issuer }));
+    const lines = [[a, b], [a, c], [b, c]].map(([one, other]) => ({ ...pool('0.0000000'), liquidity_pool_id: poolIdOf(one, other) }));
+    // Three coins, and three empty lines of pools: they lock 5.5 XLM, and moving them takes 14 steps at 0.01 each.
+    const move = (free: string) => {
+      mockLoadAccount.mockImplementation(async (address: string) => {
+        if (address === FROM.publicKey()) return horizonAccount(address, { balances: [...coins, ...lines, native(fromStroops(toStroops('5.5') + toStroops(free)))], subentry_count: 9 });
+        throw notFound();
+      });
+      return submitMove({ fromSecret: FROM.secret(), to: TO.publicKey(), toSecret: TO.secret(), xlmAmount: '0', net, fee: '100000' });
+    };
+    await expect(move('0.1399999')).rejects.toEqual(new MoveRefusedError('too-little-for-fee', 1));
+    expect(mockSubmit).not.toHaveBeenCalled();
+    await move('0.1400000');
+    expect((mockSubmit.mock.calls[0][0] as Transaction).operations).toHaveLength(14);
   });
 
   it('sends nothing and throws when the plan refuses', async () => {

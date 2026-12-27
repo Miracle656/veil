@@ -1,13 +1,20 @@
+import { Account, Asset, Keypair, LiquidityPoolAsset, type Operation, type Transaction } from '@stellar/stellar-sdk';
+
+const mockHorizon = { loadAccount: jest.fn(), submitTransaction: jest.fn() };
+jest.mock('@stellar/stellar-sdk', () => {
+  const actual = jest.requireActual('@stellar/stellar-sdk');
+  return { ...actual, Horizon: { ...actual.Horizon, Server: jest.fn(() => mockHorizon) } };
+});
+const mockSigner = Keypair.random();
+jest.mock('../walletStore', () => ({ ...jest.requireActual('../walletStore'), getSignerSecret: async () => mockSigner.secret() }));
+
 import {
   enableTrustline,
   enableUsdc,
   enableUsdy,
   removeTrustline,
-  NotEnoughXlm,
-  AccountNotFunded,
   MissingTrustline,
   NonZeroBalanceError,
-  MIN_XLM_FOR_TRUSTLINE,
 } from '../enableUsdc';
 import {
   calculateSpendableAfterTrustline,
@@ -15,6 +22,9 @@ import {
   TRUSTLINE_TX_FEE_BUFFER_XLM,
 } from '../reserves';
 import { USDY_MAINNET_ISSUER, getRegisteredAsset, isRegisteredIssuer } from '../assets';
+import { getNetworkName } from '../network';
+import { usdcIssuerFor } from '../receiveReadiness';
+import { poolIdOf } from '../../shared/lib/pools/list';
 
 describe('Asset Registry for USDY & USDC', () => {
   it('verifies USDY issuer against the registry (GAJMPX5NBOG6TQFPQGRABJEEB2YE7RFRLUKJDZAZGAD5GFX4J7TADAZ6)', () => {
@@ -28,15 +38,7 @@ describe('Asset Registry for USDY & USDC', () => {
   });
 });
 
-describe('NotEnoughXlm & MissingTrustline Error Classes', () => {
-  it('formats NotEnoughXlm error with plain sentence including asset code and required reserve', () => {
-    const err = new NotEnoughXlm(0.3, 'G123', 'USDY');
-    expect(err.name).toBe('NotEnoughXlm');
-    expect(err.message).toBe(
-      `This account holds 0.3 XLM. Adding a USDY trustline needs about ${MIN_XLM_FOR_TRUSTLINE} XLM of refundable reserve. Send XLM to G123 to continue.`,
-    );
-  });
-
+describe('MissingTrustline & NonZeroBalanceError Error Classes', () => {
   it('formats MissingTrustline error with plain sentence stating 0.5 XLM reserve', () => {
     const err = new MissingTrustline('USDY');
     expect(err.name).toBe('MissingTrustline');
@@ -50,21 +52,6 @@ describe('NotEnoughXlm & MissingTrustline Error Classes', () => {
     );
   });
 
-  it('formats NotEnoughXlm error stating required reserve for USDT0', () => {
-    const err = new NotEnoughXlm(0.2, 'G123', 'USDT0');
-    expect(err.message).toBe(
-      `This account holds 0.2 XLM. Adding a USDT0 trustline needs about ${MIN_XLM_FOR_TRUSTLINE} XLM of refundable reserve. Send XLM to G123 to continue.`,
-    );
-  });
-
-  it('formats AccountNotFunded error with plain sentence', () => {
-    const err = new AccountNotFunded('G123');
-    expect(err.name).toBe('AccountNotFunded');
-    expect(err.message).toBe(
-      'This account does not exist on the network yet. Send XLM to G123 to activate it.',
-    );
-  });
-
   it('formats NonZeroBalanceError with plain sentence refusing removal', () => {
     const err = new NonZeroBalanceError('10.5000000', 'USDY');
     expect(err.name).toBe('NonZeroBalanceError');
@@ -75,10 +62,9 @@ describe('NotEnoughXlm & MissingTrustline Error Classes', () => {
 });
 
 describe('calculateSpendableAfterTrustline', () => {
-  it('requires the reserve plus fee headroom, matching MIN_XLM_FOR_TRUSTLINE', () => {
-    expect(TRUSTLINE_RESERVE_COST_XLM + TRUSTLINE_TX_FEE_BUFFER_XLM).toBe(MIN_XLM_FOR_TRUSTLINE);
+  it('requires the reserve plus fee headroom', () => {
     expect(calculateSpendableAfterTrustline(TRUSTLINE_RESERVE_COST_XLM, 1).canAfford).toBe(false);
-    expect(calculateSpendableAfterTrustline(MIN_XLM_FOR_TRUSTLINE, 1).canAfford).toBe(true);
+    expect(calculateSpendableAfterTrustline(TRUSTLINE_RESERVE_COST_XLM + TRUSTLINE_TX_FEE_BUFFER_XLM, 1).canAfford).toBe(true);
   });
 
   it('computes 0.5 XLM reserve deduction and remaining spendable balance', () => {
@@ -99,3 +85,28 @@ describe('calculateSpendableAfterTrustline', () => {
   });
 });
 
+describe('removeTrustline', () => {
+  const USDC = { code: 'USDC', issuer: usdcIssuerFor(getNetworkName())! };
+  const usdc = { asset_type: 'credit_alphanum4', asset_code: USDC.code, asset_issuer: USDC.issuer, balance: '0.0000000' };
+  const pool = (balance: string) => ({ asset_type: 'liquidity_pool_shares', liquidity_pool_id: poolIdOf({ code: 'XLM', issuer: null }, USDC), balance });
+  const removeFrom = async (...balances: object[]) => {
+    mockHorizon.submitTransaction.mockReset().mockResolvedValue({ hash: 'abc123' });
+    mockHorizon.loadAccount.mockResolvedValue(Object.assign(new Account(mockSigner.publicKey(), '7'), { balances: [...balances, { asset_type: 'native', balance: '9.0000000' }] }));
+    const said = await removeTrustline('USDC');
+    const { operations } = mockHorizon.submitTransaction.mock.calls[0][0] as Transaction;
+    const closed = (operations as Operation.ChangeTrust[]).map(({ line, limit }) => [line instanceof LiquidityPoolAsset ? 'the pool’s' : (line as Asset).code, Number(limit)]);
+    return { said, closed };
+  };
+
+  it('closes the coin’s line, and gives the XLM that is free again', async () => {
+    expect(await removeFrom(usdc)).toEqual({ said: { hash: 'abc123', freedXlm: 0.5 }, closed: [['USDC', 0]] });
+  });
+
+  it('closes the empty line of a pool that uses the coin first, in the same transaction', async () => {
+    expect(await removeFrom(usdc, pool('0.0000000'))).toEqual({ said: { hash: 'abc123', freedXlm: 1.5 }, closed: [['the pool’s', 0], ['USDC', 0]] });
+  });
+
+  it('leaves the line of a pool that something is in, so the network says no', async () => {
+    expect((await removeFrom(usdc, pool('3.0000000'))).closed).toEqual([['USDC', 0]]);
+  });
+});

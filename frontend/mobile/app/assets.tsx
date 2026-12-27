@@ -18,7 +18,7 @@ import {
   type HeldAsset,
   type RegisteredAsset,
 } from '../lib/assets';
-import { AccountNotFunded, enableTrustline, NonZeroBalanceError, NotEnoughXlm, removeTrustline } from '../lib/enableUsdc';
+import { enableTrustline, NonZeroBalanceError, removeTrustline } from '../lib/enableUsdc';
 import { errorMessage } from '../lib/errorMessage';
 import { fetchPrice, formatUsd, usdValue } from '../lib/fetchPrice';
 import { getNetworkName } from '../lib/network';
@@ -26,6 +26,7 @@ import { calculateSpendableAfterTrustline, TRUSTLINE_RESERVE_COST_XLM } from '..
 import { ensureCorrectWalletAddress } from '../lib/walletRepair';
 import { formatUnits, parseUnits, readSend, rounded } from '../services/send';
 import { BLEND_TEST_USDC_LABEL, isBlendTestUsdc } from '../shared/lib/assets';
+import { freedWith } from '../shared/lib/pools/list';
 
 type State =
   | { is: 'reading' }
@@ -105,13 +106,7 @@ export default function CoinsScreen() {
       setSaid(`This wallet can hold ${coin.code} now. ${ASIDE} is kept aside for it.`);
       await load();
     } catch (error) {
-      setNo(
-        error instanceof NotEnoughXlm
-          ? `There is ${error.have} XLM in your spending account. For ${coin.code} it needs about 0.6 XLM, and most of it comes back.`
-          : error instanceof AccountNotFunded
-            ? 'Your spending account is not on the network yet. Bring some XLM into this wallet first.'
-            : errorMessage(error),
-      );
+      setNo(errorMessage(error));
     } finally {
       setBusy(false);
     }
@@ -120,9 +115,9 @@ export default function CoinsScreen() {
     setBusy(true);
     setNo(null);
     try {
-      await removeTrustline(coin.code);
+      const { freedXlm } = await removeTrustline(coin.code);
       shut();
-      setSaid(`${coin.code} is off this wallet, and ${ASIDE} is yours to use again.`);
+      setSaid(`${coin.code} is off this wallet, and ${freedXlm} XLM is yours to use again.`);
       await load();
     } catch (error) {
       setNo(error instanceof NonZeroBalanceError ? `There is still ${plain(error.balance)} ${coin.code} here. Send or swap it first.` : errorMessage(error));
@@ -258,6 +253,7 @@ function Adding({ coin, free, can, busy, no, onAdd }: { coin: RegisteredAsset; f
 
 function Mine({ coin, worth, known, can, busy, no, onOff }: { coin: HeldAsset; worth: number | null; known: RegisteredAsset | null; can: string | null; busy: boolean; no: string | null; onOff: () => void }) {
   const empty = Number(coin.balance) === 0;
+  const aside = `${freedWith(coin.emptyPools ?? 0)} XLM`;
   return (
     <>
       <Figure size={96} unit={coin.code}>
@@ -265,7 +261,7 @@ function Mine({ coin, worth, known, can, busy, no, onOff }: { coin: HeldAsset; w
       </Figure>
       {worth !== null && !empty ? <Line first name="Worth about" value={formatUsd(worth)} /> : null}
       <Line name="Who makes it" value={known ? known.issuerName : 'Not verified by Veil'} />
-      <Line name="Kept aside for it" value={ASIDE} />
+      <Line name="Kept aside for it" value={aside} />
       <Words as="label" muted style={styles.address}>
         The address it is issued from
       </Words>
@@ -275,7 +271,7 @@ function Mine({ coin, worth, known, can, busy, no, onOff }: { coin: HeldAsset; w
       {no ? <Note tone="bad" style={styles.no}>{no}</Note> : null}
       {/* Only what the registry knows can be taken off, because its issuer has to be certain. */}
       {!known ? null : empty ? (
-        <Button label={busy ? 'Taking it off' : `Take it off, ${ASIDE} comes back`} busy={busy} onPress={onOff} testID="coin-off" />
+        <Button label={busy ? 'Taking it off' : `Take it off, ${aside} comes back`} busy={busy} onPress={onOff} testID="coin-off" />
       ) : (
         <Words as="detail" muted>{`To take ${coin.code} off this wallet, send or swap all of it first.`}</Words>
       )}

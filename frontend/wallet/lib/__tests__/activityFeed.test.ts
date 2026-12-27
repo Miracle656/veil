@@ -28,10 +28,12 @@ import {
   appendActivityFeed,
   hydrateActivityFeed,
   initActivityFeed,
+  onLiveActivity,
   stopActivityFeed,
   subscribeActivityFeed,
   useActivityFeed,
 } from '../activityFeed'
+import { VEIL_FEE_ACCOUNT } from '../platformFee'
 
 jest.mock('@veil/events', () => ({
   createActivityFeed: jest.fn(),
@@ -219,6 +221,65 @@ describe('streamed events', () => {
     configs[0].onEvent(event({ id: 'op-1', hash: HASH_A }))
 
     expect(view.latest()).toHaveLength(1)
+  })
+
+  describe('beside a swap in the same transaction', () => {
+    const swap = event({ id: 'op-1', type: 'path_payment', amount: '9.3501290', asset: 'USDC', destAmount: '80.6626230', destAsset: 'XLM' })
+    const beside = (amount: string, more: Partial<ActivityEvent> = {}, first = swap) => {
+      initActivityFeed(ACCOUNT)
+      const view = watch()
+      const told = jest.fn()
+      remember(onLiveActivity(told))
+      configs[0].onEvent(first)
+      configs[0].onEvent(event({ id: 'op-2', amount, ...more }))
+      expect(told).toHaveBeenCalledTimes(2)
+      return view.latest().map(({ id }) => id)
+    }
+
+    /** What the history tells of the two (lib/walletHistory.ts). */
+    const inOne = { id: 'op-1', type: 'swapped', amount: '9.3735629', destAmount: '80.6626230', exchangeFee: { amount: '0.0234339', asset: 'USDC' } }
+
+    // Breaks: until the history is read again, a swap is told with less than what left, or a payment to a stranger is beside it.
+    it('has the exchange’s fee in the swap, and has the history read again', () => {
+      expect(beside('0.0234339')).toEqual(['op-1'])
+      expect(watch().latest()).toMatchObject([inOne])
+    })
+
+    it('has it there too when the fee is told first', () => {
+      expect(beside('9.3501290', { ...swap, id: 'op-1' }, event({ id: 'op-0', amount: '0.0234339' }))).toEqual(['op-1'])
+      expect(watch().latest()).toMatchObject([inOne])
+    })
+
+    it.each([
+      ['the stream tells of it again', [] as TxRecord[]],
+      ['the history was read before the stream told of it', [record({ ...inOne, type: 'swapped', asset: 'USDC' })]],
+    ])('has it there once when %s', (_, before) => {
+      hydrateActivityFeed(before)
+      initActivityFeed(ACCOUNT)
+      for (const one of [swap, event({ id: 'op-2', amount: '0.0234339' }), swap, event({ id: 'op-2', amount: '0.0234339' })]) configs[0].onEvent(one)
+      expect(watch().latest()).toMatchObject([inOne])
+    })
+
+    // Breaks: money that somebody was paid beside a swap is nowhere on the list.
+    it('has a row for one more small payment, since a swap has one fee', () => {
+      beside('0.0234339')
+      configs[0].onEvent(event({ id: 'op-3', amount: '0.0100000' }))
+      expect(watch().latest()).toMatchObject([{ id: 'op-3', type: 'sent', amount: '0.0100000' }, inOne])
+    })
+
+    it.each([
+      ['more than a fee', '0.0469856', {}],
+      ['another coin', '0.0234339', { asset: 'XLM' }],
+      ['Veil’s own fee', '0.0234339', { counterparty: VEIL_FEE_ACCOUNT }],
+      ['money that came in', '0.0234339', { type: 'payment_received' as const }],
+      ['a payment of another transaction', '0.0234339', { hash: HASH_B }],
+    ])('has a row for %s', (_, amount, more) => {
+      expect(beside(amount, more)).toEqual(['op-2', 'op-1'])
+    })
+
+    it('has a row for a small payment beside another payment', () => {
+      expect(beside('0.0234339', {}, event({ id: 'op-1', amount: '9.3501290', asset: 'USDC' }))).toEqual(['op-2', 'op-1'])
+    })
   })
 
   // Breaks: an event that has not closed into a ledger is turned into a completed row before the network confirms it.

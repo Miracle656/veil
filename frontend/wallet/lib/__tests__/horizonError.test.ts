@@ -10,7 +10,7 @@
  * without describing a cancelled passkey as a network rejection.
  */
 
-import { horizonErrorMessage } from '../horizonError'
+import { horizonErrorMessage, isHorizonBusy } from '../horizonError'
 
 /** What the stellar-sdk throws out of `submitTransaction` on a 400. */
 function sdkError(result_codes: { transaction?: string; operations?: string[] }) {
@@ -46,9 +46,26 @@ describe('horizonErrorMessage', () => {
     expect(message).toContain('enough XLM')
   })
 
+  it('says how much XLM Stellar keeps aside, in words that anybody knows', () => {
+    for (const [transaction, operation, says] of [
+      ['tx_insufficient_balance', undefined, /1 XLM per account.* 0\.5 more for each coin/],
+      ['tx_failed', 'op_low_reserve', /0\.5 XLM aside for each coin/],
+    ] as const) {
+      const message = horizonErrorMessage(sdkError({ transaction, operations: operation ? [operation] : [] }))
+      expect(message).toMatch(says)
+      expect(message).not.toMatch(/reserve|trustline|locks/i)
+    }
+  })
+
   it('prefers the operation code over tx_failed, which says nothing', () => {
     expect(horizonErrorMessage(sdkError({ transaction: 'tx_failed', operations: ['op_underfunded'] })))
       .toBe("There isn't enough of that asset in the account to send.")
+  })
+
+  // The network's CHANGE_TRUST_CANNOT_DELETE: a pool's line still uses the asset.
+  it('says that a pool still uses an asset that cannot be removed', () => {
+    expect(horizonErrorMessage(sdkError({ transaction: 'tx_failed', operations: ['op_cannot_delete'] })))
+      .toBe('A pool you are in still uses this asset. Take everything out of that pool first, then try again.')
   })
 
   it('skips the operations that succeeded', () => {
@@ -82,5 +99,20 @@ describe('horizonErrorMessage', () => {
 
   it('is null when the extras carry no result codes', () => {
     expect(horizonErrorMessage({ extras: { envelope_xdr: 'AAAA...' } })).toBeNull()
+  })
+})
+
+describe('isHorizonBusy', () => {
+  it('knows "too many requests", as the SDK throws it for an account and as a node answers it', () => {
+    // The SDK throws the answer's words and its body, which has a status of its own.
+    expect(isHorizonBusy(Object.assign(new Error('Too Many Requests'), { response: { title: 'Rate Limit Exceeded', status: 429 } }))).toBe(true)
+    expect(isHorizonBusy(Object.assign(new Error('Too Many Requests'), { response: 'slow down' }))).toBe(true)
+    expect(isHorizonBusy(Object.assign(new Error('Request failed with status code 429'), { response: { status: 429, data: {} } }))).toBe(true)
+  })
+
+  it('takes no other answer for it', () => {
+    for (const err of [null, undefined, 'Too Many', new Error('offline'), Object.assign(new Error('Not Found'), { response: { status: 404 } }), Object.assign(new Error('Service Unavailable'), { response: { status: 503 } })]) {
+      expect(isHorizonBusy(err)).toBe(false)
+    }
   })
 })

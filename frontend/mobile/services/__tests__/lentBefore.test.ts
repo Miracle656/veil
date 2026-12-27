@@ -46,13 +46,13 @@ const poolWith = (reserves: Record<string, { held: bigint; supplied?: bigint; bo
   loadUser: async () => ({ getSupply: ({ assetId }: { assetId: string }) => reserves[assetId].held }),
 });
 /** The transaction as Blend's SDK would build it, assembled: the source account's own authorisation, and nothing else. */
-const built = ({ poolId, sourceAddress, toAddress = sourceAddress, requests: [request] }: { poolId: string; sourceAddress: string; toAddress?: string; requests: { address: string; amount: bigint; request_type: number }[] }) => {
+const built = ({ poolId, sourceAddress, toAddress = sourceAddress, fee = '600000', requests: [request] }: { poolId: string; sourceAddress: string; toAddress?: string; fee?: string; requests: { address: string; amount: bigint; request_type: number }[] }) => {
   const person = new Address(sourceAddress).toScVal();
   const op = new Contract(poolId).call(
     'submit', person, person, new Address(toAddress).toScVal(),
     nativeToScVal([{ address: new Address(request.address), amount: request.amount, request_type: request.request_type }], { type: { address: ['symbol', 'address'], amount: ['symbol', 'i128'], request_type: ['symbol', 'u32'] } } as never),
   );
-  return new TransactionBuilder(new Account(sourceAddress, '1'), { fee: '600000', networkPassphrase: Networks.PUBLIC }).addOperation(op).setTimeout(60).build().toXDR();
+  return new TransactionBuilder(new Account(sourceAddress, '1'), { fee, networkPassphrase: Networks.PUBLIC }).addOperation(op).setTimeout(60).build().toXDR();
 };
 
 beforeAll(async () => {
@@ -129,6 +129,8 @@ it('signs only the transaction that was shown', async () => {
   };
   const shown = await mockBuild.mock.results[0].value;
   expect(() => check(auth(shown))).not.toThrow();
+  const [given] = mockBuild.mock.calls[0];
+  expect(() => check(auth(built({ ...given, fee: '50000001' })))).toThrow('The network asks 5.01 XLM for this just now, far more than usual.');
 });
 
 it('takes what the pool can pay when most of it is lent out, and says what stays', async () => {
@@ -173,8 +175,8 @@ describe('what an old spending account lent', () => {
     expect(mockSend.mock.calls[0][0]).toMatchObject({ signerSecret: old.secret(), sponsorSecret: mockKey.secret() });
 
     const { check } = mockSend.mock.calls[0][0];
-    const withAuth = (toAddress: string) => {
-      const tx = TransactionBuilder.fromXDR(built({ poolId: BLEND_FIXED_V2.id, sourceAddress: old.publicKey(), toAddress, requests: [{ address: MAINNET_XLM_CONTRACT, amount: 40n * XLM, request_type: 1 }] }), Networks.PUBLIC) as never as { operations: { func: xdr.HostFunction; auth: unknown[] }[] };
+    const withAuth = (toAddress: string, fee?: string) => {
+      const tx = TransactionBuilder.fromXDR(built({ poolId: BLEND_FIXED_V2.id, sourceAddress: old.publicKey(), toAddress, fee, requests: [{ address: MAINNET_XLM_CONTRACT, amount: 40n * XLM, request_type: 1 }] }), Networks.PUBLIC) as never as { operations: { func: xdr.HostFunction; auth: unknown[] }[] };
       const call = tx.operations[0].func.invokeContract();
       const rootInvocation = new xdr.SorobanAuthorizedInvocation({ function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(call), subInvocations: [] });
       tx.operations[0].auth = [new xdr.SorobanAuthorizationEntry({ credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(), rootInvocation })];
@@ -182,6 +184,7 @@ describe('what an old spending account lent', () => {
     };
     expect(() => check(withAuth(mockKey.publicKey()))).not.toThrow();
     expect(() => check(withAuth(old.publicKey()))).toThrow('was not the one shown');
+    expect(() => check(withAuth(mockKey.publicKey(), '50000001'))).toThrow('The network asks 5.01 XLM for this just now, far more than usual.');
   });
 
   it('is not called nothing when the kept keys could not be read', async () => {

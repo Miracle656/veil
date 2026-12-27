@@ -3,7 +3,9 @@
  * `check`). It has to be exactly the swap that was shown: from this account and back
  * to it, that coin and that amount paid, that coin received by its issuer, and never
  * less than was said. It has one of two shapes: a path payment of Stellar's own
- * exchange, or a call of one of Soroswap's two contracts. Nothing else is signed.
+ * exchange, with the fee of Soroswap's that was shown beside it, or a call of one of
+ * Soroswap's two contracts, with one thing allowed below it: the move of what is paid.
+ * Nothing else is signed.
  */
 import { Address, Asset, scValToNative, type Operation, type Transaction, type xdr } from '@stellar/stellar-sdk';
 
@@ -13,6 +15,8 @@ export interface ExpectedSwap {
   account: string;
   paid: Asset;
   pays: bigint;
+  /** What Soroswap keeps of that in a payment beside the swap, as it was shown. Its contract takes it out itself: then 0n. */
+  kept: bigint;
   got: Asset;
   least: bigint;
   networkPassphrase: string;
@@ -29,18 +33,32 @@ const AGGREGATOR = 'CARVQXFP4JF5ELLXUMQ6DALR346YVGBMQOHB4ENA7SSVXAYABXLBDDC4';
 
 /** In stroops: 1 XLM. A swap offered 0.0034 to 0.0061 XLM on 25 December 2026. */
 const MOST_FEE = 10_000_000n;
-/** The router works its least out on its own, and may round the last digit the other way. */
+/** The router works its least and its fee out on its own, and may round the last digit the other way. */
 const HAIR = 1n;
 
 const NOT_AS_SHOWN = 'The swap that came back was not the one shown, so it was not signed and nothing was sent. Try again in a moment.';
+const NEEDS_UPDATE = 'Veil needs an update to swap this way, so nothing was sent. Get the newest version of Veil, then try again.';
 
 const contractOf = (call: xdr.InvokeContractArgs) => Address.fromScAddress(call.contractAddress()).toString();
 const argsOf = (call: xdr.InvokeContractArgs) => call.args().map((arg): unknown => scValToNative(arg));
 
-function isPathPayment(op: Operation, { account, paid, pays, got, least }: ExpectedSwap): boolean {
+/** What Soroswap keeps in a payment beside the swap. Null when that is more than was shown, or it is anything else. */
+function keptBeside(beside: Operation[], { paid, kept }: ExpectedSwap): bigint | null {
+  if (beside.length === 0) return 0n;
+  const [op] = beside;
+  if (beside.length > 1 || op.type !== 'payment' || !op.asset.equals(paid)) return null;
+  const amount = parseUnits(op.amount);
+  return amount !== null && amount <= kept + HAIR ? amount : null;
+}
+
+function isPathPayment([op, ...beside]: Operation[], expected: ExpectedSwap): boolean {
   if (op.type !== 'pathPaymentStrictSend') return false;
-  const lowest = parseUnits(op.destMin);
-  return op.destination === account && op.sendAsset.equals(paid) && parseUnits(op.sendAmount) === pays && op.destAsset.equals(got) && lowest !== null && lowest + HAIR >= least;
+  const { account, paid, pays, got, least } = expected;
+  const [swapped, lowest, kept] = [parseUnits(op.sendAmount), parseUnits(op.destMin), keptBeside(beside, expected)];
+  if (swapped === null || lowest === null || kept === null) return false;
+  // The two together are the sum that was shown, or the last digit less where both were rounded down.
+  const all = swapped + kept;
+  return op.destination === account && op.sendAsset.equals(paid) && all <= pays && all + HAIR >= pays && op.destAsset.equals(got) && lowest + HAIR >= least;
 }
 
 function isSwapCall(call: xdr.InvokeContractArgs, { account, paid, pays, got, least, networkPassphrase }: ExpectedSwap): boolean {
@@ -60,31 +78,22 @@ function isSwapCall(call: xdr.InvokeContractArgs, { account, paid, pays, got, le
   return false;
 }
 
-/** What the account allows below the call: only swaps, and moves of the coin that is paid. Gives how much of it, or null for anything else. */
-function movesBelow(node: xdr.SorobanAuthorizedInvocation, { account, paid, networkPassphrase }: ExpectedSwap): bigint | null {
-  let all = 0n;
-  for (const sub of node.subInvocations()) {
-    if (sub.function().switch().name !== 'sorobanAuthorizedFunctionTypeContractFn') return null;
-    const call = sub.function().contractFn();
-    const name = call.functionName().toString();
-    if (name === 'transfer') {
-      const [from, , amount] = argsOf(call);
-      if (contractOf(call) !== paid.contractId(networkPassphrase) || from !== account || typeof amount !== 'bigint' || amount <= 0n || sub.subInvocations().length > 0) return null;
-      all += amount;
-    } else {
-      const more = name.startsWith('swap') ? movesBelow(sub, { account, paid, networkPassphrase } as ExpectedSwap) : null;
-      if (more === null) return null;
-      all += more;
-    }
-  }
-  return all;
+/** Whether the account allows one thing below the call: a move of the coin and the sum that are paid. */
+function movesWhatIsPaid(root: xdr.SorobanAuthorizedInvocation, { account, paid, pays, networkPassphrase }: ExpectedSwap): boolean {
+  const [move, ...more] = root.subInvocations();
+  if (!move || more.length > 0 || move.subInvocations().length > 0) return false;
+  if (move.function().switch().name !== 'sorobanAuthorizedFunctionTypeContractFn') return false;
+  const call = move.function().contractFn();
+  const [from, , amount] = argsOf(call);
+  return contractOf(call) === paid.contractId(networkPassphrase) && call.functionName().toString() === 'transfer' && from === account && amount === pays;
 }
 
 function isAsShown(tx: Transaction, expected: ExpectedSwap): boolean {
-  if (tx.source !== expected.account || tx.operations.length !== 1) return false;
+  if (tx.source !== expected.account || tx.operations.length === 0) return false;
+  if (tx.operations.some(({ source }) => source !== undefined && source !== expected.account)) return false;
   const [op] = tx.operations;
-  if (op.source !== undefined && op.source !== expected.account) return false;
-  if (op.type !== 'invokeHostFunction') return isPathPayment(op, expected);
+  if (op.type !== 'invokeHostFunction') return isPathPayment(tx.operations, expected);
+  if (tx.operations.length !== 1) return false;
   const { func, auth = [] } = op as Operation.InvokeHostFunction;
   if (func.switch().name !== 'hostFunctionTypeInvokeContract') return false;
   const call = func.invokeContract();
@@ -93,9 +102,14 @@ function isAsShown(tx: Transaction, expected: ExpectedSwap): boolean {
   if (auth.length !== 1 || auth[0].credentials().switch().name !== 'sorobanCredentialsSourceAccount') return false;
   const root = auth[0].rootInvocation();
   if (root.function().switch().name !== 'sorobanAuthorizedFunctionTypeContractFn') return false;
-  if (root.function().contractFn().toXDR('base64') !== call.toXDR('base64')) return false;
-  const moves = movesBelow(root, expected);
-  return moves !== null && moves <= expected.pays;
+  return root.function().contractFn().toXDR('base64') === call.toXDR('base64') && movesWhatIsPaid(root, expected);
+}
+
+/** Whether it swaps through a contract that this version does not know. Soroswap moves to a new one now and then. */
+function isNewWay({ operations: [op] }: Transaction): boolean {
+  if (op?.type !== 'invokeHostFunction' || op.func.switch().name !== 'hostFunctionTypeInvokeContract') return false;
+  const call = op.func.invokeContract();
+  return call.functionName().toString().startsWith('swap') && ![ROUTER, AGGREGATOR].includes(contractOf(call));
 }
 
 /** Throws, with nothing signed, when `tx` is not the swap that was shown, or offers a fee far above what one costs. */
@@ -106,7 +120,7 @@ export function checkSwap(tx: Transaction, expected: ExpectedSwap): void {
   } catch {
     // Not a shape that is known.
   }
-  if (!asShown) throw new Error(NOT_AS_SHOWN);
+  if (!asShown) throw new Error(isNewWay(tx) ? NEEDS_UPDATE : NOT_AS_SHOWN);
   const fee = BigInt(tx.fee);
   if (fee > MOST_FEE) throw new Error(`The network fee asked for is ${formatUnits(fee)} XLM, far more than a swap costs. It was not signed and nothing was sent.`);
 }

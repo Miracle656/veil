@@ -19,10 +19,12 @@ import {
   fetchHorizonLiquidityPool,
   parsePoolReserveAsset,
   shortIssuer,
+  type HorizonBalanceEntry,
   type HorizonLiquidityPoolRecord,
   type PoolFetchResult,
 } from '../lpPositions'
 import type { VeilNetwork, VeilNetworkName } from '../network'
+import { TRUSTLINE_RESERVE_COST_XLM } from '../reserves'
 import { within } from '../timeLimit'
 import { balanceUnits } from '../yield/spending'
 
@@ -91,6 +93,27 @@ export function shareAssetOf(one: Pick<PoolToken, 'code' | 'issuer'>, other: Pic
 
 export const poolIdOf = (one: Pick<PoolToken, 'code' | 'issuer'>, other: Pick<PoolToken, 'code' | 'issuer'>): string =>
   getLiquidityPoolId('constant_product', shareAssetOf(one, other).getLiquidityPoolParameters()).toString('hex')
+
+/**
+ * The lines among `balances` for pools with nothing left in them, each named by its pool's shares. Such a line keeps 1 XLM
+ * locked, and while it is there the network closes neither of its tokens' lines. Horizon gives only the pool's id, but an
+ * account that has a line for a pool has one for each of its tokens, so they are found among its own. With `using`, only
+ * the pools of that token.
+ */
+export function emptyPoolLines(balances: readonly HorizonBalanceEntry[], using?: Pick<PoolToken, 'code' | 'issuer'>): LiquidityPoolAsset[] {
+  const empty = new Set(balances.flatMap(({ liquidity_pool_id: id, balance }) => (id && Number(balance) === 0 ? [id] : [])))
+  if (empty.size === 0) return []
+  const tokens = [{ code: 'XLM', issuer: null }, ...balances.flatMap(({ asset_code: code, asset_issuer: issuer }) => (code && issuer ? [{ code, issuer }] : []))]
+  const wanted = using && keyOf(using.code, using.issuer)
+  return tokens
+    .flatMap((one, i) => tokens.slice(i + 1).map((other) => [one, other]))
+    .filter((pair) => !wanted || pair.some(({ code, issuer }) => keyOf(code, issuer) === wanted))
+    .filter(([one, other]) => empty.has(poolIdOf(one, other)))
+    .map(([one, other]) => shareAssetOf(one, other))
+}
+
+/** The XLM that is free again once a token is taken off an account, with that many lines of pools. Each of those locks twice as much as the token's. */
+export const freedWith = (poolLines: number): number => TRUSTLINE_RESERVE_COST_XLM * (1 + 2 * poolLines)
 
 /** Every pair of tokens Veil verifies on `network`, with the id its pool has, whether or not anybody made it. */
 function verifiedPairs(network: VeilNetworkName): { id: string; tokens: [PoolToken, PoolToken] }[] {
@@ -199,10 +222,35 @@ export function unsizedPools(pools: readonly Pool[], prices: Prices, held: reado
 
 // ── Reading them ───────────────────────────────────────────────────────────
 
+/** What Horizon said of a pool, and when, in Unix milliseconds. `old`: it said so before, and did not answer just now. */
+export type PoolAnswer = PoolFetchResult & { at?: number; old?: true }
+
 export interface PoolsRead {
   /** What Horizon said of each pool that was asked about. */
-  answers: Record<string, PoolFetchResult>
+  answers: Record<string, PoolAnswer>
   prices: Prices
+}
+
+/**
+ * The pools worth reading again: those on the list, those that did not answer,
+ * and those left out for want of a price. The rest are small, or do not exist.
+ */
+export function worthAsking(read: PoolsRead, network: VeilNetworkName): string[] {
+  const pools = poolsIn(read.answers, network)
+  const listed = listPools(pools, read.prices, [], network).map(({ pool }) => pool.id)
+  const unsized = unsizedPools(pools, read.prices, [], network).map(({ id }) => id)
+  const unread = Object.entries(read.answers).flatMap(([id, { status }]) => (status === 'error' ? [id] : []))
+  return [...listed, ...unsized, ...unread]
+}
+
+/** `now`, where a pool that did not answer and that somebody is in (`held`) is as it was `before`: their money does not leave the page. */
+export function keepHeld(now: PoolsRead, before: PoolsRead | undefined, held: readonly string[]): PoolsRead {
+  const answers = { ...now.answers }
+  for (const id of held) {
+    const was = before?.answers[id]
+    if (answers[id]?.status === 'error' && was?.status === 'ok') answers[id] = { ...was, old: true }
+  }
+  return { ...now, answers }
 }
 
 /** How many pools are asked for at a time: a browser has six connections to Horizon, and one is left for the account. */
@@ -214,17 +262,18 @@ export const TRY_AGAIN_MS = 500
 
 async function readPool(horizonUrl: string, id: string): Promise<PoolFetchResult> {
   const first = await fetchHorizonLiquidityPool(horizonUrl, id)
-  if (first.status !== 'error') return first
+  // Told that it is asked too often, Horizon is not asked the same again.
+  if (first.status !== 'error' || first.busy) return first
   await new Promise((resolve) => setTimeout(resolve, TRY_AGAIN_MS))
   return fetchHorizonLiquidityPool(horizonUrl, id)
 }
 
 /** What Horizon says of each of `ids`, a few at a time. */
-async function readEach(horizonUrl: string, ids: readonly string[]): Promise<Record<string, PoolFetchResult>> {
-  const answers: Record<string, PoolFetchResult> = {}
+export async function readEach(horizonUrl: string, ids: readonly string[]): Promise<PoolsRead['answers']> {
+  const answers: PoolsRead['answers'] = {}
   const waiting = [...ids]
   const worker = async () => {
-    for (let id = waiting.shift(); id !== undefined; id = waiting.shift()) answers[id] = await readPool(horizonUrl, id)
+    for (let id = waiting.shift(); id !== undefined; id = waiting.shift()) answers[id] = { ...(await readPool(horizonUrl, id)), at: Date.now() }
   }
   await Promise.all(Array.from({ length: Math.min(AT_ONCE, ids.length) }, worker))
   return answers

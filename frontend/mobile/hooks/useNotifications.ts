@@ -14,28 +14,26 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { movementKey, subscribeActivityFeed, type TxRecord } from '../lib/activityFeed';
-import { isDustRecord } from '../lib/dust';
 import * as Notifications from 'expo-notifications';
 import { useRouter, useSegments } from 'expo-router';
 
 import { isLockDue } from '../lib/lockReturn';
 import { fireTransferNotification, routeForNotificationResponse } from '../lib/notifications';
-import { isVeilFee } from '../lib/platformFee';
 import { rememberNotifiedEvent } from '../lib/notifiedEvents';
-import { newsSince } from '../lib/newPayments';
+import { newsIn, newsSince } from '../lib/newPayments';
 import { loadNotifiedMovements, notifiedMovements, saveNotifiedMovements } from '../lib/notifiedMovements';
 import { consumePendingRoute, hasPendingRoute, setPendingRoute } from '../lib/pendingRoute';
 import { noteBusy } from '../lib/whatsNew';
 
 /**
- * Movements already accounted for. On each new snapshot, anything not in this
+ * Transactions already accounted for. On each new snapshot, anything not in this
  * set is treated as freshly arrived and may trigger a notification.
  *
- * Keyed by movement rather than by row id, because one payment can arrive
- * under two different ids — the contract's transfer event first, the
- * fee-payer's classic Horizon operation once it is indexed. Keyed by id, the
- * second arrival looks like a new payment and notifies about a transfer the
- * user was already told about.
+ * Keyed by transaction rather than by row, because one transaction can arrive
+ * twice, with other ids and other rows: the contract's transfer events first,
+ * and the fee-payer's classic Horizon operations once they are indexed. Keyed
+ * by row, the second arrival looks like a new payment and notifies about a
+ * transfer the user was already told about.
  *
  * Shared with the background check (lib/notifiedMovements.ts), so a payment it
  * announced while the app was closed is not announced again on opening.
@@ -64,45 +62,16 @@ let handledNotification: string | null = null;
 const NOTIFICATIONS_SUPPORTED = Platform.OS !== 'web';
 
 /**
- * Mark every unseen movement that came after `since` as seen, and fire a transfer
- * notification for the non-dust incoming and outgoing ones.
+ * Mark every unseen transaction that came after `since` as seen, and fire a transfer
+ * notification for what is worth telling of it.
  *
  * Exported for unit tests so the foreground notification path can be verified
  * directly without a React renderer.
  */
 export function processNotificationSnapshot(records: TxRecord[], seen: Set<string>, since = 0): void {
-  for (const tx of records) {
-    // The wallet's past: a page of older payments, or a wallet that is new to this phone.
-    if (tx.timestamp <= since) continue;
-    const key = movementKey(tx);
-    if (seen.has(key)) continue;
-    seen.add(key);
-
-    // Dust payments are still marked as seen so they never fire later,
-    // but they must not trigger a notification.
-    if (isDustRecord(tx)) continue;
-
-    // Into or out of a pool: the person did it themselves, nobody paid them.
-    if (tx.pool) continue;
-
-    // Veil's fee went with something that is told about already.
-    if (isVeilFee(tx)) continue;
-
-    if (tx.type === 'received' || tx.type === 'sent') rememberNotifiedEvent(tx.id, key);
-
-    if (tx.type === 'received') {
-      void fireTransferNotification({
-        type: 'received',
-        eventId: tx.id,
-      }).catch(() => undefined);
-    } else if (tx.type === 'sent') {
-      void fireTransferNotification({
-        type: 'sent',
-        eventId: tx.id,
-      }).catch(() => undefined);
-    }
-    // 'swapped' records are intentionally not notified — they are
-    // internal wallet operations, not external transfers.
+  for (const tx of newsIn(records, seen, since)) {
+    rememberNotifiedEvent(tx.id, movementKey(tx));
+    void fireTransferNotification({ type: tx.type, eventId: tx.id }).catch(() => undefined);
   }
 
   // Persist after each judged snapshot, so a reload or a force-quit picks

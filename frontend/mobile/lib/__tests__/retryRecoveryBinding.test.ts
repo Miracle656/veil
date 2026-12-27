@@ -121,12 +121,12 @@ it('does not switch when the move did not happen', async () => {
   expect(mockSetSignerSecret).not.toHaveBeenCalled();
 });
 
-it('propagates destination-reserve move refusal and shortfall amount', async () => {
-  mockMigrate.mockResolvedValue({ swept: false, reason: 'destination-reserve', shortfallXlm: 2 });
+it.each(['destination-reserve', 'too-little-for-fee'])('propagates %s move refusal and shortfall amount', async (reason) => {
+  mockMigrate.mockResolvedValue({ swept: false, reason, shortfallXlm: 2 });
 
   await expect(retryRecoveryBinding()).resolves.toEqual({
     bound: false,
-    issue: 'destination-reserve',
+    issue: reason,
     shortfallXlm: 2,
   });
   expect(mockRetire).not.toHaveBeenCalled();
@@ -176,7 +176,7 @@ it('changes nothing when the stored key is already the passkey-derived one', asy
   expect(mockRetire).not.toHaveBeenCalled();
 });
 
-it.each(['lent-out', 'open-position', 'soroswap-shares', 'deposit-addresses', 'not-read'])('changes nothing while something would stay behind (%s)', async (stays) => {
+it.each(['lent-out', 'open-position', 'soroswap-shares', 'deposit-addresses', 'money-links', 'not-read'])('changes nothing while something would stay behind (%s)', async (stays) => {
   mockStays.mockResolvedValue(stays);
 
   await expect(retryRecoveryBinding()).resolves.toEqual({ bound: false, issue: stays });

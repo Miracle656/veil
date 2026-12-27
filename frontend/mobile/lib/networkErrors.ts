@@ -10,14 +10,16 @@
  *   - `Payment rejected: {"transaction":"tx_failed","operations":["op_underfunded"]}`
  *     — Horizon result codes serialised as JSON.
  *
- * `errorMessage` runs every message through `translateNetworkError`, so a screen
- * that shows `errorMessage(err)` gets the sentence without knowing where the
- * error was thrown. The raw detail still goes to the console for debugging.
+ * `errorMessage` and `say` (services/say.ts) run every message through
+ * `translateNetworkError`, so a screen that shows one of them gets the sentence
+ * without knowing where the error was thrown. What nothing here knows gets a
+ * general one. The raw detail still goes to the console for debugging.
  */
 
 import { xdr } from '@stellar/stellar-sdk';
 
-import { horizonErrorMessage, TRANSACTION_CODES } from './horizonError';
+import { FAILED_MESSAGE, NOT_SENT_MESSAGE } from '../shared/lib/txFailed';
+import { horizonErrorMessage, TRANSACTION_CODES, unnamed } from './horizonError';
 // TODO(#1003): remove platform limitation warning when multi-origin contract ships
 import { WRONG_PLATFORM_ERROR_MESSAGE } from './platformLimitation';
 
@@ -38,7 +40,7 @@ const OPERATION_SUFFIXES: [RegExp, string][] = [
   [/NoTrust$/, "The receiving account can't hold this asset yet."],
   [/NoDestination$/, "The receiving account doesn't exist on the network."],
   [/LineFull$/, 'The receiving account cannot hold any more of this asset.'],
-  [/UnderDestMin$|OverSourceMax$/, 'The price moved past the slippage limit. Try again.'],
+  [/UnderDestMin$|OverSourceMax$/, 'The price moved too far just now. Try again.'],
   [/TooFewOffers$/, 'There is not enough liquidity for this trade right now.'],
 ];
 
@@ -76,7 +78,7 @@ export function rejectionFromResult(result: xdr.TransactionResult | undefined | 
       return FALLBACK;
     }
 
-    return TRANSACTION_CODES[code] ?? `The network rejected this transaction (${code}).`;
+    return TRANSACTION_CODES[code] ?? unnamed(code);
   } catch {
     return FALLBACK;
   }
@@ -99,14 +101,10 @@ const SAC_ERRORS: Record<string, string> = {
   '6': "The receiving account doesn't exist on the network.",
   '10': "There isn't enough of that asset in the wallet to send.",
   '11': 'This account is not allowed to hold or move this asset.',
-  '13': "The receiving account can't hold this asset yet (it has no trustline for it).",
+  '13': "The receiving account can't hold this asset yet.",
 };
 
-/**
- * A sentence for a simulation or host error, or null when it is not one we can
- * name with confidence. Unknown errors keep their original text, which is more
- * useful to a developer than a vague sentence is to anyone.
- */
+/** A sentence for a simulation or host error, or null when it is not one we can name with confidence. */
 export function friendlyHostError(detail: string): string | null {
   if (/trustline entry is missing/i.test(detail)) return SAC_ERRORS['13'];
   if (/resulting balance is not within the allowed range|balance is not sufficient/i.test(detail)) {
@@ -127,10 +125,12 @@ export function friendlyHostError(detail: string): string | null {
   return null;
 }
 
-/**
- * Translate a raw network message if it matches a known shape; otherwise return
- * it unchanged.
- */
+/** The words that the network, the SDK and the code that builds a call have for themselves. */
+const RAW =
+  /HostError|Simulation failed|failed to simulate|\(enforce mode\)|(Transaction|Payment) rejected:|Transaction failed( on-chain)?(:| with)|not confirmed after|did not encode|cannot read back|round trip|wallet nonce/i;
+const NOT_CONFIRMED = 'Stellar has not confirmed this yet. Wait a moment, then try again.';
+
+/** Translate a raw network message into a sentence, a general one when it is not known. Anything else is returned unchanged. */
 export function translateNetworkError(message: string): string {
   const rejected = message.match(/Transaction rejected: ([A-Za-z0-9+/=]{8,})/);
   if (rejected) {
@@ -151,7 +151,7 @@ export function translateNetworkError(message: string): string {
     }
   }
 
-  if (/Simulation failed|failed to simulate|HostError/i.test(message)) {
+  if (/Simulation failed|failed to simulate|HostError|Error\(\w+,/i.test(message)) {
     const sentence = friendlyHostError(message);
     if (sentence) {
       console.warn('[network] simulation failed:', message);
@@ -159,5 +159,8 @@ export function translateNetworkError(message: string): string {
     }
   }
 
-  return message;
+  if (!RAW.test(message)) return message;
+  console.warn('[network]', message);
+  if (/not confirmed after/.test(message)) return NOT_CONFIRMED;
+  return /Transaction failed/.test(message) ? FAILED_MESSAGE : NOT_SENT_MESSAGE;
 }

@@ -1,5 +1,5 @@
 /** The coins of this wallet: what is free, which can be added, and taking one off. */
-import { act, byId, draw, press, SMALL, wordsOf } from '../components/kit/testing';
+import { act, byId, byLabel, draw, press, SMALL, wordsOf } from '../components/kit/testing';
 
 import CoinsScreen from '../app/assets';
 import { enableTrustline, NonZeroBalanceError, removeTrustline } from '../lib/enableUsdc';
@@ -22,7 +22,7 @@ jest.mock('../lib/assets', () => ({
   classicAccountExists: () => true,
   fetchIssuerFlags: async () => ({ auth_revocable: true }),
 }));
-jest.mock('../lib/enableUsdc', () => ({ ...jest.requireActual('../lib/enableUsdc'), enableTrustline: jest.fn(async () => 'hash'), removeTrustline: jest.fn(async () => 'hash') }));
+jest.mock('../lib/enableUsdc', () => ({ ...jest.requireActual('../lib/enableUsdc'), enableTrustline: jest.fn(async () => 'hash'), removeTrustline: jest.fn(async () => ({ hash: 'hash', freedXlm: 0.5 })) }));
 jest.mock('../services/send', () => ({ ...jest.requireActual('../services/send'), readSend: jest.fn() }));
 
 const settle = () => act(async () => new Promise((ok) => setTimeout(ok, 20)));
@@ -85,12 +85,29 @@ it('takes a coin off only when nothing of it is left, and never one it does not 
   const empty = await show();
   press(empty, 'coin-USDC');
   await settle();
+  expect(byLabel(empty, 'Kept aside for it: 0.5 XLM')).toBeDefined();
+  expect(wordsOf(empty)).toContain('Take it off, 0.5 XLM comes back');
   jest.mocked(removeTrustline).mockRejectedValueOnce(new NonZeroBalanceError('1.0000000', 'USDC'));
   press(empty, 'coin-off');
   await settle();
   expect(wordsOf(empty).join(' ')).toContain('There is still 1 USDC here. Send or swap it first.');
   press(empty, 'coin-off');
   await settle();
-  expect(wordsOf(empty).join(' ')).toContain('USDC is off this wallet');
+  expect(wordsOf(empty).join(' ')).toContain('USDC is off this wallet, and 0.5 XLM is yours to use again.');
   act(() => empty.unmount());
+});
+
+it('says before a coin is taken off, and after, that what an empty pool of it keeps aside comes back too', async () => {
+  mockNetwork = 'testnet';
+  mockHeld = [{ ...USDC, balance: '0.0000000', emptyPools: 1 }];
+  const tree = await show();
+  press(tree, 'coin-USDC');
+  await settle();
+  expect(byLabel(tree, 'Kept aside for it: 1.5 XLM')).toBeDefined();
+  expect(wordsOf(tree)).toContain('Take it off, 1.5 XLM comes back');
+  jest.mocked(removeTrustline).mockResolvedValueOnce({ hash: 'hash', freedXlm: 1.5 });
+  press(tree, 'coin-off');
+  await settle();
+  expect(wordsOf(tree).join(' ')).toContain('USDC is off this wallet, and 1.5 XLM is yours to use again.');
+  act(() => tree.unmount());
 });

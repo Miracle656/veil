@@ -177,3 +177,15 @@ it('goes on from the newest payment that was told about', async () => {
   await expect(checkForNewActivity()).resolves.toBe(1);
   expect(mockFire).toHaveBeenCalledWith({ type: 'received', eventId: 'op-new' });
 });
+
+it('tells of a transaction once, although it holds several payments, and not again when it has other rows', async () => {
+  shownBefore();
+  // Kept by an earlier Veil, which wrote down each movement of a transaction.
+  mockStorage.set('veil_notified_movements', JSON.stringify(['told|sent|GOTHER|152.2779|XLM']));
+  const sent = { ...received('bulk'), type: 'sent' as const };
+  mockLoadActivity.mockResolvedValue([{ ...received('told'), type: 'sent' }, { ...sent, id: 'op-second', counterparty: 'GOTHER' }, sent]);
+
+  await expect(checkForNewActivity()).resolves.toBe(1);
+  expect(mockFire.mock.calls).toEqual([[{ type: 'sent', eventId: 'op-bulk' }]]);
+  expect(JSON.parse(mockStorage.get('veil_notified_movements')!)).toEqual(['told', 'bulk']);
+});

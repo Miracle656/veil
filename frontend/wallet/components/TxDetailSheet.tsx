@@ -30,6 +30,8 @@ export interface TxRecord {
   // swap-specific
   destAmount?: string
   destAsset?: string
+  /** What the exchange took. `amount` has it in it. */
+  exchangeFee?: { amount: string; asset: string }
 }
 
 const TITLE = { sent: 'Sent', received: 'Received', swapped: 'Swapped' } as const
@@ -56,6 +58,7 @@ export function TxDetailSheet({ tx, onClose }: { tx: TxRecord; onClose: () => vo
         <Line name={WITH[tx.type]}>{other}</Line>
         {muxed && <Line name="The wallet it pays"><span className="veil-mono">{shortAddress(muxed.contract)}</span></Line>}
         {numbered && <Line name="The account it pays"><span className="veil-mono">{shortAddress(numbered.account)}</span></Line>}
+        {tx.exchangeFee && <Line name="Exchange fee">{`${formatTxAmount(tx.exchangeFee.amount)} ${tx.exchangeFee.asset}, in what you gave`}</Line>}
         <Line name="When">{new Date(tx.timestamp * 1000).toLocaleString()}</Line>
         {tx.memo && <Line name="Memo">{tx.memo}</Line>}
       </dl>

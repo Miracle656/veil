@@ -4,12 +4,12 @@ import { useFocusEffect, useRouter } from 'expo-router';
 
 import type { Doing } from '../../services/act';
 import { MOST_NOTE, costOf, linkProblem, makeLink, mostInLink, noteProblem, readLinks, type LinkCoin, type MadeLink } from '../../services/moneyLink';
-import { canMove, coinKey, figure, formatUnits, parseUnits, readSend, rounded } from '../../services/send';
+import { canCome, canMove, coinKey, figure, formatUnits, parseUnits, readSend, rounded } from '../../services/send';
 import { MOST_IN_LINK } from '../../lib/moneyLinkRules';
 import { useDoing } from '../../services/useDoing';
 import { useRead } from '../../services/useRead';
 import { getUsdcIssuer } from '../../shared/lib/network';
-import { ActionButton, Amount, Block, Button, Field, Figure, Hairline, Head, Keypad, Line, Pill, Screen, Shape, SmallButton, TextLink, Trouble, Words, sayBriefly, useMeasures } from '../kit';
+import { ActionButton, Amount, Block, Button, Field, Figure, Hairline, Head, Keypad, Line, Pill, Screen, Shape, SmallButton, TextLink, Trouble, Words, amountRoom, sayBriefly, useMeasures } from '../kit';
 import { QuietRow } from '../kit/MoveMoney';
 import { CoinButton, CoinSheet } from './CoinSheet';
 import { LittleCard } from './Little';
@@ -20,11 +20,13 @@ import { useKeyless } from './useKeyless';
 
 const NEW = 'No wallet yet';
 const HAS = 'Has Veil';
+/** What there is on the form beside the amount: from the head to the links one made, and from the keys to the button. */
+const REST = 612;
 
 /** Money by link: how much, a check, and then the link. XLM and Circle's USDC, because everybody who opens one can use them. */
 export function SendLink({ amount: first = '', asset: wanted }: { amount?: string; asset?: string }) {
   const router = useRouter();
-  const { small } = useMeasures();
+  const { small, roomy, between } = useMeasures();
   const { doing, busy, told, clear } = useDoing<Doing<MadeLink>>();
   const funds = useRead(readSend, { every: 30_000, pause: busy });
   const now = funds.is === 'ready' ? funds.value : null;
@@ -54,7 +56,7 @@ export function SendLink({ amount: first = '', asset: wanted }: { amount?: strin
     return start + kept + fee + (code === 'XLM' ? (amount ?? 0n) : 0n);
   };
   const short = coin && xlm && amount !== null ? (coin.issuer && amount > coin.spending ? { of: coin, move: amount - coin.spending } : all(true) > free ? { of: xlm, move: all(true) - free } : null) : null;
-  const move = short && canUse && canMove(short.of) && short.of.wallet >= short.move ? short : null;
+  const move = short && now && canCome(now, short.of) >= short.move ? short : null;
   const inWallet = coin && canUse && canMove(coin) ? coin.wallet : 0n;
   /** Not possible for anybody, so there is nothing to check. */
   const never = amount === null || amount === 0n ? null : coin && amount > coin.spending ? 'More than you have' : linkProblem({ coin: code, amount, forNew: false, free, network });
@@ -130,7 +132,7 @@ export function SendLink({ amount: first = '', asset: wanted }: { amount?: strin
           <Words style={styles.start} testID="send-link-start">
             {forNew
               ? `The ${start} XLM opens an account for somebody who has none. Whoever takes the link keeps it.`
-              : `Without the XLM for a new account, only somebody who has a wallet can take it. The ${start} XLM is for fees, and whoever takes the link keeps it.`}
+              : `Only for somebody whose Veil has some XLM in it already. Not sure? Choose “${NEW}”. The ${start} XLM is for fees, and whoever takes the link keeps it.`}
           </Words>
           <Line name="Goes with it" value={forNew ? `${start} XLM, to start with` : `${start} XLM`} testID="send-link-goes-with" />
           {cost.kept > 0n ? <Line name="Kept while it waits" value={`${formatUnits(cost.kept)} XLM, comes back`} testID="send-link-kept" /> : null}
@@ -167,12 +169,12 @@ export function SendLink({ amount: first = '', asset: wanted }: { amount?: strin
           />
         }
       >
-        <Block on="sand" style={small && styles.tight}>
+        <Block on="sand" style={!roomy && styles.tightest}>
           <View style={styles.top}>
             <Words as="label">Amount</Words>
             <CoinButton code={code} label="You send" onPress={now && coins.length > 1 ? () => setOpen('coin') : undefined} testID="send-coin" />
           </View>
-          <Amount unit={code} size={small ? 60 : undefined} testID="send-amount">
+          <Amount unit={code} size={amountRoom(between, REST, 152).size} testID="send-amount">
             {typed}
           </Amount>
           <Hairline />
@@ -183,7 +185,6 @@ export function SendLink({ amount: first = '', asset: wanted }: { amount?: strin
           <Words as="detail" style={styles.words}>For somebody who has no wallet yet. They open the link, and the money is theirs.</Words>
           {inWallet > 0n ? <QuietRow words={`${rounded(inWallet)} ${code} more is in your wallet`} action="Move it" onPress={() => setOpen('move')} /> : null}
           <TextLink label="Links you made" onPress={() => router.push('/claim-links' as never)} testID="send-open-claim-links" />
-          <View style={styles.grow} />
         </Block>
       </Screen>
       <CoinSheet visible={open === 'coin'} onClose={() => setOpen(null)} title="What do you send?" coins={coins.map((held) => ({ ...held, has: rounded(held.account + held.wallet) }))} picked={coin ? coinKey(coin) : null} onPick={(key) => { setPicked(key.startsWith('USDC') ? 'USDC' : 'XLM'); setOpen(null); }} />
@@ -194,7 +195,6 @@ export function SendLink({ amount: first = '', asset: wanted }: { amount?: strin
           ticket={now}
           coin={(move?.of ?? coin).code === 'USDC' ? 'USDC' : 'XLM'}
           move={move ? move.move : coin.wallet}
-          has={(move?.of ?? coin).spending}
           why={move && move.of !== coin ? 'A link needs XLM beside the money, and your wallet’s contract holds it.' : 'Your wallet’s contract holds it, and a link is made from your spending account.'}
           onMoved={() => {
             setOpen(null);
@@ -209,12 +209,12 @@ export function SendLink({ amount: first = '', asset: wanted }: { amount?: strin
 
 const styles = StyleSheet.create({
   tight: { paddingTop: 10 },
+  tightest: { paddingTop: 10, paddingBottom: 0 },
   top: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   under: { minHeight: 36, paddingVertical: 6, alignItems: 'flex-end', justifyContent: 'center' },
   plain: { fontFamily: 'Inter_400Regular' },
   words: { paddingTop: 12 },
   start: { paddingTop: 12, paddingBottom: 12 },
-  grow: { flexGrow: 1, minHeight: 4 },
   label: { paddingTop: 10, paddingBottom: 10 },
   note: { marginTop: 14, marginBottom: 14 },
 });

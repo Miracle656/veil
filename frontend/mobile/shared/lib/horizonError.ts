@@ -66,6 +66,13 @@ export function isHorizonNotFound(err: unknown): boolean {
   return e.response?.status === 404 || e.name === 'NotFoundError'
 }
 
+/** True when Horizon, or a node, says it is asked too often. Asking again at once would only be one question more. */
+export function isHorizonBusy(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as { message?: unknown; response?: { status?: unknown } }
+  return e.response?.status === 429 || e.message === 'Too Many Requests'
+}
+
 /** Load the paying account, turning "it does not exist" into a sentence a person can act on. */
 export async function loadPayingAccount<T>(load: () => Promise<T>, whenEmpty = EMPTY_WALLET_MESSAGE): Promise<T> {
   try {
@@ -112,7 +119,7 @@ type HorizonFailure = {
  */
 const TRANSACTION_CODES: Record<string, string> = {
   tx_insufficient_balance:
-    "This account doesn't have enough XLM. Stellar locks 1 XLM per account plus 0.5 for each trustline, and the balance can't drop below that.",
+    "This account doesn't have enough XLM to spare. Stellar keeps 1 XLM per account aside, and 0.5 more for each coin it can hold.",
   tx_insufficient_fee: 'The network fee offered was too low. Try again in a moment.',
   tx_bad_seq: 'Something else was sent from this account at the same moment. Try again.',
   tx_bad_auth: 'This transaction was not signed by a key the account accepts.',
@@ -128,13 +135,14 @@ const TRANSACTION_CODES: Record<string, string> = {
 const OPERATION_CODES: Record<string, string> = {
   op_underfunded: "There isn't enough of that asset in the account to send.",
   op_low_reserve:
-    "This would leave the account below its reserve. Opening a trustline locks a further 0.5 XLM, so the account needs that much spare.",
+    "This account doesn't have enough XLM to spare. Stellar keeps 0.5 XLM aside for each coin it can hold.",
   op_no_trust: 'The destination has not opted in to this asset yet.',
   op_no_destination: 'The destination account does not exist on this network.',
   op_line_full: 'The destination cannot hold any more of this asset.',
   op_no_issuer: 'The issuer of this asset does not exist.',
-  op_under_dest_min: 'The price moved past the slippage limit before this went through. Try again.',
-  op_over_source_max: 'The price moved past the slippage limit before this went through. Try again.',
+  op_cannot_delete: 'A pool you are in still uses this asset. Take everything out of that pool first, then try again.',
+  op_under_dest_min: 'The price moved too far just now. Try again.',
+  op_over_source_max: 'The price moved too far just now. Try again.',
   op_too_few_offers: 'There is not enough liquidity for this trade right now.',
   op_cross_self: 'This trade would have matched against your own offer.',
   op_malformed: 'This operation was rejected as malformed.',

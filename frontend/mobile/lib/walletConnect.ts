@@ -30,7 +30,9 @@ import * as Crypto from 'expo-crypto';
 import { assertEntryAuthorized, hostFunctionCalls } from '@veil/authguard';
 
 import { readAuthEntries } from '../shared/lib/connectInvoke';
+import { checkFee } from '../shared/lib/fees';
 import { getAssetIssuer } from './assets';
+import { assertFeePayerCanCoverFee } from './feePayerCheck';
 import { getNetwork } from './network';
 import { inclusionFee } from './fees';
 import { applyTxDeadline } from '../shared/lib/txValidity';
@@ -420,8 +422,8 @@ function checkAuthEntries(
   }
 }
 
-/** What the network says that `tx` needs this wallet to approve. Nothing the wallet must not sign is in it: that throws. */
-async function neededAuth(rpc: SorobanRpc.Server, tx: Transaction): Promise<xdr.SorobanAuthorizationEntry[]> {
+/** What the network says that `tx` needs this wallet to approve, and the fee for it. Nothing the wallet must not sign is in it: that throws. */
+async function neededAuth(rpc: SorobanRpc.Server, tx: Transaction): Promise<{ entries: xdr.SorobanAuthorizationEntry[]; fee: bigint }> {
   const network = getNetwork();
   // Encode once and check it here: a truncated or empty envelope reads at the
   // RPC as "could not unmarshal", which looks like a server-side problem.
@@ -442,12 +444,13 @@ async function neededAuth(rpc: SorobanRpc.Server, tx: Transaction): Promise<xdr.
       }),
     );
   }
+  const fee = BigInt(inclusionFee()) + BigInt(sim.minResourceFee);
 
   const walletAddress = await getWalletAddress();
   if (!walletAddress) throw new Error('No wallet registered');
   const entries = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result?.auth ?? [];
   checkAuthEntries(entries, walletAddress, tx);
-  return entries;
+  return { entries, fee };
 }
 
 /** A transaction that another app asks for, as it was on the screen. */
@@ -483,8 +486,14 @@ async function refuseForApp(entries: xdr.SorobanAuthorizationEntry[], connected:
 export async function readAskedCall(xdrString: string, connected: boolean): Promise<{ details: RequestDetails; digest: string }> {
   const { networkPassphrase } = getNetwork();
   const tx = parseRequestTransaction(xdrString, networkPassphrase);
-  const entries = await neededAuth(getRpcServer(), tx);
+  const { entries, fee } = await neededAuth(getRpcServer(), tx);
   await refuseForApp(entries, connected);
+  try {
+    checkFee(fee, networkPassphrase);
+  } catch {
+    // What an app asks for may cost this much on any day: then it is not less later.
+    throw new Error('The network fee of this call is above 0.5 XLM. Veil signs none that high, so nothing was sent.');
+  }
   const { operationType, contractAddress, functionName, operationCount } = describeTransactionXdr(xdrString, networkPassphrase);
   return { details: { operationType, contractAddress, functionName, operationCount, ...describeApproved(entries, networkPassphrase) }, digest: digestOf(entries) };
 }
@@ -496,7 +505,9 @@ export async function signXdrPayload(xdrString: string, asked?: ApprovedForApp):
   const tx = parseRequestTransaction(xdrString, network.networkPassphrase);
   // Before any passkey prompt: a refusal here must cost the user nothing but
   // an error, not a ceremony they then have to judge.
-  const authEntries = await neededAuth(rpc, tx);
+  const { entries: authEntries, fee } = await neededAuth(rpc, tx);
+  checkFee(fee, network.networkPassphrase);
+  await assertFeePayerCanCoverFee(feePayerKeypair.publicKey(), fee);
   if (asked) {
     await refuseForApp(authEntries, asked.connected);
     if (digestOf(authEntries) !== asked.digest) {
@@ -544,6 +555,7 @@ export async function signXdrPayload(xdrString: string, asked?: ApprovedForApp):
   }
 
   const assembled = SorobanRpc.assembleTransaction(signedTx, enforceSim).build();
+  checkFee(assembled.fee, network.networkPassphrase);
   assembled.sign(feePayerKeypair);
   return assembled.toXDR();
 }

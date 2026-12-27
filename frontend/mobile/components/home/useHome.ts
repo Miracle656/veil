@@ -171,7 +171,7 @@ export function useHome() {
   usePolling(() => void refresh(), 15_000, !!address);
 
   const words = useWords(here?.now ?? null, here?.prices ?? null);
-  return { address, networkName, ...words, at: here?.at ?? 0, trouble: here?.trouble ?? null, slow: nothingYet && slowFor === of, refresh, again, activity };
+  return { address, networkName, ...words, pooled: here?.now?.pooled ?? {}, at: here?.at ?? 0, trouble: here?.trouble ?? null, slow: nothingYet && slowFor === of, refresh, again, activity };
 }
 
 /** The figures as people read them. */

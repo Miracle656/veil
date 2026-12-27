@@ -227,9 +227,9 @@ describe('how much', () => {
 
 describe('a fee nobody agreed to', () => {
   // With the bid and the margin, 3,840,000 is just under half an XLM and 3,850,000 is over it.
-  it.each(['3850000', '40000000', '99999999999'])('is never signed for: %s stroops asked', async (resourceFee) => {
+  it.each([['3850000', '0.51'], ['40000000', '4'], ['99999999999', '10000']])('is never signed for: %s stroops asked', async (resourceFee, said) => {
     net.resourceFee = resourceFee
-    await refuses({}, 'Stellar’s fee for this payment is over 0.5 XLM just now, far more than usual. Nothing was paid. Try again later.')
+    await refuses({}, `The network asks ${said} XLM for this just now, far more than usual. Nothing was sent. Try again later.`)
   })
 
   it('and just under the limit it is paid', async () => {
@@ -346,13 +346,13 @@ describe('an answer that is not one', () => {
     await refuses({}, /Stellar did not answer. Nothing was paid. Try again in a moment.|could not look up the wallet/)
   })
 
-  it('with more work than a transaction can hold is too dear, in words', async () => {
+  it('with more work than a transaction can hold is refused in words', async () => {
     net.spoil = (found) => {
       const data = xdr.SorobanTransactionData.fromXDR(found.transactionData, 'base64')
       data.resources().instructions(4_294_967_295)
       return { ...found, transactionData: data.toXDR('base64') }
     }
-    await refuses({}, /far more than usual. Nothing was paid/)
+    await refuses({}, 'Stellar is too busy for this just now. Nothing was paid. Try again later.')
   })
 })
 

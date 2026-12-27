@@ -1,4 +1,4 @@
-import { Children, useEffect, type ReactNode } from 'react';
+import { Children, useLayoutEffect, type ReactNode } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
@@ -140,7 +140,8 @@ export function TextLink({
 function Wheel({ color }: { color: string }) {
   const calm = useReduceMotion();
   const turn = useSharedValue(0);
-  useEffect(() => {
+  // Before the screen is drawn without it, so that it never turns after it has gone.
+  useLayoutEffect(() => {
     if (calm) return;
     turn.value = withRepeat(withTiming(360, { duration: 800, easing: Easing.linear }), -1);
     return () => cancelAnimation(turn);

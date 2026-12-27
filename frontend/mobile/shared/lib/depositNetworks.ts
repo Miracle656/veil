@@ -31,8 +31,6 @@ export interface DepositNetwork {
   asksFees: boolean
   /** Added to what the simulation asks for storage and work, in stroops, on top of what assembleCall adds. What is not used is not paid. */
   margin: (asked: number) => number
-  /** The most that may be signed for as a fee, bid and all, in stroops. Null: whatever fits in a transaction. */
-  mostFee: number | null
   /** The XLM that Send keeps free for the fee. */
   room: number
   /** What Send says the fee is. */
@@ -75,7 +73,6 @@ export const DEPOSIT_NETWORKS: Readonly<Record<VeilNetworkName, DepositNetwork>>
     bid: () => 1_000_000,
     asksFees: false,
     margin: () => 0,
-    mostFee: null,
     room: roomFor(0) / XLM + 1,
     feeSaid: 'Usually less than 0.02 XLM',
     mostAtOnce: null,
@@ -95,10 +92,7 @@ export const DEPOSIT_NETWORKS: Readonly<Record<VeilNetworkName, DepositNetwork>>
     margin: (asked) => Math.ceil(asked / 4) + XLM / 100,
     // The dearest ordinary payment, a wallet's first in an asset, signs for about 0.075
     // XLM, or 0.165 while others bid so much that the bid is at its limit, and pays about
-    // 0.044. Half an XLM is three times the most of these: enough for a day on which storage
-    // costs more, and still a small loss if it all went.
-    mostFee: XLM / 2,
-    // More than the 0.165 above, so that what the form lets through is not refused after the passkey.
+    // 0.044. This is more, so that what the form lets through is not refused after the passkey.
     room: 0.2,
     feeSaid: 'Usually less than 0.05\u00A0XLM, never more than 0.5\u00A0XLM',
     mostAtOnce: 10,

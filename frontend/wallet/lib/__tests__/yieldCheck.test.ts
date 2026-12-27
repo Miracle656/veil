@@ -153,8 +153,9 @@ it('refuses a withdrawal that also moves the person’s own USDC, or pays someon
 })
 
 it('refuses a network fee far above any such transaction’s', () => {
-  expect(() => checkPoolTransaction(build({ ...deposit, fee: '10000001' }), putting)).toThrow('The network fee asked for is 1.0000001 XLM')
+  expect(() => checkPoolTransaction(build({ ...deposit, fee: '5000000' }), putting)).not.toThrow()
+  expect(() => checkPoolTransaction(build({ ...deposit, fee: '5000001' }), putting)).toThrow('The network asks 0.51 XLM for this just now, far more than usual. Nothing was sent.')
   // A withdrawal may cost more before it is refused: what is in a pool must be able to come out.
-  expect(() => checkPoolTransaction(build({ ...withdrawal, fee: '10000001' }), taking)).not.toThrow()
-  expect(() => checkPoolTransaction(build({ ...withdrawal, fee: '50000001' }), taking)).toThrow('The network fee asked for is 5.0000001 XLM')
+  expect(() => checkPoolTransaction(build({ ...withdrawal, fee: '5000001' }), taking)).not.toThrow()
+  expect(() => checkPoolTransaction(build({ ...withdrawal, fee: '50000001' }), taking)).toThrow('The network asks 5.01 XLM')
 })

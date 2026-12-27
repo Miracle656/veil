@@ -56,7 +56,7 @@ const MODES = [NAMES.basic, NAMES.defi] as const;
 /**
  * Home, in both of its modes, as one screen: the silver card, what lies under it, the
  * yellow, and the deck. Everything that moves from one mode to the other has a place
- * of its own and reads one clock (useSwitch, paint.ts), so nothing is laid out again.
+ * of its own and reads one clock (useSwitch, paint.ts), so no size changes.
  */
 export function Home() {
   const router = useRouter();
@@ -155,7 +155,7 @@ export function Home() {
                   <BackedUp />
                   <FromEarn />
                   <Assets assets={home.assets} trouble={home.trouble} slow={home.slow} again={home.again} hidden={hidden} onOpen={(key) => router.push(`/token/${encodeURIComponent(key)}` as never)} />
-                  <Shares address={home.address} hidden={hidden} />
+                  <Shares address={home.address} pooled={home.pooled} hidden={hidden} />
                   <Latest activity={home.activity} network={networkName} hidden={hidden} again={home.again} />
                 </Animated.View>
               </Animated.View>
@@ -190,7 +190,9 @@ function Top({ y, children }: { y: SharedValue<number>; children: React.ReactNod
   const router = useRouter();
   const page = useGround();
   const { top } = useMeasures();
-  const fade = useAnimatedStyle(() => ({ opacity: withTiming(y.value > 4 ? 1 : 0, { duration: TIME.calm }) }));
+  // Begun once, when it changes, and not again with every step of the finger.
+  const under = useDerivedValue(() => y.value > 4);
+  const fade = useAnimatedStyle(() => ({ opacity: withTiming(under.value ? 1 : 0, { duration: TIME.calm }) }));
   const coming = useAnimatedStyle(() => ({ opacity: part(rise.value, 300, 460) }));
   return (
     <View style={styles.top} pointerEvents="box-none">

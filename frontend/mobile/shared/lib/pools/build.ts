@@ -52,10 +52,13 @@ export function buildPutIn(from: From, pool: Pool, most: Pair, account: Pick<Poo
   return tx
 }
 
-/** Takes `shares` out of the pool, for at least 99.5% of what they give back at the price `pool` shows. */
-export function buildTakeOut(from: From, pool: Pool, shares: bigint): TransactionBuilder {
+/**
+ * Takes `shares` out of the pool, for at least 99.5% of what they give back at the price `pool` shows. When these are
+ * the last ones it `closes` the account's line for the pool with them, and the network frees the XLM it locks for it.
+ */
+export function buildTakeOut(from: From, pool: Pool, shares: bigint, closes: boolean): TransactionBuilder {
   const atLeast = leastOut(takeOutOutcome(pool, shares))
-  return begin(from).addOperation(
+  const tx = begin(from).addOperation(
     Operation.liquidityPoolWithdraw({
       liquidityPoolId: pool.id,
       amount: formatUnits(shares),
@@ -63,4 +66,6 @@ export function buildTakeOut(from: From, pool: Pool, shares: bigint): Transactio
       minAmountB: formatUnits(atLeast.b),
     }),
   )
+  if (closes) tx.addOperation(Operation.changeTrust({ asset: shareAssetOf(pool.a.token, pool.b.token), limit: '0' }))
+  return tx
 }

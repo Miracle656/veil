@@ -56,6 +56,20 @@ export async function noteToldNoPhoneLock(): Promise<void> {
   await AsyncStorage.setItem(TOLD_NO_PHONE_LOCK_KEY, '1').catch(() => undefined);
 }
 
+type PhoneAnswer = { success: boolean; error?: string };
+
+/**
+ * Puts one question to the phone. When Android draws the app anew while a question is open (another text size, a phone
+ * that is folded), the answer to it is lost, and expo-local-authentication lets no other one through ("app_cancel"). So
+ * that one is taken back, and this one is asked once more.
+ */
+export async function askPhone(ask: () => Promise<PhoneAnswer>, takeBack: () => Promise<unknown> = dropPhoneLockQuestion): Promise<PhoneAnswer> {
+  const answer = await ask();
+  if (answer.success || answer.error !== 'app_cancel' || Platform.OS !== 'android') return answer;
+  await takeBack();
+  return ask();
+}
+
 /** `cancelled`: the person closed the question themselves, which needs no comment. */
 export type UnlockResult = 'unlocked' | 'no-phone-lock' | 'cancelled' | 'failed';
 
@@ -70,11 +84,13 @@ export async function askPhoneLock(): Promise<UnlockResult> {
     const level = await LocalAuthentication.getEnrolledLevelAsync().catch(() => null);
     if (level === LocalAuthentication.SecurityLevel.NONE) return 'no-phone-lock';
 
-    const result = await LocalAuthentication.authenticateAsync({
-      promptMessage: 'Unlock Veil',
-      cancelLabel: 'Cancel',
-      disableDeviceFallback: false,
-    });
+    const result = await askPhone(() =>
+      LocalAuthentication.authenticateAsync({
+        promptMessage: 'Unlock Veil',
+        cancelLabel: 'Cancel',
+        disableDeviceFallback: false,
+      }),
+    );
     if (result.success) return 'unlocked';
     // The phone's own words for "there is nothing to ask for". On Android
     // `not_enrolled` is only given when no PIN, pattern or password is set.

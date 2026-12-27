@@ -13,6 +13,7 @@ import { asDepositAsset } from '@/lib/depositToPay'
 import { onlyUsedElsewhere } from '@/lib/depositKind'
 import { readContractAssetBalances, readContractXlm } from '@/lib/contractAssets'
 import { withClosed } from '@/lib/closedAccounts'
+import { exchangeFees, givenFor } from '@/lib/exchangeFee'
 import { getNetwork, getNetworkName } from '@/lib/network'
 import { Amount, PendingRows, Row, TokenIcon } from '@/components/ui/primitives'
 import { shortIssuer } from '@/components/AssetMenu'
@@ -21,6 +22,7 @@ import { explorerAddressUrl } from '@/lib/about'
 import { formatFiat, useCurrency } from '@/lib/currency'
 import { fetchPrice, usdValue } from '@/lib/fetchPrice'
 import { formatTokenAmount, formatTxAmount } from '@/lib/formatTxAmount'
+import { wholeOnes } from '@/lib/walletHistory'
 
 const Server = Horizon.Server
 const network = getNetwork()
@@ -145,8 +147,13 @@ export default function TokenPage() {
       const when = (createdAt: string) => Math.floor(new Date(createdAt).getTime() / 1000)
 
       const payments = await horizonServer.payments().forAccount(signerPublicKey).limit(HISTORY_LIMIT).order('desc').call()
+      const operations = await withClosed(getNetworkName(), signerPublicKey, wholeOnes(payments.records as unknown as HorizonOp[], HISTORY_LIMIT))
+      // What the exchange took of a swap is told with the swap.
+      const fees = exchangeFees([...operations].reverse(), new Set([signerPublicKey]))
+      const inTheirSwap = new Set(fees.values())
       const moves: Movement[] = []
-      for (const p of await withClosed(getNetworkName(), signerPublicKey, payments.records as unknown as HorizonOp[])) {
+      for (const p of operations) {
+        if (inTheirSwap.has(p)) continue
         if (p.type === 'create_account') {
           if (!isNative) continue
           const amount = p.starting_balance ?? '0'
@@ -177,7 +184,7 @@ export default function TokenPage() {
             dir: sent ? 'out' : 'in',
             amount,
           })
-        } else if (p.type === 'path_payment_strict_send') {
+        } else if (p.type.startsWith('path_payment')) {
           const srcIsThis = isThis(p.source_asset_type, p.source_asset_code, p.source_asset_issuer)
           const dstIsThis = isThis(p.asset_type, p.asset_code, p.asset_issuer)
           if (!srcIsThis && !dstIsThis) continue
@@ -187,21 +194,24 @@ export default function TokenPage() {
           const toMe = p.to === signerPublicKey
           if (fromMe && toMe) {
             // A swap: this asset went out if it was the one sold.
+            const fee = fees.get(p)
+            const amount = givenFor(p, fee)
             moves.push({
               tx: {
-                id: p.id, type: 'swapped', amount: p.source_amount ?? '0', asset: srcCode,
+                id: p.id, type: 'swapped', amount, asset: srcCode,
                 destAmount: p.amount ?? '0', destAsset: dstCode, counterparty: 'Stellar DEX',
                 timestamp: when(p.created_at), hash: p.transaction_hash,
+                ...(fee && { exchangeFee: { amount: fee.amount ?? '0', asset: srcCode } }),
               },
               dir: srcIsThis ? 'out' : 'in',
-              amount: srcIsThis ? (p.source_amount ?? '0') : (p.amount ?? '0'),
+              amount: srcIsThis ? amount : (p.amount ?? '0'),
             })
           } else if (fromMe) {
             // Paid someone else, converting on the way: only the sold side was ours.
             if (!srcIsThis) continue
             const amount = p.source_amount ?? '0'
             moves.push({
-              tx: { id: p.id, type: 'sent', amount, asset: srcCode, counterparty: p.to ?? '', timestamp: when(p.created_at), hash: p.transaction_hash },
+              tx: { id: p.id, type: 'sent', amount, asset: srcCode, counterparty: p.to_muxed ?? p.to ?? '', timestamp: when(p.created_at), hash: p.transaction_hash },
               dir: 'out',
               amount,
             })

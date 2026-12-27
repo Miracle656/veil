@@ -6,7 +6,7 @@ import type { YieldNow } from '../yield';
 const trader = (...gains: (bigint | null)[]) => ({ positions: gains.map((pnl) => ({ quote: pnl === null ? null : { pnl } })) }) as unknown as Trader;
 const lent = (...held: (bigint | null)[]) => ({ places: held.map((one) => ({ held: one })) }) as unknown as YieldNow;
 const pools = (...mine: ({ a: bigint; b: bigint } | null)[]) =>
-  ({ has: {}, pools: mine.map((amounts) => ({ mine: amounts && { amounts }, pool: { a: { token: { name: 'XLM' } }, b: { token: { name: 'USDC (Blend test)' } } } })) }) as unknown as PoolsNow;
+  ({ has: {}, pools: mine.map((amounts) => ({ mine: amounts && { amounts }, pool: { totalShares: 10n ** 14n, a: { token: { name: 'XLM' }, reserve: 10n ** 14n }, b: { token: { name: 'USDC (Blend test)' }, reserve: 10n ** 14n } } })) }) as unknown as PoolsNow;
 
 it('writes money rounded down, never up', () => {
   expect([money(40_000_000n), money(99_849_999_999n), money(12_345_678_999_999n), money(0n), money(500n), money(-12_300_000n)]).toEqual(['4.00', '9,984.99', '1,234,567.89', '0.00', '0.00005', '−1.23']);

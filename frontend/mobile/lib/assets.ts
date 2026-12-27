@@ -310,6 +310,8 @@ export interface HeldAsset {
   balance: string;
   assetType: string;
   name?: string;
+  /** How many lines of pools that use it have nothing left in them: those go when it does. */
+  emptyPools?: number;
 }
 
 /**
@@ -475,7 +477,11 @@ export async function fetchHeldAssets(publicKey: string): Promise<HeldAsset[]> {
     try {
       const account = await server.loadAccount(effective);
       lastAccountExists = true;
-      return parseHeldAssets(account.balances as unknown as HorizonBalanceLike[]);
+      const balances = account.balances as unknown as HorizonBalanceLike[];
+      // Required here for the same reason as `./activity` above.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { emptyPoolLines } = require('../shared/lib/pools/list') as typeof import('../shared/lib/pools/list');
+      return parseHeldAssets(balances).map((held) => ({ ...held, emptyPools: emptyPoolLines(balances, held).length }));
     } catch (err) {
       // Definitive, not a transport failure: the account simply is not funded.
       if (isAccountNotFound(err)) {

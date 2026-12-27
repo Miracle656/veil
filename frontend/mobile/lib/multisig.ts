@@ -39,7 +39,11 @@ import {
   scValToNative,
 } from '@stellar/stellar-sdk';
 
+import { checkFee } from '../shared/lib/fees';
+import { FAILED_MESSAGE } from '../shared/lib/txFailed';
+import { inclusionFee } from './fees';
 import { getNetwork } from './network';
+import { rejectionFromResult } from './networkErrors';
 
 // ── Network ─────────────────────────────────────────────────────────────────────
 
@@ -237,7 +241,8 @@ async function simulateRead(contract: Contract, method: string, ...args: unknown
 
   const simulation = await rpcServer.simulateTransaction(tx);
   if (SorobanRpc.Api.isSimulationError(simulation)) {
-    throw new MultisigError(`Could not read ${method} from the contract: ${simulation.error}`);
+    console.warn(`[multisig] ${method}:`, simulation.error);
+    throw new MultisigError('Veil could not read a shared wallet at this address just now. Look at the address, then try again.');
   }
   return simulation.result?.retval === undefined
     ? undefined
@@ -254,7 +259,7 @@ async function waitForTx(
     if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) return result;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  throw new MultisigError(`Transaction ${hash} was not confirmed in time.`);
+  throw new MultisigError('Stellar has not confirmed this yet, so it may still go through. Look here again in a moment.');
 }
 
 /**
@@ -290,7 +295,7 @@ async function invokeAsOwner(params: {
 
   const contract = new Contract(params.contractId);
   const tx = new TransactionBuilder(source, {
-    fee: BASE_FEE,
+    fee: inclusionFee(),
     networkPassphrase: networkPassphrase(),
   })
     .addOperation(contract.call(params.method, ...(params.args as never[])))
@@ -298,16 +303,17 @@ async function invokeAsOwner(params: {
     .build();
 
   const prepared = await rpcServer.prepareTransaction(tx);
+  checkFee(prepared.fee, networkPassphrase());
   prepared.sign(signer);
 
   const submitted = await rpcServer.sendTransaction(prepared);
   if (submitted.status === 'ERROR') {
-    throw new MultisigError(`The network rejected the transaction: ${submitted.status}`);
+    throw new MultisigError(rejectionFromResult(submitted.errorResult));
   }
 
   const confirmed = await waitForTx(rpcServer, submitted.hash);
   if (confirmed.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-    throw new MultisigError(`The transaction failed on-chain (${confirmed.status}).`);
+    throw new MultisigError(FAILED_MESSAGE);
   }
   return submitted.hash;
 }

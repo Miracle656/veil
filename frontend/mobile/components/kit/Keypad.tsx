@@ -24,7 +24,7 @@ export function typed(amount: string, key: Key, decimals = 7): string {
 /** Ten digits, a point and delete, in the lower half where the thumb is. Holding delete empties it. */
 export function Keypad({ value, onChange, decimals = 7, disabled }: { value: string; onChange: (next: string) => void; decimals?: number; disabled?: boolean }) {
   const ground = useGround();
-  const { small } = useMeasures();
+  const { small, roomy } = useMeasures();
   // Two fingers can be faster than the screen: a key goes on from what the last one made, drawn or not.
   const now = useRef(value);
   useLayoutEffect(() => {
@@ -38,7 +38,7 @@ export function Keypad({ value, onChange, decimals = 7, disabled }: { value: str
     <View style={styles.keys}>
       {KEYS.map((key) => key === '.' && decimals === 0 ? (
         // Whole numbers only: no key that does nothing.
-        <View key={key} style={[styles.key, { height: small ? 48 : 58 }]} />
+        <View key={key} style={[styles.key, { height: roomy ? 58 : 48 }]} />
       ) : (
         <Press
           key={key}
@@ -49,7 +49,7 @@ export function Keypad({ value, onChange, decimals = 7, disabled }: { value: str
           onLongPress={key === 'delete' ? () => say('') : undefined}
           sink={0.92}
           testID={`key-${key}`}
-          style={[styles.key, { height: small ? 48 : 58 }]}
+          style={[styles.key, { height: roomy ? 58 : 48 }]}
         >
           {key === 'delete' ? (
             <Icon name="erase" size={26} />

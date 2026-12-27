@@ -287,13 +287,29 @@ describe('loadOwnedNames', () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it('does not list a name nobody holds any more', async () => {
-    const { d } = deps(() => page([register('jack')]), { points: {} });
+  it('does not list a name that nobody holds, and lists it once somebody here does', async () => {
+    const chain: Chain = { points: {} };
+    const { d } = deps((url) => (url.includes('cursor=') ? page([]) : page([register('jack')])), chain);
 
     expect(await loadOwnedNames({ wallet: WALLET, spending: SPENDING }, d)).toEqual({
       names: [],
       complete: true,
     });
+
+    // The first answer can be from the ledger before the one it was bought in.
+    chain.points = { jack: SPENDING };
+    const owned = await loadOwnedNames({ wallet: WALLET, spending: SPENDING }, d);
+    expect(owned.names.map((n) => n.name)).toEqual(['jack']);
+  });
+
+  it('calls no name somebody else’s before both own addresses are known', async () => {
+    await rememberOwnName('jack', 'mainnet');
+    const { d } = deps(() => page([]), { points: { jack: SPENDING } });
+
+    // The key of the spending account could not be read this time.
+    expect(await loadOwnedNames({ wallet: WALLET, spending: null }, d)).toEqual({ names: [], complete: false });
+    const owned = await loadOwnedNames({ wallet: WALLET, spending: SPENDING }, d);
+    expect(owned.names.map((n) => n.name)).toEqual(['jack']);
   });
 
   it('does not show a lapsed name as held, but keeps asking about it', async () => {

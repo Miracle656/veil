@@ -10,7 +10,7 @@
  * `Keypair.random()`.
  */
 
-import { Address, Horizon, Keypair, StrKey, rpc, xdr } from '@stellar/stellar-sdk';
+import { Address, Asset, Contract, Horizon, Keypair, Networks, StrKey, rpc, xdr } from '@stellar/stellar-sdk';
 
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk');
@@ -26,6 +26,7 @@ jest.mock('../network', () => ({
     name: 'testnet',
     horizonUrl: 'https://horizon.test.invalid',
     rpcUrl: 'https://rpc.test.invalid',
+    networkPassphrase: jest.requireActual('@stellar/stellar-sdk').Networks.TESTNET,
   }),
 }));
 
@@ -85,6 +86,7 @@ function sacEvent(input: {
   return {
     id: input.id,
     txHash: input.txHash,
+    contractId: new Contract(Asset.native().contractId(Networks.TESTNET)),
     topic: [
       xdr.ScVal.scvSymbol('transfer'),
       xdr.ScVal.scvAddress(new Address(input.from).toScAddress()),
@@ -116,9 +118,9 @@ beforeEach(() => {
     operations: () => ({ forAccount: () => ({ order: () => b }) }),
   }));
 
-  rpcGetEvents = jest.fn().mockResolvedValue({ events: [] });
+  rpcGetEvents = jest.fn().mockResolvedValue({ events: [], latestLedger: 5_000_000 });
   MockRpcServer.mockImplementation(() => ({
-    getLatestLedger: jest.fn().mockResolvedValue({ sequence: 5_000_000 }),
+    getHealth: jest.fn().mockResolvedValue({ latestLedger: 5_000_000 }),
     getEvents: rpcGetEvents,
   }));
 
@@ -262,6 +264,43 @@ describe('the cursor follows the last row actually shown', () => {
     expect(second.records.map((r) => r.id)).toEqual(['op-3']);
   });
 
+  describe('when a full answer has nothing to tell', () => {
+    /** As many operations as are asked for, from this number on. */
+    const quiet = (from: number) => Array.from({ length: 12 }, (_, i) => changeTrustOp(`ct-${from + i}`, `token-${from + i}`));
+
+    // Breaks: somebody whose newest operations moved no money is told that nothing has happened yet.
+    it('reads on, from the last transaction that was whole', async () => {
+      const me = randomAccount();
+      const cut = paymentOp('op-12', 'token-12', me, randomAccount());
+      builder.call
+        .mockResolvedValueOnce({ records: [...quiet(1).slice(0, 11), cut] })
+        .mockResolvedValueOnce({ records: [cut, paymentOp('op-13', 'token-13', me, randomAccount())] });
+
+      const page = await loadHorizonActivityPage(me, 3);
+
+      expect(builder.cursor.mock.calls).toEqual([['token-11']]);
+      expect(page.records.map((r) => r.id)).toEqual(['op-12', 'op-13']);
+      expect(page).toMatchObject({ nextCursor: 'token-13', ended: true });
+    });
+
+    it('stops after a few answers, and says where it was', async () => {
+      let from = 1;
+      builder.call.mockImplementation(async () => ({ records: quiet((from += 11) - 11) }));
+      expect(await loadHorizonActivityPage(randomAccount(), 3)).toEqual({ records: [], nextCursor: 'token-55', ended: false });
+      expect(builder.call).toHaveBeenCalledTimes(5);
+    });
+
+    it('says so to whoever asks when it could not read on, and to nobody else', async () => {
+      const once = () => builder.call.mockResolvedValueOnce({ records: quiet(1) }).mockRejectedValueOnce(new Error('Network Error'));
+      once();
+      expect(await loadHorizonActivityPage(randomAccount(), 3)).toEqual({ records: [], nextCursor: 'token-11', ended: false });
+      once();
+      await expect(loadHorizonActivityPage(randomAccount(), 3, undefined, { loud: true })).rejects.toThrow('Network Error');
+      once();
+      await expect(loadHorizonActivityPage(randomAccount(), 3, 'token-0')).rejects.toThrow('Network Error');
+    });
+  });
+
   it('does not skip classic rows a smart-wallet merge trimmed away', async () => {
     const contract = contractAddress();
     const feePayer = randomAccount();
@@ -284,6 +323,7 @@ describe('the cursor follows the last row actually shown', () => {
           ledgerClosedAt: '2099-01-01T00:00:00Z',
         }),
       ],
+      latestLedger: 5_000_000,
     });
 
     const first = await loadHorizonActivityPage(contract, 3);
@@ -325,6 +365,7 @@ describe('the cursor follows the last row actually shown', () => {
           ledgerClosedAt: `2099-01-0${2 - i}T00:00:00Z`,
         }),
       ),
+      latestLedger: 5_000_000,
     });
 
     const first = await loadHorizonActivityPage(contract, 2);
@@ -370,6 +411,16 @@ describe('what an operation says', () => {
     expect(out.records[0]).toMatchObject({ type: 'received', pool: 'out' });
   });
 
+  it('has one row for taking everything out of a pool, although the pool’s line is closed with it', async () => {
+    const me = randomAccount();
+    const both = { ...paymentOp('op-1', 'token-1', me, me), transaction_hash: 'one-transaction' };
+    const closing = { ...both, id: 'op-2', paging_token: 'token-2', type: 'change_trust', asset_type: 'liquidity_pool_shares', liquidity_pool_id: 'ab'.repeat(32), limit: '0.0000000' };
+    const taking = { ...both, type: 'liquidity_pool_withdraw', reserves_received: [{ asset: 'native', amount: '1.0000000' }, { asset: `USDC:${randomAccount()}`, amount: '1.9700000' }] };
+    builder.call.mockResolvedValueOnce({ records: [closing, taking] });
+    const { records } = await loadHorizonActivityPage(me, 100);
+    expect(records.map(({ id, pool, amount }) => [id, pool, amount])).toEqual([['op-1', 'out', '1']]);
+  });
+
   it('knows when there is nothing older', async () => {
     expect((await read({})).ended).toBe(true);
   });
@@ -385,7 +436,7 @@ describe('what an operation says', () => {
 });
 
 describe('a smart wallet', () => {
-  const answer = (events: unknown[], cursor: string) => ({ events, cursor });
+  const answer = (events: unknown[], cursor: string) => ({ events, cursor, latestLedger: 5_000_000 });
 
   it('asks for each stretch of ledgers once when nothing is in it, although the server gives a cursor', async () => {
     mockGetFeePayerAddress.mockResolvedValue(null);
@@ -406,6 +457,19 @@ describe('a smart wallet', () => {
     await loadHorizonActivityPage(contract, 25);
     expect(rpcGetEvents).toHaveBeenCalledTimes(4);
     expect(rpcGetEvents.mock.calls[1]![0]).toMatchObject({ cursor: 'after-100' });
+  });
+
+  it('has a transaction as it was read last, when an answer ended inside it', async () => {
+    const contract = contractAddress();
+    const other = contractAddress();
+    const part = { txHash: 'hash-swap', ledgerClosedAt: '2026-01-01T00:00:00Z' };
+    const [gave, came] = [sacEvent({ ...part, id: '77-0', from: contract, to: other, amount: 180_000_000 }), sacEvent({ ...part, id: '77-1', from: other, to: contract, amount: 20_000_000 })];
+    let sequence = 5_000_000;
+    MockRpcServer.mockImplementation(() => ({ getHealth: async () => ({ latestLedger: sequence++ }), getEvents: rpcGetEvents }));
+    rpcGetEvents.mockResolvedValueOnce(answer([gave], ''));
+    expect((await loadHorizonActivityPage(contract, 25)).records.map(({ amount }) => amount)).toEqual(['18']);
+    rpcGetEvents.mockResolvedValueOnce(answer([gave, came], ''));
+    expect((await loadHorizonActivityPage(contract, 25)).records.map(({ amount }) => amount)).toEqual(['16']);
   });
 
   it('hands over the payments of the spending account while the events are still read', async () => {

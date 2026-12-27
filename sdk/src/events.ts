@@ -64,7 +64,9 @@ export function mapHorizonOpToEvent(op: RawHorizonOp, accountId: string): Activi
     }
   }
 
-  if (op.type === 'path_payment_strict_send') {
+  const byAnotherCoin = op.type.startsWith('path_payment')
+
+  if (byAnotherCoin && op.from === accountId && op.to === accountId) {
     const srcAsset = op.source_asset_type === 'native' ? 'XLM' : (op.source_asset_code ?? 'XLM')
     const dstAsset = op.asset_type === 'native' ? 'XLM' : (op.asset_code ?? '')
     return {
@@ -80,14 +82,18 @@ export function mapHorizonOpToEvent(op: RawHorizonOp, accountId: string): Activi
     }
   }
 
-  if (op.type === 'payment') {
+  if (op.type === 'payment' || byAnotherCoin) {
     const isSent = op.from === accountId
-    const asset = op.asset_type === 'native' ? 'XLM' : (op.asset_code ?? '')
+    // By way of another coin, what left is not what arrived. Only one of the two was this account's.
+    const { type, code, amount } =
+      isSent && byAnotherCoin
+        ? { type: op.source_asset_type, code: op.source_asset_code, amount: op.source_amount }
+        : { type: op.asset_type, code: op.asset_code, amount: op.amount }
     return {
       id: op.paging_token,
       type: isSent ? 'payment_sent' : 'payment_received',
-      amount: op.amount ?? '0',
-      asset,
+      amount: amount ?? '0',
+      asset: type === 'native' ? 'XLM' : (code ?? ''),
       counterparty: isSent ? (op.to_muxed ?? op.to ?? '') : (op.from ?? ''),
       timestamp: Math.floor(new Date(op.created_at).getTime() / 1000),
       hash: op.transaction_hash,

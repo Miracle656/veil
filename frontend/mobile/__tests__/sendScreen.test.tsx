@@ -1,5 +1,5 @@
 /** Send, as a person meets it: the amount, whom, the check, and each end of a payment. */
-import { act, byId, draw, press, SMALL, wordsOf } from '../components/kit/testing';
+import { act, byId, COMMON, draw, press, SMALL, textSize, wordsOf } from '../components/kit/testing';
 
 import { Keypair, MuxedAccount, Account, StrKey } from '@stellar/stellar-sdk';
 
@@ -81,6 +81,16 @@ beforeEach(() => {
 
 afterEach(() => act(() => drawn.splice(0).forEach((tree) => tree.unmount())));
 
+it('has room on the most common phone for whom it is for, with the row of parts still there; a smaller one gives that row up', async () => {
+  textSize(1);
+  const seen = async (phone: typeof SMALL) => {
+    const tree = await open(phone);
+    type(tree, '25');
+    return [Object.assign({}, ...[byId(tree, 'send-amount')!.props.style].flat(Infinity)).height, !!byId(tree, 'part-50'), !!byId(tree, 'send-to')];
+  };
+  expect(await seen(COMMON)).toEqual([Math.ceil(91 * 1.14), true, true]);
+  expect(await seen(SMALL)).toEqual([Math.ceil(72 * 1.14), false, true]);
+});
 it('asks for an amount, then for whom, and only then can be checked', async () => {
   const tree = await open();
   expect(wordsOf(tree)).toEqual(expect.arrayContaining(['Send money', 'Test money', '9,984 XLM available', 'Type an amount']));
@@ -232,7 +242,7 @@ it('money in the wallet pays a plain address, and is moved first for one with a 
   expect(wordsOf(tree)).toEqual(expect.arrayContaining(['5 XLM available', '40 XLM more is in your wallet', 'Move it first']));
   press(tree, 'send-check');
   await settle();
-  expect(wordsOf(tree)).toContain('Move 15 XLM?');
+  expect(wordsOf(tree)).toContain('Move 15.03 XLM?');
 });
 
 it('says that the website holds the rest, instead of a way that cannot work', async () => {

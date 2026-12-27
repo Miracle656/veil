@@ -20,8 +20,22 @@ import {
   type Pair,
   type PutInOutcome,
 } from '../shared/lib/pools/amounts';
-import { closedToDeposits, putInProblem, takeOutProblem, toPutIn, xlmForPutIn, type XlmNeeded } from '../shared/lib/pools/checks';
-import { LEAST_IN_POOL_USD, listPools, pairName, poolPrice, poolsIn, readPools as readPoolsById, unsizedPools, verifiedPoolIds, type Pool, type Prices } from '../shared/lib/pools/list';
+import { closedToDeposits, putInProblem, takeOutProblem, toPutIn, xlmForPutIn, xlmForTakeOut, type XlmForTakeOut, type XlmNeeded } from '../shared/lib/pools/checks';
+import {
+  LEAST_IN_POOL_USD,
+  keepHeld,
+  listPools,
+  pairName,
+  poolPrice,
+  poolsIn,
+  readPools as readPoolsById,
+  unsizedPools,
+  verifiedPoolIds,
+  worthAsking,
+  type Pool,
+  type PoolsRead,
+  type Prices,
+} from '../shared/lib/pools/list';
 import { putIntoPool, takeOutOfPool } from '../shared/lib/pools/send';
 import { forgetSentPoolTx, poolTxOutcome, sentPoolTx, type SentPoolTx } from '../shared/lib/pools/unconfirmed';
 import { parseUnits } from '../shared/lib/yield/units';
@@ -48,6 +62,8 @@ export interface PoolNow {
   mine: { shares: bigint; amounts: Pair; /** 0 to 1. */ part: number } | null;
   /** Why nothing can be put in now, or null. Taking out is never closed. */
   closed: string | null;
+  /** When it was read, in Unix milliseconds, if that was before: the person is in it, and it did not answer just now. Say so. */
+  from: number | null;
 }
 
 export interface PoolsNow {
@@ -65,17 +81,31 @@ export interface PoolsNow {
   waiting: SentPoolTx | null;
 }
 
-/** The pools of tokens Veil verifies, and any other that the person is in, so that they can take their money out. */
+/** On each network, what every pool said last, when all were asked, and the pools that the account `of` was in (`held`) when it last answered. */
+const seen: Partial<Record<Ticket['network'], PoolsRead & { all: number; of: string | null; held: string[] }>> = {};
+/** How long the rest are left alone: they were small, or not there, and can have come to hold enough since. */
+const ALL_AGAIN_MS = 10 * 60_000;
+
+/**
+ * The pools of tokens Veil verifies, and any other that the person is in, so that they can take their money out.
+ * The first time all are asked for. After that it is those on the page and those that did not answer.
+ */
 export function readPools(): Promise<PoolsNow> {
   return reading(async (network) => {
     mustBeOpen('pools', network.name);
     const account = await spendingAccount();
     const has = account ? await readPoolAccount(account, network).catch(() => undefined) : null;
-    const held = Object.keys(has?.shares ?? {});
-    const { answers, prices } = await readPoolsById([...verifiedPoolIds(network.name), ...held], network);
+    const before = seen[network.name];
+    // An account that does not answer is taken to be in the pools that it was in.
+    const held = has === undefined && before?.of === account ? before.held : Object.keys(has?.shares ?? {});
+    const all = !before || Date.now() - before.all >= ALL_AGAIN_MS;
+    const now = await readPoolsById([...(all ? verifiedPoolIds(network.name) : worthAsking(before, network.name)), ...held], network);
+    const { answers, prices } = keepHeld(now, before, held);
+    seen[network.name] = { answers: { ...before?.answers, ...answers }, prices: { ...before?.prices, ...prices }, all: all ? Date.now() : before.all, of: account, held };
     const found = poolsIn(answers, network.name);
     const pools = listPools(found, prices, held, network.name).map(({ pool, sizeUsd }): PoolNow => {
       const shares = has?.shares[pool.id] ?? 0n;
+      const { at, old } = answers[pool.id];
       return {
         id: pool.id,
         name: pairName(pool),
@@ -85,6 +115,7 @@ export function readPools(): Promise<PoolsNow> {
         fee: pool.feeBp / 10_000,
         mine: shares > 0n ? { shares, amounts: takeOutOutcome(pool, shares), part: Number(shares) / Number(pool.totalShares) } : null,
         closed: closed('pools-put-in', network.name) ?? closedToDeposits(pool, prices, network.name),
+        from: old && at ? at : null,
       };
     });
     const unread = Object.values(answers).filter(({ status }) => status === 'error').length + unsizedPools(found, prices, held, network.name).length;
@@ -136,6 +167,8 @@ export interface TakeOutQuote extends Ticket {
   /** What comes back, about: the network rounds down, and the price may move by half a percent. */
   back: Pair;
   words: string;
+  /** The fee, and what becomes of the XLM the network locks for the pool. */
+  xlm: XlmForTakeOut;
 }
 
 /** What a part of the person's share gives back, typed in percent ("50"), or why it cannot be taken out. */
@@ -148,9 +181,13 @@ export function quoteTakeOut(args: { now: PoolNow; pools: PoolsNow; percent: str
   const shares = partOf(all, percent);
   if (shares === null) return no('Choose how much to take out, up to 100%.');
   const back = takeOutOutcome(now.pool, shares);
-  const problem = takeOutProblem(shares, back, pools.has, now.id, BigInt(inclusionFee()));
+  const bid = BigInt(inclusionFee());
+  const problem = takeOutProblem(shares, back, pools.has, now.id, bid);
   if (problem) return no(problem);
-  return { ok: true, quote: { network: pools.network, account: pools.account, pool: now.pool, shares: shares === all ? 'all' : shares, back, words: exactly(now.pool, back) } };
+  return {
+    ok: true,
+    quote: { network: pools.network, account: pools.account, pool: now.pool, shares: shares === all ? 'all' : shares, back, words: exactly(now.pool, back), xlm: xlmForTakeOut(shares, pools.has, now.id, bid) },
+  };
 }
 
 export const WAITING = 'Your last transaction is not confirmed yet. Wait for its answer before you send another.';
@@ -163,9 +200,12 @@ export function putIn(quote: PutInQuote, told: Told): Promise<Ended> {
   });
 }
 
-/** Takes out what was quoted. Works on both networks. */
-export function takeOut(quote: TakeOutQuote, told: Told): Promise<Ended> {
-  return act(quote, told, async () => ({ hash: await takeOutOfPool(quote.pool, quote.shares), value: undefined }));
+/** Takes out what was quoted. Works on both networks. Its value is a sentence for the end, when the XLM locked for the pool did not come back with everything else. */
+export function takeOut(quote: TakeOutQuote, told: Told<string | null>): Promise<Ended<string | null>> {
+  return act(quote, told, async () => {
+    const { hash, stillLocked } = await takeOutOfPool(quote.pool, quote.shares);
+    return { hash, value: stillLocked };
+  });
 }
 
 /** Asks what became of the transaction that is `waiting`. 'not-yet': ask again in a few seconds. */

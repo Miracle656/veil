@@ -4,7 +4,7 @@
  */
 import { Horizon } from '@stellar/stellar-sdk'
 
-import { isHorizonNotFound } from '../horizonError'
+import { isHorizonBusy, isHorizonNotFound } from '../horizonError'
 import { parseLpShares, type HorizonBalanceEntry } from '../lpPositions'
 import type { VeilNetwork } from '../network'
 import { within } from '../timeLimit'
@@ -53,7 +53,7 @@ export async function loadAccountInTime(horizon: Horizon.Server, address: string
   return account
 }
 
-/** What `address` has now. Throws when Horizon does not answer, asked twice. */
+/** What `address` has now. Throws when Horizon does not answer, asked twice, or says it is asked too often. */
 export async function readPoolAccount(address: string, net: VeilNetwork): Promise<PoolAccount> {
   const ask = async (): Promise<PoolAccount> => {
     try {
@@ -63,7 +63,8 @@ export async function readPoolAccount(address: string, net: VeilNetwork): Promis
       throw err
     }
   }
-  return ask().catch(async () => {
+  return ask().catch(async (err: unknown) => {
+    if (isHorizonBusy(err)) throw err
     await new Promise((resolve) => setTimeout(resolve, TRY_AGAIN_MS))
     return ask()
   })

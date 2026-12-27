@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, type ReactElement, type ReactNode, type Ref } from 'react';
 import { AccessibilityInfo, StyleSheet, View, type RefreshControlProps, type StyleProp, type Text, type ViewStyle } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -76,8 +76,11 @@ export function Screen({ on = 'page', head, headOn = on, children, foot, keys, f
 
   const k = card?.k;
   const coming = useAnimatedStyle(() => ({ opacity: k ? part(k.value, 0.12, 0.62) : 1 }));
-  const fade = useAnimatedStyle(() => ({ opacity: withTiming(y.value > 4 ? 1 : 0, { duration: TIME.calm }) }));
-  const more = useAnimatedStyle(() => ({ opacity: withTiming(tall.value - room.value - y.value > 4 ? 1 : 0, { duration: TIME.calm }) }));
+  // Begun once, when it changes, and not again with every step of the finger.
+  const under = useDerivedValue(() => y.value > 4);
+  const beyond = useDerivedValue(() => tall.value - room.value - y.value > 4);
+  const fade = useAnimatedStyle(() => ({ opacity: withTiming(under.value ? 1 : 0, { duration: TIME.calm }) }));
+  const more = useAnimatedStyle(() => ({ opacity: withTiming(beyond.value ? 1 : 0, { duration: TIME.calm }) }));
   const onScroll = useAnimatedScrollHandler((e) => {
     y.value = e.contentOffset.y;
   });

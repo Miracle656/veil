@@ -81,6 +81,51 @@ describe('one movement seen through two sources', () => {
   });
 });
 
+/** The ids are as each source gives them: Horizon's operation, the network's event, the indexer's transfer. */
+describe('a transaction as the source tells it that knows most of it', () => {
+  const swap = record({ id: '284345075721334785', type: 'swapped', amount: '9.3736', asset: 'USDC', counterparty: 'GME', destAmount: '80.6626', destAsset: 'XLM' });
+  const beside = record({ id: '284345075721334787', amount: '5', asset: 'USDC', counterparty: 'GFRIEND' });
+  const events = [record({ id: '0284345075721334784-0000000000', amount: '9.35' }), record({ id: '0284345075721334784-0000000001', type: 'received', amount: '80.6619' })];
+  const transfers = [record({ id: 'w-1', amount: '9.35009' }), record({ id: 'w-2', type: 'received', amount: '80.66195' })];
+  const ids = () => getActivityFeed().map(({ id }) => id);
+
+  it.each([
+    ['the events', events],
+    ['the indexer', transfers],
+  ])('gives the place of the rows of %s to those of Horizon, whichever comes first', (_, others) => {
+    hydrateActivityFeed(others, { merge: true });
+    expect(ids()).toEqual(others.map(({ id }) => id));
+    hydrateActivityFeed([swap, beside], { merge: true });
+    expect(ids()).toEqual([swap.id, beside.id]);
+    hydrateActivityFeed(others, { merge: true });
+    appendActivityFeed(others);
+    expect(ids()).toEqual([swap.id, beside.id]);
+  });
+
+  it('gives the place of the rows of the indexer to those of the events', () => {
+    appendActivityFeed(transfers);
+    hydrateActivityFeed(events, { merge: true });
+    appendActivityFeed(transfers);
+    expect(ids()).toEqual(events.map(({ id }) => id));
+  });
+
+  it('leaves every other transaction as it was', () => {
+    const other = record({ id: 'w-3', hash: 'another' });
+    hydrateActivityFeed([other, ...events], { merge: true });
+    hydrateActivityFeed([swap], { merge: true });
+    expect(ids().sort()).toEqual([swap.id, other.id].sort());
+  });
+
+  it('says nothing to whoever listens when the indexer has nothing new', () => {
+    hydrateActivityFeed([swap], { merge: true });
+    const heard = jest.fn();
+    const stop = subscribeActivityFeed(heard);
+    appendActivityFeed(transfers);
+    stop();
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('genuinely distinct movements', () => {
   it('keeps every payment in a bulk payout, which share one hash', () => {
     hydrateActivityFeed(

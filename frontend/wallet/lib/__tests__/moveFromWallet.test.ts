@@ -53,6 +53,13 @@ describe('receiveReadiness', () => {
     expect(receiveReadiness([native], String(0.5 + MOVE_FEE_HEADROOM_XLM), USDC)).toBe('add-trustline')
   })
 
+  // Asked of the main network on 26 December 2026: 0.0848 XLM to set a wallet up, and 0.0119 to move USDC out
+  // of it. All of the 0.01 that is offered on top has to be free too, though next to nothing of it is taken.
+  it('asks for enough to set the wallet up on the way as well', () => {
+    const afterSetupAndLine = MOVE_FEE_HEADROOM_XLM - 0.0848
+    expect(afterSetupAndLine).toBeGreaterThan(0.0119 + 0.01)
+  })
+
   it('stops before the network would refuse, when XLM is short', () => {
     // 1.0199900 XLM in an account with no trustlines is 0.0199900 spendable.
     expect(receiveReadiness([native], '0.0199900', USDC)).toBe('need-xlm')

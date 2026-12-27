@@ -23,10 +23,12 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
-import { Keypair } from '@stellar/stellar-sdk';
+import { Account, Keypair, SorobanDataBuilder, rpc as SorobanRpc, xdr } from '@stellar/stellar-sdk';
 
 import {
   approvalBlocker,
+  approveProposal,
+  fetchMultisigDetails,
   formatStroopsAsXlm,
   hasApproved,
   isValidRecipient,
@@ -226,5 +228,36 @@ describe('approvalBlocker', () => {
     const poor = multisig({ threshold: 3, balance: 100n * STROOPS_PER_XLM });
 
     expect(approvalBlocker(early, poor, OWNER_A)).toBeNull();
+  });
+});
+
+describe('what the page shows when the network does not take it', () => {
+  const signer = Keypair.random();
+  const rpc = SorobanRpc.Server.prototype;
+  const simulated = (more: object) => jest.spyOn(rpc, 'simulateTransaction').mockResolvedValue(SorobanRpc.parseRawSimulation({ id: '1', latestLedger: 1, events: [], ...more } as never));
+  const approve = () => approveProposal({ contractId: CONTRACT, proposalId: 1, signerSecret: signer.secret() });
+
+  beforeEach(() => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(global, 'setTimeout').mockImplementation(((run: () => void) => void run()) as never);
+    jest.spyOn(rpc, 'getAccount').mockImplementation(async (id: string) => new Account(id, '1'));
+    simulated({ transactionData: new SorobanDataBuilder().setResourceFee(9).build().toXDR('base64'), minResourceFee: '9', results: [{ auth: [], xdr: xdr.ScVal.scvVoid().toXDR('base64') }] });
+    jest.spyOn(rpc, 'sendTransaction').mockResolvedValue({ status: 'PENDING', hash: 'ab'.repeat(32) } as never);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['that is no shared wallet', () => simulated({ error: 'HostError: Error(Storage, MissingValue)' }), () => fetchMultisigDetails(CONTRACT), 'Veil could not read a shared wallet at this address just now. Look at the address, then try again.'],
+    [
+      'an account with too little XLM',
+      () => jest.spyOn(rpc, 'sendTransaction').mockResolvedValue({ status: 'ERROR', errorResult: new xdr.TransactionResult({ feeCharged: xdr.Int64.fromString('0'), result: xdr.TransactionResultResult.txInsufficientBalance(), ext: new xdr.TransactionResultExt(0) }) } as never),
+      approve,
+      "This account doesn't have enough XLM to spare. Stellar keeps 1 XLM per account aside, and 0.5 more for each coin it can hold.",
+    ],
+    ['one that failed', () => jest.spyOn(rpc, 'getTransaction').mockResolvedValue({ status: 'FAILED' } as never), approve, 'It did not go through. Nothing moved, and only the network fee was taken. Try again in a moment.'],
+    ['one that nobody has said the end of', () => jest.spyOn(rpc, 'getTransaction').mockResolvedValue({ status: 'NOT_FOUND' } as never), approve, 'Stellar has not confirmed this yet, so it may still go through. Look here again in a moment.'],
+  ])('%s', async (_what, there, ask, words) => {
+    there();
+    await expect(ask()).rejects.toThrow(words);
   });
 });

@@ -10,95 +10,17 @@
  * just builds the unsigned transfer and routes it through.
  */
 
-import { rejectionFromResult } from './networkErrors';
-import {
-  Asset,
-  BASE_FEE,
-  Contract,
-  Horizon,
-  TransactionBuilder,
-  nativeToScVal,
-  rpc as SorobanRpc,
-  xdr,
-} from '@stellar/stellar-sdk';
+import { Asset, Contract, nativeToScVal, rpc as SorobanRpc } from '@stellar/stellar-sdk';
 
 import { getNetwork } from './network';
 import { invokeAsWallet } from './contractInvoke';
 import { toStroops } from './sendPayment';
 import { getFeePayerAddress } from './activity';
 
-/** Whether the wallet CONTRACT is actually deployed on-chain (vs counterfactual). */
+/** Whether the wallet's contract is made on Stellar. Rejects when the network does not say: that is not a no. */
 export async function isWalletDeployed(contractAddress: string): Promise<boolean> {
-  try {
-    const server = new SorobanRpc.Server(getNetwork().rpcUrl);
-    await server.getContractData(
-      contractAddress,
-      xdr.ScVal.scvLedgerKeyContractInstance(),
-      SorobanRpc.Durability.Persistent,
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * The fee-payer's spendable XLM: native balance minus the account's ACTUAL
- * reserve — (2 + subentries) × 0.5 base reserve (data entries and trustlines
- * each lock 0.5; the wallet's recovery breadcrumbs alone are 3 entries) minus
- * selling liabilities, minus a small fee buffer. 0 when missing/unreachable.
- */
-export type FeePayerXlm = {
-  /** Everything the fee payer holds. */
-  balance: number;
-  /** Subentries on the account; each locks a further 0.5 XLM. */
-  subentries: number;
-  /** Minimum the account must keep: (2 + subentries) x 0.5. */
-  reserve: number;
-  /** Held minus reserve, liabilities and a small fee buffer. Never negative. */
-  spendable: number;
-};
-
-/**
- * The fee payer's XLM, split into what it holds and what it may actually spend.
- *
- * Returned as a breakdown rather than a single number because the difference
- * needs explaining wherever it is shown. An account holding 4 XLM with four
- * subentries can spend 0.95 of it, and a screen that reports the shortfall
- * without the reason reads as a bug.
- *
- * Zeroed on any failure, so a caller treats an unreachable Horizon the same as
- * an empty account: refuse the spend rather than let it fail on-chain.
- */
-export async function getFeePayerXlm(): Promise<FeePayerXlm> {
-  const empty = { balance: 0, subentries: 0, reserve: 0, spendable: 0 };
-  try {
-    const feePayer = await getFeePayerAddress();
-    if (!feePayer) return empty;
-    const server = new Horizon.Server(getNetwork().horizonUrl);
-    const account = await server.loadAccount(feePayer);
-    const native = (account.balances as Array<{ asset_type: string; balance: string; selling_liabilities?: string }>).find(
-      (b) => b.asset_type === 'native',
-    );
-    const balance = Number(native?.balance ?? '0');
-    const subentries = Number((account as unknown as { subentry_count?: number }).subentry_count ?? 0);
-    const reserve = (2 + subentries) * 0.5;
-    const liabilities = Number(native?.selling_liabilities ?? '0');
-    const feeBuffer = 0.05;
-    return {
-      balance,
-      subentries,
-      reserve,
-      spendable: Math.max(0, balance - reserve - liabilities - feeBuffer),
-    };
-  } catch {
-    return empty;
-  }
-}
-
-/** Just the spendable figure, for callers that only gate on it. */
-export async function getFeePayerSpendableXlm(): Promise<number> {
-  return (await getFeePayerXlm()).spendable;
+  const { entries } = await new SorobanRpc.Server(getNetwork().rpcUrl).getLedgerEntries(new Contract(contractAddress).getFootprint());
+  return entries.length > 0;
 }
 
 /** An issued asset, or `undefined`/native for XLM. */

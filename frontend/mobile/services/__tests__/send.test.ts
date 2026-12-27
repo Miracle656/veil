@@ -20,7 +20,7 @@ jest.mock('../../lib/nameLookup', () => ({ lookupName: (...args: unknown[]) => m
 import { hydrateNetwork } from '../../lib/network';
 import { deviceStore } from '../../shared/lib/deviceStore';
 import { inDoubt } from '../../shared/lib/depositsPaid';
-import { figure, memoTrouble, mostOf, readTo, rounded, send, sourceOf, type Held, type SendQuote } from '../send';
+import { figure, memoTrouble, mostOf, readTo, rounded, send, sourceOf, spendable, type Held, type SendQuote } from '../send';
 
 const other = Keypair.random().publicKey();
 const numbered = new MuxedAccount(new Account(other, '0'), '42').accountId();
@@ -56,6 +56,18 @@ describe('where it leaves from', () => {
     expect(mostOf(open, xlm(10, 50), false)).toBe(units(50));
     expect(mostOf(open, xlm(10, 50), true)).toBe(units(10));
   });
+});
+
+it('to a contract or a deposit address the spending account keeps back XLM for the call', () => {
+  const on = { network: 'mainnet' as const, callRoom: 750_000n };
+  const to = (kind: 'account' | 'contract' | 'numbered', address: string) => ({ address, kind, name: null, request: null, behind: null });
+  const contract = StrKey.encodeContract(Buffer.alloc(32, 8));
+  expect(spendable(on, xlm(1, 0), to('account', other))).toBe(10_000_000n);
+  expect(spendable(on, xlm(1, 0), to('numbered', numbered))).toBe(10_000_000n);
+  expect(spendable(on, xlm(1, 0), to('contract', contract))).toBe(9_250_000n);
+  // What such a payment can take is more, with a number in it (shared/lib/depositNetworks.ts).
+  expect(spendable(on, xlm(1, 0), to('numbered', 'WAAA'))).toBe(8_000_000n);
+  expect(spendable(on, { ...xlm(1, 0), code: 'USDC', issuer: other }, to('contract', contract))).toBe(10_000_000n);
 });
 
 describe('to whom', () => {

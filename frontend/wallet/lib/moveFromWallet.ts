@@ -16,8 +16,8 @@ import type { WalletAsset } from './walletTypes'
 
 export type IssuedWalletAsset = WalletAsset & { issuer: string }
 
-/** XLM kept aside for the network fees of the trustline and the move itself. */
-export const MOVE_FEE_HEADROOM_XLM = 0.1
+/** XLM kept aside for the network fees of the trustline and the move itself, and of setting the wallet up the first time. */
+export const MOVE_FEE_HEADROOM_XLM = 0.12
 
 /** The wallet contract's non-XLM balances that are worth offering to move. */
 export function movableWalletAssets(contractAssets: WalletAsset[]): IssuedWalletAsset[] {

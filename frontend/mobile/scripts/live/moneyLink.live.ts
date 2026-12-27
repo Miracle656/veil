@@ -14,7 +14,7 @@ import { getNetworkName, hydrateNetwork } from '../../lib/network';
 import { fillWithTestMoney } from '../../services/money';
 import * as links from '../../services/moneyLink';
 import * as swapping from '../../services/swap';
-import { lookAtLink, takeLink, type LinkRef } from '../../services/takeLink';
+import { lookAtLink, takeLink, takeOldBack, type LinkRef } from '../../services/takeLink';
 import { USDC_TESTNET_ISSUER } from '../../shared/lib/assets';
 import { deviceStore } from '../../shared/lib/deviceStore';
 
@@ -87,19 +87,37 @@ it('money link: without the XLM for a new account, somebody with an account take
   expect((await horizon.loadAccount(me.publicKey())).num_sponsoring).toBe(0);
 });
 
-it('money link: an older one is made ready for a new person, or lent to by somebody with an account', async () => {
+/** One of the older kind, as version 35 of the app made them. */
+async function old(seconds = 3_600) {
+  const link = Keypair.random();
+  const until = String(Math.floor(Date.now() / 1000) + seconds);
+  const tx = new TransactionBuilder(await horizon.loadAccount(me.publicKey()), { fee: '1000', networkPassphrase: Networks.TESTNET })
+    .addOperation(Operation.createClaimableBalance({ asset: new Asset('USDC', USDC_TESTNET_ISSUER), amount: '1', claimants: [new Claimant(link.publicKey(), Claimant.predicateUnconditional()), new Claimant(me.publicKey(), Claimant.predicateNot(Claimant.predicateBeforeAbsoluteTime(until)))] }))
+    .setTimeout(60).build();
+  tx.sign(me);
+  await horizon.submitTransaction(tx);
+  const { records } = await horizon.claimableBalances().claimant(link.publicKey()).call();
+  return { network: 'testnet' as const, secret: link.secret(), balanceId: records[0].id };
+}
+
+it('money link: a stranger pays a little into it, and all of it goes to whoever takes it', async () => {
   const usdc = new Asset('USDC', USDC_TESTNET_ISSUER);
-  const old = async () => {
-    const link = Keypair.random();
-    const until = String(Math.floor(Date.now() / 1000) + 3_600);
-    const tx = new TransactionBuilder(await horizon.loadAccount(me.publicKey()), { fee: '1000', networkPassphrase: Networks.TESTNET })
-      .addOperation(Operation.createClaimableBalance({ asset: usdc, amount: '1', claimants: [new Claimant(link.publicKey(), Claimant.predicateBeforeAbsoluteTime(until)), new Claimant(me.publicKey(), Claimant.predicateNot(Claimant.predicateBeforeAbsoluteTime(until)))] }))
-      .setTimeout(60).build();
-    tx.sign(me);
+  const made = await make({ coin: 'USDC' });
+  const pay = async (from: Keypair, asset: Asset) => {
+    const tx = new TransactionBuilder(await horizon.loadAccount(from.publicKey()), { fee: '1000', networkPassphrase: Networks.TESTNET })
+      .addOperation(Operation.payment({ destination: made.address, asset, amount: '0.0001' })).setTimeout(60).build();
+    tx.sign(from);
     await horizon.submitTransaction(tx);
-    const { records } = await horizon.claimableBalances().claimant(link.publicKey()).call();
-    return { network: 'testnet' as const, secret: link.secret(), balanceId: records[0].id };
   };
+  await pay(other, Asset.native());
+  await pay(me, usdc);
+  const fresh = Keypair.random();
+  expect(await lookAtLink(refOf(made.url), null)).toMatchObject({ is: 'ready', forNew: true, amount: 10_001_000n, beside: 35_001_000n });
+  expect(await take(refOf(made.url), fresh)).toMatchObject({ is: 'sent', value: { coin: 'USDC', amount: 10_001_000n, xlm: 35_001_000n } });
+  said('the new person has', await holds(fresh));
+});
+
+it('money link: an older one is made ready for a new person, or lent to by somebody with an account', async () => {
   as(me);
   const one = await old();
   expect(await lookAtLink(one, null)).toMatchObject({ is: 'ready', forNew: false, lend: 22_000_000n });
@@ -112,4 +130,31 @@ it('money link: an older one is made ready for a new person, or lent to by someb
   const two = await old();
   expect(await take(two, other)).toMatchObject({ is: 'sent' });
   expect(await lookAtLink(two, other.publicKey())).toMatchObject({ is: 'mine' });
+});
+
+it('money link: an older one comes back to its sender with the XLM that got it ready', async () => {
+  as(me);
+  const whole = { is: 'sent', value: { coin: 'USDC', amount: 10_000_000n, xlm: 35_000_000n } };
+  // By opening the link, before its time is over.
+  const early = await old();
+  expect(await links.getReady(ticket(me), { id: early.balanceId }, nothing)).toMatchObject({ is: 'sent' });
+  expect(await lookAtLink(early, me.publicKey())).toMatchObject({ is: 'ready', own: true, beside: 35_000_000n });
+  expect(await take(early, me)).toMatchObject(whole);
+
+  const [opened, listed, kept] = [await old(1), await old(1), await old(1)];
+  for (const { balanceId } of [opened, listed, kept]) expect(await links.getReady(ticket(me), { id: balanceId }, nothing)).toMatchObject({ is: 'sent' });
+  // By opening it once its time is over, when it is over for everybody else.
+  expect(await lookAtLink(opened, other.publicKey())).toEqual({ is: 'time-over' });
+  expect(await take(opened, me)).toMatchObject(whole);
+  // From the list the XLM stays in the link, and the link still brings it.
+  const row = async (id: string) => (await links.readLinks())!.old.find((one) => one.id === id)!;
+  expect(await row(listed.balanceId)).toMatchObject({ is: 'over', xlm: 35_000_000n, unshared: false });
+  expect(await takeOldBack(ticket(me), await row(listed.balanceId), nothing)).toMatchObject({ is: 'sent', value: { amount: 10_000_000n, xlm: 0n, left: 35_000_000n } });
+  expect(await take(listed, me)).toMatchObject({ is: 'sent', value: { coin: 'XLM', amount: 35_000_000n } });
+  // One that this phone still has comes back whole from the list.
+  mockSecure.set('veil_money_link_sent', JSON.stringify({ made: { balanceId: kept.balanceId, claimUrl: `https://app.useveilapp.xyz/claim/${kept.balanceId}?network=testnet#s=${kept.secret}` } }));
+  expect(await row(kept.balanceId)).toMatchObject({ unshared: true });
+  expect(await takeOldBack(ticket(me), await row(kept.balanceId), nothing)).toMatchObject(whole);
+  expect((await links.readLinks())!.old).toEqual([]);
+  said('the sender has', await holds(me));
 });

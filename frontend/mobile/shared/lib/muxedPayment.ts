@@ -39,6 +39,7 @@ import { CANNOT_PAY, payeeOn } from './depositPayee'
 import { ONE_IN_DOUBT, ONE_MEANWHILE, inDoubt, paidMeanwhile, rememberPaid, settlePaid } from './depositsPaid'
 import { contractAddressesWork } from './depositKind'
 import { CONTRACT_KIND_CLOSED, DEPOSITS_CLOSED } from './depositToPay'
+import { checkFee } from './fees'
 import { EMPTY_TEST_WALLET_MESSAGE } from './horizonError'
 import { NETWORKS, type VeilNetworkName } from './network'
 import { ask, wait } from './rpcAsk'
@@ -240,14 +241,10 @@ export function checkBytes(network: VeilNetworkName, bytes: Uint8Array, { addres
 
 /** `raw`, from plainPayment, as its simulation found it, paying the address itself, and signed for `network`. `plain` is the same to the plain contract, for the SDK to read. */
 export function signPayment(network: VeilNetworkName, raw: Transaction, sim: rpc.Api.SimulateTransactionSuccessResponse, asked: Asked): Signed & { plain: Transaction } {
-  const { passphrase, margin, mostFee } = DEPOSIT_NETWORKS[network]
+  const { passphrase, name, margin } = DEPOSIT_NETWORKS[network]
   if (raw.networkPassphrase !== passphrase) throw new Error(ANOTHER_NETWORK)
-  const tooDear = () => new Error(
-    mostFee === null
-      ? 'Stellar’s test network is too busy for this just now. Nothing was paid. Try again later.'
-      : `Stellar’s fee for this payment is over ${formatUnits(BigInt(mostFee))} XLM just now, far more than usual. Nothing was paid. Try again later.`,
-  )
-  if (mostFee !== null && Number(sim.minResourceFee) > mostFee) throw tooDear()
+  const tooDear = () => new Error(`${name} is too busy for this just now. Nothing was paid. Try again later.`)
+  checkFee(sim.minResourceFee, passphrase)
   const assembled = assembleCall(raw, sim)
   // A fee above what its own field holds takes a fee bump, which the SDK would have to read this transaction for.
   if (mostItCosts(assembled) !== Number(assembled.fee)) throw tooDear()
@@ -255,7 +252,7 @@ export function signPayment(network: VeilNetworkName, raw: Transaction, sim: rpc
   // More work than the transaction's own fields can hold.
   if (!plain) throw tooDear()
   const fee = Number(plain.fee)
-  if (mostFee !== null && fee > mostFee) throw tooDear()
+  checkFee(plain.fee, passphrase)
   const bytes = withMuxedRecipient(plain, asked.address)
   checkBytes(network, bytes, asked, fee, raw.timeBounds?.maxTime ?? '0')
   return { ...signedFor(network, bytes, asked.key), plain }

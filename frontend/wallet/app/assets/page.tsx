@@ -12,6 +12,7 @@ import { EMPTY_WALLET_MESSAGE, errorInWords, isHorizonNotFound } from '@/lib/hor
 import { getNetwork, getUsdcIssuer } from '@/lib/network'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
+import { emptyPoolLines, freedWith } from '@/lib/pools/list'
 import {
   buildChangeTrustTx,
   canRemoveTrustline,
@@ -89,6 +90,8 @@ export default function AssetsPage() {
   const [pendingAsset, setPendingAsset] = useState<{ code: string; issuer: string } | null>(null)
 
   const trustlines: Trustline[] = useMemo(() => parseTrustlines(balances), [balances])
+  /** For each trustline, the XLM that comes back when it is removed: the empty lines of pools that use it go with it. */
+  const comesBack = useMemo(() => trustlines.map((line) => freedWith(emptyPoolLines(balances, line).length)), [balances, trustlines])
 
   const metadataTargets = useMemo(() => {
     const targets = new Map<string, { code: string; issuer: string }>()
@@ -225,7 +228,7 @@ export default function AssetsPage() {
 
   const submitChangeTrust = useCallback(
     async (code: string, issuer: string, remove: boolean) => {
-      setStatus({ kind: 'busy', message: remove ? `Removing trustline and reclaiming ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve…` : `Adding trustline and locking ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve…` })
+      setStatus({ kind: 'busy', message: remove ? 'Removing trustline and reclaiming its XLM reserve…' : `Adding trustline and locking ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve…` })
       try {
         await requirePasskey()
         const secret = getSignerSecret()
@@ -233,12 +236,14 @@ export default function AssetsPage() {
 
         const signer = Keypair.fromSecret(secret)
         const account = await server.loadAccount(signer.publicKey())
+        const poolLines = remove ? emptyPoolLines(account.balances as unknown as HorizonBalanceLike[], { code, issuer }) : []
         const tx = buildChangeTrustTx({
           account,
           networkPassphrase: network.networkPassphrase,
           code,
           issuer,
           remove,
+          poolLines,
         })
         tx.sign(signer)
         const hash = await submitClassic(server, tx)
@@ -246,7 +251,7 @@ export default function AssetsPage() {
         setStatus({
           kind: 'success',
           message: remove
-            ? `Removed trustline for ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve returned to your spendable balance! (Tx: ${hash.slice(0, 8)}…)`
+            ? `Removed trustline for ${code}. ${freedWith(poolLines.length)} XLM reserve returned to your spendable balance! (Tx: ${hash.slice(0, 8)}…)`
             : `Now trusting ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM locked as reserve. (Tx: ${hash.slice(0, 8)}…)`,
         })
         setPendingAsset(null)
@@ -525,7 +530,7 @@ export default function AssetsPage() {
           ) : trustlines.length === 0 ? (
             <p style={mutedTextStyle}>{unread ? 'Your trustlines could not be read.' : 'No trustlines yet. Add one below.'}</p>
           ) : (
-            trustlines.map((line) => {
+            trustlines.map((line, i) => {
               const price = prices[`${line.code}:${line.issuer}`]
               const usdVal = price != null ? Number(line.balance) * price : null
               const rowDisclosure = issuerDisclosures[line.issuer]
@@ -564,7 +569,7 @@ export default function AssetsPage() {
                         Balance: {line.balance} {usdVal != null ? `(~$${usdVal.toFixed(2)} USD)` : ''}
                       </p>
                       <p style={{ ...mutedTextStyle, color: 'var(--accent)', marginTop: '0.25rem' }}>
-                        Locked reserve: {TRUSTLINE_RESERVE_COST_XLM} XLM (returns to spendable balance upon removal)
+                        Locked reserve: {comesBack[i]} XLM (returns to spendable balance upon removal)
                       </p>
                       {refusalReason && (
                         <p style={{ fontSize: '0.75rem', color: '#e5484d', marginTop: '0.25rem' }}>
@@ -581,10 +586,10 @@ export default function AssetsPage() {
                   <button
                     onClick={() => void submitChangeTrust(line.code, line.issuer, true)}
                     disabled={busy || !canRemove}
-                    title={canRemove ? `Remove trustline and reclaim ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve` : refusalReason || 'Balance must be zero to remove'}
+                    title={canRemove ? `Remove trustline and reclaim ${comesBack[i]} XLM reserve` : refusalReason || 'Balance must be zero to remove'}
                     style={removeButtonStyle(busy || !canRemove)}
                   >
-                    {canRemove ? `Remove (reclaim ${TRUSTLINE_RESERVE_COST_XLM} XLM)` : 'Remove'}
+                    {canRemove ? `Remove (reclaim ${comesBack[i]} XLM)` : 'Remove'}
                   </button>
                 </div>
               )

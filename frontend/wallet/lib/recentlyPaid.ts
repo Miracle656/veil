@@ -12,11 +12,14 @@ import type { TxRecord } from '@/components/TxDetailSheet'
  * with a number in it (W…, M…), and not the address. Paid again, they would not know
  * who paid. So somebody is listed once Horizon has named them, number and all
  * (lib/walletHistory.ts).
+ *
+ * Where something came in the same transaction, it was a trade, with a contract mostly.
  */
 export function recentlyPaid(rows: readonly TxRecord[], most = 3): string[] {
   const byTransaction = new Map<string, string>()
+  const trades = new Set(rows.filter((row) => row.type === 'received').map((row) => row.hash ?? row.id))
   for (const row of rows) {
-    if (row.type === 'sent' && !row.id.startsWith('w-')) byTransaction.set(row.hash ?? row.id, row.counterparty)
+    if (row.type === 'sent' && !row.id.startsWith('w-') && !trades.has(row.hash ?? row.id)) byTransaction.set(row.hash ?? row.id, row.counterparty)
   }
   return [...new Set(byTransaction.values())].slice(0, most)
 }

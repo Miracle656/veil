@@ -142,7 +142,7 @@ it('leaves everything about the payment out, in the text and in the data', async
   };
   const records: TxRecord[] = [
     { ...payment, id: 'op-in', type: 'received' },
-    { ...payment, id: 'op-out', type: 'sent' },
+    { ...payment, id: 'op-out', type: 'sent', hash: 'cd'.repeat(32) },
   ];
 
   processNotificationSnapshot(records, new Set<string>());

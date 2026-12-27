@@ -35,6 +35,6 @@ it('reads a mainnet link of an M address wherever it is opened, and none of a W 
 
 // Send had these on testnet before mainnet had numbers of its own.
 it('keeps testnet’s own numbers as they were', () => {
-  const { bid, margin, mostFee, room, mostAtOnce, realMoney, ownerLooksMs, payerLooksMs } = DEPOSIT_NETWORKS.testnet
-  expect([bid({ sorobanInclusionFee: { p99: '9999999' } }), margin(10_000_000), mostFee, room, mostAtOnce, realMoney, ownerLooksMs, payerLooksMs]).toEqual([1_000_000, 0, null, freeForCall(), null, false, 6_000, 3_000])
+  const { bid, margin, room, mostAtOnce, realMoney, ownerLooksMs, payerLooksMs } = DEPOSIT_NETWORKS.testnet
+  expect([bid({ sorobanInclusionFee: { p99: '9999999' } }), margin(10_000_000), room, mostAtOnce, realMoney, ownerLooksMs, payerLooksMs]).toEqual([1_000_000, 0, freeForCall(), null, false, 6_000, 3_000])
 })

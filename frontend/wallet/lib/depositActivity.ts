@@ -55,7 +55,8 @@ const operationOfRow = (deposit: TxRecord): string | null => {
  * `rows` with `deposits` in them, newest first and each payment once. One
  * transaction can hold several payments, so a deposit takes the place of one
  * row and not of every row with its hash. Horizon's row for the same operation is
- * found by its id, whatever it says: it calls a path payment a swap.
+ * found by its id, whatever it says: one that the person paid with another coin is a swap.
+ * A contract call can have more than one row, "123" and "123.1", and its own sum tells which.
  *
  * This is done again and again on the same rows. So a deposit that is in them
  * keeps to the row it took the place of (`insteadOf`), and takes no other.
@@ -66,7 +67,8 @@ export function withDeposits(rows: readonly TxRecord[], deposits: readonly TxRec
   const gone = new Set<string>()
   const named = deposits.map((deposit) => {
     const operation = operationOfRow(deposit)
-    const same = others.find((row) => row.id === operation && (row.type !== 'sent' || deposit.toSelf))
+    const ofIt = others.filter((row) => row.id.split('.')[0] === operation && !gone.has(row.id) && (row.destAsset ?? row.asset) === deposit.asset && (row.type !== 'sent' || deposit.toSelf))
+    const same = ofIt.find((row) => samePayment(row, deposit)) ?? ofIt[0]
     if (same) gone.add(same.id)
     const took = tookBefore.get(deposit.id) ?? same?.id ?? others.find((row) => !gone.has(row.id) && samePayment(row, deposit))?.id
     if (took) gone.add(took)

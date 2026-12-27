@@ -153,6 +153,10 @@ export async function readBuyerState(walletAddress: string): Promise<BuyerState>
 /** Which of a user's two accounts does the buying. See `lib/ownAddresses.ts`. */
 export type Payer = 'wallet' | 'spending';
 
+/** Of the accounts that may buy, the first that is not short, or the first of all. For a Veil name as well. */
+export const firstToPay = <T>(accounts: T[], isShort: (account: T) => boolean): T | undefined =>
+  accounts.find((account) => !isShort(account)) ?? accounts[0];
+
 /** One account and what was read about it. */
 export type Candidate = { address: string; state: BuyerState };
 
@@ -168,10 +172,8 @@ export type Purchase = {
  * Pick the account that buys.
  *
  * The contract's gate is `balance(buyer) > 0` on the names registry, so the
- * buyer has to be the account the name is actually on. That is the smart
- * wallet for a name bought on the phone and the spending account for one
- * bought on the web by a phone-made wallet. Asking only the smart wallet told
- * a name-holder to go and get a name.
+ * buyer has to be the account the name is actually on. That is the account
+ * which paid for the name, and it can be either, so both are asked.
  *
  * Of the accounts that pass the gate, one that can also pay is preferred, and
  * the smart wallet when that does not separate them.
@@ -185,7 +187,7 @@ export function choosePurchase(wallet: Candidate, spending: Candidate | null): P
   if (wallet.state.hasName === true) named.push({ payer: 'wallet', account: wallet });
   if (spending?.state.hasName === true) named.push({ payer: 'spending', account: spending });
 
-  const pick = named.find((n) => !n.account.state.short) ?? named[0];
+  const pick = firstToPay(named, (n) => n.account.state.short);
   if (pick) return { payer: pick.payer, address: pick.account.address, state: pick.account.state };
 
   const nobodyHoldsOne =

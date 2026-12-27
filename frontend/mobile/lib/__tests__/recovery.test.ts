@@ -21,6 +21,7 @@ import {
   Sep30Error,
   attachRecoverySignatures,
   collectRecoverySignatures,
+  describeError,
   getRememberedRecoveryServers,
   isRecoveryUnlocked,
   isValidRecoveryAddress,
@@ -397,5 +398,15 @@ describe('simulationMessage', () => {
 
   it('passes anything else through', () => {
     expect(simulationMessage('some rpc failure')).toBe('Simulation failed: some rpc failure');
+  });
+});
+
+describe('describeError', () => {
+  it('has a sentence for what the network says of itself', () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(describeError(new Error(simulationMessage('HostError: Error(WasmVm, MissingValue)')))).toMatch(/^Stellar would not take this just now\./);
+    expect(describeError(new Error('Transaction failed on-chain: FAILED'))).toMatch(/^It did not go through\./);
+    expect(describeError(new Error(simulationMessage('HostError: Error(Contract, #15)')))).toMatch(/timelock/);
+    jest.restoreAllMocks();
   });
 });

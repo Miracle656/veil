@@ -255,7 +255,8 @@ describe('Airtime flow (#1141)', () => {
     expect(confirmText).toContain(`To ${SHOWN}`);
     // 0.3448276 is what leaves: never less is shown than is taken.
     expect(confirmText).toContain('You pay, about 0.35 USDC');
-    expect(confirmText).toContain('Network fee');
+    expect(confirmText).toContain('Network fee Usually less than 0.02 XLM');
+    expect(confirmText).toContain('The network fee is about 0.1 XLM more the first time you use this wallet');
 
     await pay(root);
 

@@ -32,7 +32,13 @@ jest.mock('../../../hooks/useReverseName', () => ({ useReverseName: () => ({ nam
 jest.mock('../../../lib/feePayerSource', () => ({ getFeePayerInfo: async () => null }));
 jest.mock('../../../lib/walletStore', () => ({ getWalletAddress: async () => null }));
 jest.mock('../../activity/useNames', () => ({ useNames: () => jest.requireActual('../../../lib/activityWords').NO_NAMES }));
-jest.mock('../Shares', () => ({ Shares: () => null }));
+const mockShares = jest.fn();
+jest.mock('../Shares', () => ({
+  Shares: (given: object) => {
+    mockShares(given);
+    return null;
+  },
+}));
 jest.mock('../tools', () => {
   const { Head, Screen, Words } = jest.requireActual('../../kit');
   const tool = (id: string, name: string, on: string, line: string) => ({ id, name, on, line, feature: id, screen: () => <Screen on={on} head={<Head title={name} />}><Words>{`Inside ${name}`}</Words></Screen> });
@@ -53,6 +59,7 @@ jest.mock('../useHome', () => ({ useHome: () => ({ refresh: mockRefresh, again: 
 const row = (id: string, more: object = {}) => ({ id, type: 'received', amount: '5', asset: 'XLM', counterparty: 'someone', timestamp: Date.now() / 1000, ...more });
 const READ = {
   address: 'C',
+  pooled: { S: 5n },
   total: { text: '9,985', unit: 'XLM' },
   assets: [
     { key: 'XLM', code: 'XLM', name: 'Stellar Lumens', about: '1 XLM is $0.12', sum: '9,985' },
@@ -96,6 +103,7 @@ describe('Basic', () => {
     const words = wordsOf(tree);
     for (const said of ['Test money, no value', '9,985', 'Stellar Lumens', '1 XLM is $0.12', 'USD Coin', '25.00', 'Assets', 'Activity']) expect(words).toContain(said);
     expect(words.filter((word) => word === '+5')).toHaveLength(3);
+    expect(mockShares).toHaveBeenLastCalledWith({ address: 'C', pooled: { S: 5n }, hidden: false });
     // One stop for TalkBack: the sum, and that it is worth nothing.
     expect(byLabel(tree, '9,985 XLM. Test money, no value')).toBeDefined();
     act(() => tree.unmount());

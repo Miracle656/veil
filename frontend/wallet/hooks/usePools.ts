@@ -3,26 +3,13 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useReads, type Read } from './useReads'
 import { getNetwork } from '@/lib/network'
 import { readPoolAccount, type PoolAccount } from '@/lib/pools/account'
-import { listPools, poolsIn, readPools, unsizedPools, verifiedPoolIds, type PoolsRead } from '@/lib/pools/list'
+import { keepHeld, readPools, verifiedPoolIds, worthAsking, type PoolsRead } from '@/lib/pools/list'
 import { within } from '@/lib/timeLimit'
 
 /** How often the pools on the screen and the spending account are read again while it is open. */
 const REFRESH_MS = 60_000
 /** How long the pools wait for the account: asked for together, they take the connections it needs. */
 const ACCOUNT_FIRST_MS = 2_000
-
-/**
- * The pools worth reading again: those on the list, those that did not answer,
- * and those left out for want of a price. The rest are small, or do not exist.
- */
-function worthAsking(read: PoolsRead): string[] {
-  const network = getNetwork().name
-  const pools = poolsIn(read.answers, network)
-  const listed = listPools(pools, read.prices, [], network).map(({ pool }) => pool.id)
-  const unsized = unsizedPools(pools, read.prices, [], network).map(({ id }) => id)
-  const unread = Object.entries(read.answers).flatMap(([id, { status }]) => (status === 'error' ? [id] : []))
-  return [...listed, ...unsized, ...unread]
-}
 
 /** What the account has, with the pools it turned out to be in that were not being read already. */
 interface Mine {
@@ -32,7 +19,7 @@ interface Mine {
   round: number
 }
 
-const together = (first: PoolsRead | undefined, over: PoolsRead | null): PoolsRead => ({
+const together = (first: PoolsRead | undefined, over: PoolsRead | null | undefined): PoolsRead => ({
   answers: { ...first?.answers, ...over?.answers },
   prices: { ...first?.prices, ...over?.prices },
 })
@@ -59,10 +46,13 @@ export function usePools({ owner, enabled, busy, round }: { owner: string | null
       const before = last.current
       // A pool the account is in is read whatever is in it.
       const held = Object.keys(before.mine?.account.shares ?? {})
-      const asked = [...(everything || !before.pools ? verifiedPoolIds(net.name) : worthAsking(before.pools)), ...held]
+      const asked = [...(everything || !before.pools ? verifiedPoolIds(net.name) : worthAsking(before.pools, net.name)), ...held]
       const asking = owner ? readPoolAccount(owner, net) : null
-      const first = asking && within(asking.catch(() => null), ACCOUNT_FIRST_MS)
-      void loadPools('pools', first ? first.then(() => readPools(asked, net)) : readPools(asked, net))
+      const readThem = async (): Promise<PoolsRead> => {
+        if (asking) await within(asking.catch(() => null), ACCOUNT_FIRST_MS)
+        return keepHeld(await readPools(asked, net), together(before.mine?.besides, before.pools), held)
+      }
+      void loadPools('pools', readThem())
       if (!asking) return
       const readMine = async (): Promise<Mine> => {
         const account = await asking

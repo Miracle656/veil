@@ -76,7 +76,7 @@ it('send: a memo is asked for where the account says so', async () => {
 it('send: a swap gives what the ledger says, and all of it can be sent', async () => {
   const [xlm, usdc] = swapping.swapCoins('testnet');
   const price = await swapping.readPrice({ account: me.publicKey(), from: xlm, to: usdc, pays: 100_000_000n });
-  said('Price', { gets: price.gets, least: price.least, costs: price.costs, unmeasured: price.unmeasured, veilFee: price.veilFee });
+  said('Price', { gets: price.gets, least: price.least, costs: price.costs, veilFee: price.veilFee });
   const ended = await swapping.swap(price, nothing);
   said('Swapped', ended);
   if (ended.is !== 'sent') throw new Error('not swapped');

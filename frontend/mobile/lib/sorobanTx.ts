@@ -4,10 +4,13 @@ import { Horizon, Transaction, TransactionBuilder, Keypair, rpc as SorobanRpc } 
 import './polyfills';
 import { assertRoundTrips, simulationErrorMessage } from './simulationError';
 import { inclusionFee } from './fees';
+import { checkFee } from '../shared/lib/fees';
 import { submitClassic as postClassic } from '../shared/lib/submitClassic';
+import { failedOnLedger } from '../shared/lib/txFailed';
 import { LOOK_LIMIT_MS, SEND_LIMIT_MS, SEQUENCE_USED_POLLS, UnconfirmedTransactionError, sequenceUsed, withTimeLimit } from '../shared/lib/txUnconfirmed';
 import { applyTxDeadline } from '../shared/lib/txValidity';
 
+type Check = (tx: Transaction) => void | Promise<void>;
 /** Told just before it is sent: from then on it may go through. Throws to stop it there. */
 type OnSending = (sent: { hash: string; until: number | null }) => void;
 
@@ -25,7 +28,7 @@ async function submitClassic(
   upstream: Transaction,
   signer: Keypair,
   horizonUrl: string,
-  check?: (tx: Transaction) => void,
+  check?: Check,
   onSending?: OnSending,
 ): Promise<string> {
   const server = new Horizon.Server(horizonUrl);
@@ -42,7 +45,7 @@ async function submitClassic(
   await applyTxDeadline(builder, server);
 
   const tx = builder.build();
-  check?.(tx);
+  await check?.(tx);
   tx.sign(signer);
   return postClassic(server, tx, (hash) => onSending?.({ hash, until: Number(tx.timeBounds!.maxTime) }));
 }
@@ -73,7 +76,7 @@ export async function signAndSubmitSorobanXdr(params: {
   horizonUrl: string;
   /** What this is, for error messages. Defaults to the first caller, a swap. */
   flow?: string;
-  check?: (tx: Transaction) => void;
+  check?: Check;
   onSending?: OnSending;
 }): Promise<string> {
   const flow = params.flow ?? 'Swap';
@@ -82,7 +85,7 @@ export async function signAndSubmitSorobanXdr(params: {
 
   const upstream = TransactionBuilder.fromXDR(params.xdr, params.networkPassphrase);
   if (!(upstream instanceof Transaction)) {
-    throw new Error('Fee-bump envelopes are not supported here.');
+    throw new Error('What came back cannot be used, so nothing was sent.');
   }
 
   // Soroswap does not always hand back a Soroban transaction. With SDEX among
@@ -134,9 +137,11 @@ export async function signAndSubmitSorobanXdr(params: {
       }),
     );
   }
+  // As it stands in what is signed below. The figure that the node names beside it is not signed.
+  checkFee(BigInt(built.fee) + sim.transactionData.build().resourceFee().toBigInt(), params.networkPassphrase);
 
   const assembled = SorobanRpc.assembleTransaction(built, sim).build();
-  params.check?.(assembled);
+  await params.check?.(assembled);
   assembled.sign(signer);
   const hash = assembled.hash().toString('hex');
   const until = Number(assembled.timeBounds!.maxTime);
@@ -159,7 +164,7 @@ export async function signAndSubmitSorobanXdr(params: {
     const result = await withTimeLimit(rpc.getTransaction(hash), LOOK_LIMIT_MS).catch(() => null);
     if (result && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
       if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Transaction failed: ${result.status}`);
+        throw failedOnLedger(result, result.status);
       }
       return hash;
     }

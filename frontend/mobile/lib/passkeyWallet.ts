@@ -286,6 +286,7 @@ export async function retryRecoveryBinding(): Promise<RecoveryRetry> {
         const isMoveRefusal = (r: string): r is MoveRefusal =>
           [
             'destination-reserve',
+            'too-little-for-fee',
             'pool-shares',
             'open-offers',
             'frozen-asset',

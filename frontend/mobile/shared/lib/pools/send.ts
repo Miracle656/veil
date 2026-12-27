@@ -20,7 +20,7 @@ import type { HorizonAccount } from '../yield/spending'
 import { loadAccountInTime, poolAccountOf, readPoolAccount, type PoolAccount } from './account'
 import { priceMoved, takeOutOutcome, type Pair } from './amounts'
 import { buildPutIn, buildTakeOut } from './build'
-import { closedToDeposits, putInProblem, takeOutProblem } from './checks'
+import { closedToDeposits, putInProblem, STILL_LOCKED, takeOutProblem, xlmForTakeOut } from './checks'
 import { pairName, poolsIn, readPools, type Pool, type Prices } from './list'
 import { refusal } from './refused'
 import { forgetSentPoolTx, keepSentPoolTx, sentPoolTx, type SentPoolTx } from './unconfirmed'
@@ -97,16 +97,23 @@ export async function putIntoPool(shown: Pool, most: Pair): Promise<string> {
   )
 }
 
-/** Takes `shares` out of the pool as it was `shown`, or all there are, and gives the transaction's hash. */
-export async function takeOutOfPool(shown: Pool, shares: bigint | 'all'): Promise<string> {
+/**
+ * Takes `shares` out of the pool as it was `shown`, or all there are, and gives the transaction's hash. `stillLocked` is a
+ * sentence for the end, when everything was taken out and the network keeps its lock for the pool all the same. Otherwise null.
+ */
+export async function takeOutOfPool(shown: Pool, shares: bigint | 'all'): Promise<{ hash: string; stillLocked: string | null }> {
   const net = getNetwork()
   const address = getFeePayerKeypair().publicKey()
   if (sentPoolTx(address, net.name)) throw new Error(WAITING)
   const { account, pool } = await lookAgain(shown, address, net)
   const taking = shares === 'all' ? (account.shares[pool.id] ?? 0n) : shares
-  stop(takeOutProblem(taking, takeOutOutcome(pool, taking), account, pool.id, BigInt(inclusionFee())))
+  const bid = BigInt(inclusionFee())
+  stop(takeOutProblem(taking, takeOutOutcome(pool, taking), account, pool.id, bid))
   await requirePasskey()
-  return signAndSend(net, { what: 'take-out', pool: pairName(shown) }, (source) =>
-    buildTakeOut({ source, networkPassphrase: net.networkPassphrase, bid: inclusionFee() }, shown, taking),
-  )
+  let closes = false
+  const hash = await signAndSend(net, { what: 'take-out', pool: pairName(shown) }, (source) => {
+    closes = xlmForTakeOut(taking, poolAccountOf(source as unknown as HorizonAccount), pool.id, bid).closes
+    return buildTakeOut({ source, networkPassphrase: net.networkPassphrase, bid: inclusionFee() }, shown, taking, closes)
+  })
+  return { hash, stillLocked: closes || taking !== account.shares[pool.id] ? null : STILL_LOCKED }
 }

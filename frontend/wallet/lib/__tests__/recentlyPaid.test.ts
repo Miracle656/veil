@@ -19,6 +19,12 @@ describe('recentlyPaid', () => {
     expect(recentlyPaid(rows)).toEqual(['Ada', 'Chi'])
   })
 
+  // Breaks: a pool or an exchange stands with the people who were paid, one tap away from the next payment.
+  it('leaves out whoever gave something for it in the same transaction', () => {
+    const rows = [row('received', 'a contract', 'a'), row('received', 'a contract', 'a'), row('sent', 'a contract', 'a'), row('sent', 'Ada', 'b')]
+    expect(recentlyPaid(rows)).toEqual(['Ada'])
+  })
+
   it('stops at three', () => {
     expect(recentlyPaid(['a', 'b', 'c', 'd'].map((who) => row('sent', who)))).toEqual(['a', 'b', 'c'])
   })

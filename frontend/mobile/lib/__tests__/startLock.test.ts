@@ -7,11 +7,13 @@ jest.mock('expo-local-authentication', () => ({
   SecurityLevel: { NONE: 0, SECRET: 1 },
   getEnrolledLevelAsync: jest.fn(),
   authenticateAsync: jest.fn(),
+  cancelAuthenticate: jest.fn(async () => undefined),
 }));
 jest.mock('../walletStore', () => ({}));
 
 const level = LocalAuthentication.getEnrolledLevelAsync as jest.Mock;
 const authenticate = LocalAuthentication.authenticateAsync as jest.Mock;
+const takeBack = LocalAuthentication.cancelAuthenticate as jest.Mock;
 const os = Platform.OS;
 
 beforeEach(() => {
@@ -43,6 +45,24 @@ it.each(['app_cancel', 'lockout', 'not_available', 'unknown'])(
     expect(await askPhoneLock()).toBe('failed');
   },
 );
+
+it('takes back a question that the phone still holds from before, and asks once more', async () => {
+  // Android drew the app anew while the first one was open: its answer never comes, and no other is let through.
+  authenticate.mockResolvedValueOnce({ success: false, error: 'app_cancel' }).mockResolvedValueOnce({ success: true });
+  expect(await askPhoneLock()).toBe('unlocked');
+  expect(takeBack).toHaveBeenCalledTimes(1);
+  expect(takeBack.mock.invocationCallOrder[0]).toBeGreaterThan(authenticate.mock.invocationCallOrder[0]);
+  expect(takeBack.mock.invocationCallOrder[0]).toBeLessThan(authenticate.mock.invocationCallOrder[1]);
+});
+
+it('asks no third time, and on an iPhone no second time', async () => {
+  authenticate.mockResolvedValue({ success: false, error: 'app_cancel' });
+  expect(await askPhoneLock()).toBe('failed');
+  expect(authenticate).toHaveBeenCalledTimes(2);
+  Platform.OS = 'ios';
+  expect(await askPhoneLock()).toBe('failed');
+  expect(authenticate).toHaveBeenCalledTimes(3);
+});
 
 it('does not ask a phone that has no lock', async () => {
   level.mockResolvedValue(0);

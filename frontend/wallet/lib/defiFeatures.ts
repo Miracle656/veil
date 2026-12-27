@@ -186,7 +186,7 @@ export const DEFI_FEATURES: DefiFeature[] = [
           'out whenever you like. Your passkey approves each time.',
         now:
           'The pools are part of Stellar itself. Veil shows the ones between tokens it has checked. The first time in a pool ' +
-          'locks a little XLM, which stays locked after you take the rest out.',
+          'locks 1 XLM, which comes back when you take everything out.',
         facts: ['Open on mainnet', 'Real money, and you can get back less', 'Only tokens Veil has checked'],
         elsewhere: 'Open on mainnet',
         label: 'Live',

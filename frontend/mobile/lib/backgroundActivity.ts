@@ -21,14 +21,12 @@ import { AppState, Platform } from 'react-native';
 
 import { movementKey } from './activityFeed';
 import { checkCashOuts } from './cashOutWatch';
-import { isDustRecord } from './dust';
 import { loadHorizonActivity } from './horizonActivity';
 import { hydrateNetwork } from './network';
-import { newsSince, noteHistory, walletOn } from './newPayments';
+import { newsIn, newsSince, noteHistory, walletOn } from './newPayments';
 import { fireTransferNotification } from './notifications';
 import { rememberNotifiedEvent } from './notifiedEvents';
 import { loadNotifiedMovements, notifiedMovements, saveNotifiedMovements } from './notifiedMovements';
-import { isVeilFee } from './platformFee';
 import { checkTopUps } from './topUpWatch';
 import { getWalletAddress } from './walletStore';
 
@@ -87,25 +85,13 @@ async function checkPayments(): Promise<number> {
   const records = await loadHorizonActivity(address);
   await noteHistory(of, records);
   const since = newsSince(of) ?? Infinity;
-  const seen = notifiedMovements();
   let posted = 0;
 
   // Oldest first, so the newest payment ends up on top of the shade.
-  for (const tx of [...records].reverse()) {
-    if (tx.timestamp <= since) continue;
-    const key = movementKey(tx);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (tx.type !== 'received' && tx.type !== 'sent') continue;
-    // The fee went with something the person is told about anyway.
-    if (isDustRecord(tx) || tx.pool || isVeilFee(tx)) continue;
-
-    rememberNotifiedEvent(tx.id, key);
+  for (const tx of newsIn([...records].reverse(), notifiedMovements(), since)) {
+    rememberNotifiedEvent(tx.id, movementKey(tx));
     try {
-      await fireTransferNotification({
-        type: tx.type,
-        eventId: tx.id,
-      });
+      await fireTransferNotification({ type: tx.type, eventId: tx.id });
       posted++;
     } catch {
       // This one is skipped; the others still go out and the set is still saved.

@@ -10,11 +10,11 @@
  * So the names are found in two steps.
  *
  *   1. Candidates. Every registration a Veil user makes is a transaction from
- *      their spending account: the web wallet registers AS that account, and
- *      the phone uses it as the source of the wallet's own call. Horizon keeps
- *      those operations with their arguments, so the names are read from the
- *      account's history. Names this phone has itself seen to be the user's
- *      are remembered too, which covers a history Horizon no longer has.
+ *      their spending account, which registers the name itself or is the
+ *      source of the wallet's own call. Horizon keeps those operations with
+ *      their arguments, so the names are read from the account's history.
+ *      Names this phone has itself seen to be the user's are remembered too,
+ *      which covers a history Horizon no longer has.
  *   2. Proof. A candidate is only a string somebody once registered. Each one
  *      is put to the registry, and it is shown only while it is active AND
  *      points at one of this user's two addresses.
@@ -255,9 +255,9 @@ async function askRegistry(
 ): Promise<Verdict> {
   const state = await deps.read(deps.registryId, 'state', [str(name)]);
   const code = typeof state === 'bigint' ? Number(state) : state;
-  // 0 Active, 1 Recovery, 2 Open.
-  if (code === 2) return 'not-mine';
-  if (code === 1) return 'lapsed';
+  // 0 Active, 1 Recovery, 2 Open. A node that is a ledger behind calls a name that was
+  // just bought open, so that is asked about again as well.
+  if (code === 1 || code === 2) return 'lapsed';
   if (code !== 0) return 'unreadable';
 
   const target = await deps.read(deps.registryId, 'resolve', [str(name)]);
@@ -265,7 +265,8 @@ async function askRegistry(
   if (typeof target !== 'string') return 'unreadable';
 
   const account = target === own.wallet ? 'wallet' : target === own.spending ? 'spending' : null;
-  if (!account) return 'not-mine';
+  // Somebody else's, unless it leads to the one of their addresses that could not be read.
+  if (!account) return own.wallet && own.spending ? 'not-mine' : 'unreadable';
 
   const expiry = await deps.read(deps.registryId, 'expires_at', [str(name)]);
   const expiresAt =

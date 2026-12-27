@@ -31,6 +31,9 @@ const Waiting = () => (
 
 type What = 'put' | 'out' | 'money';
 
+/** "2:05 PM". */
+const timeOf = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
 function List() {
   const opened = useOpened();
   const { currency, rate } = useCurrency();
@@ -183,9 +186,16 @@ function List() {
             {now.unread === 1 ? 'One more pool could not be read just now.' : `${now.unread} more pools could not be read just now.`}
           </Words>
         ) : null}
+        {pools.map(({ id, name, from }) =>
+          from ? (
+            <Words key={id} as="detail" muted live style={styles.unread}>
+              {`${name} could not be read just now. What is shown of it is from ${timeOf(from)}.`}
+            </Words>
+          ) : null,
+        )}
         {read.is === 'ready' && read.trouble ? (
           <Words as="detail" muted live style={styles.unread}>
-            {`This is from ${new Date(read.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}. ${read.trouble}`}
+            {`This is from ${timeOf(read.at)}. ${read.trouble}`}
           </Words>
         ) : null}
       </View>
@@ -231,7 +241,7 @@ function Mine({ pool, disabled, onPress }: { pool: PoolNow; disabled: boolean; o
         <View style={under ? null : styles.grow} accessible accessibilityLabel={`Yours: ${spokenPair(pool, amounts)}`} testID="mine">
           <Words as="label">{`Yours, ${pool.name}`}</Words>
           <Figure silent size={44}>
-            {bothWords(amounts)}
+            {bothWords(pool, amounts)}
           </Figure>
         </View>
         <SmallButton label="Take out" spoken={`Take out, ${pool.name}`} onPress={onPress} disabled={disabled} testID="take-out" />

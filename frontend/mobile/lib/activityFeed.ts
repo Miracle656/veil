@@ -37,6 +37,8 @@ export interface TxRecord {
   feeFor?: 'swap' | { to: string };
   /** The fee that went to Veil in the same transaction, in the feed's own rounding. */
   veilFee?: { amount: string; asset: string };
+  /** What Stellar's exchange kept of a swap. It is in `amount`, which is all that left. */
+  exchangeFee?: { amount: string; asset: string };
 }
 
 /**
@@ -276,6 +278,7 @@ async function fetchTransfers(
  * source blinked, not that history vanished. Replacing wholesale made the feed
  * visibly empty and refill every few polls; merging keeps the union, newest
  * first, with the incoming (fresher) version of a row winning on id collision.
+ * A transaction that a better source tells of takes the place of its first rows.
  *
  * Wiping still has to be possible, so the default stays replace: switching
  * wallets must not leave the previous wallet's rows on screen.
@@ -288,10 +291,8 @@ export function hydrateActivityFeed(records: TxRecord[], options?: { merge?: boo
   }
 
   const byMovement = new Map<string, TxRecord>();
-  for (const r of _records) byMovement.set(movementKey(r), r);
-  // Incoming wins on collision: it is the fresher read of the same movement,
-  // and may carry a richer version of it (a swap rather than a bare transfer).
-  for (const r of records) byMovement.set(movementKey(r), r);
+  // Incoming wins on collision: it is the fresher read of the same movement.
+  for (const r of bestTold([..._records, ...records])) byMovement.set(movementKey(r), r);
   _records = withVeilFees([...byMovement.values()].sort((a, b) => b.timestamp - a.timestamp));
   notify();
 }
@@ -317,15 +318,30 @@ export function movementKey(r: TxRecord): string {
   return `${r.hash}|${r.type}|${r.counterparty}|${r.amount}|${r.asset}`;
 }
 
+/** How much each source knows of a transaction, by the ids it gives: the indexer "w-1", the network's events "123-0", and Horizon most of all. */
+const knowsOf = ({ id }: TxRecord): number => (id.startsWith('w-') ? 0 : /^\d+-\d+$/.test(id) ? 1 : 2);
+
+/**
+ * Every transaction as one source tells it, the one that knows most of it. They
+ * do not cut it into the same rows, so their rows never stand side by side: what
+ * is one swap for Horizon is two transfers for the indexer.
+ */
+function bestTold(records: TxRecord[]): TxRecord[] {
+  const best = new Map<string, number>();
+  for (const r of records) if (r.hash) best.set(r.hash, Math.max(best.get(r.hash) ?? 0, knowsOf(r)));
+  return records.filter((r) => !r.hash || knowsOf(r) === best.get(r.hash));
+}
+
 /**
  * Append new records, deduplicating by movement and sorting newest-first.
  * Notifies all subscribers.
  */
 export function appendActivityFeed(newRecords: TxRecord[]): void {
+  const there = new Set(_records);
   const present = new Set(_records.map(movementKey));
-  const deduped = newRecords.filter((r) => !present.has(movementKey(r)));
-  if (deduped.length === 0) return;
-  _records = withVeilFees([..._records, ...deduped].sort((a, b) => b.timestamp - a.timestamp));
+  const rows = bestTold([..._records, ...newRecords.filter((r) => !present.has(movementKey(r)))]);
+  if (rows.every((r) => there.has(r))) return;
+  _records = withVeilFees(rows.sort((a, b) => b.timestamp - a.timestamp));
   notify();
 }
 
@@ -472,12 +488,7 @@ export function useInitActivityFeed(
 
     try {
       const records = await fetchTransfers(wraithUrl, address);
-      if (records.length > 0 && initiatedRef.current === address) {
-        // A transaction that is there already stays as it is: Horizon tells more of it. One
-        // that is new comes with all of its payments, also the fee beside what it was for.
-        const there = new Set(_records.flatMap(({ hash }) => (hash ? [hash] : [])));
-        hydrateActivityFeed(records.filter(({ hash }) => !hash || !there.has(hash)), { merge: true });
-      }
+      if (records.length > 0 && initiatedRef.current === address) hydrateActivityFeed(records, { merge: true });
       setError(null);
     } catch (err) {
       // An indexer that does not serve this network is not an error the user

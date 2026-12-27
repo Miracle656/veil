@@ -10,15 +10,15 @@ import { StrKey } from '@stellar/stellar-sdk'
 import type { TxRecord } from '../../components/TxDetailSheet'
 
 const mockLoadAccount = jest.fn()
+/** Told where to read on from, when it is not asked for the newest. */
 const mockOperations = jest.fn()
+const mockHorizon = () => ({
+  loadAccount: mockLoadAccount,
+  operations: () => ({ forAccount: () => ({ limit: () => ({ order: () => ({ call: mockOperations, cursor: (from: string) => ({ call: () => mockOperations(from) }) }) }) }) }),
+})
 jest.mock('@stellar/stellar-sdk', () => ({
   ...jest.requireActual('@stellar/stellar-sdk'),
-  Horizon: {
-    Server: jest.fn(() => ({
-      loadAccount: mockLoadAccount,
-      operations: () => ({ forAccount: () => ({ limit: () => ({ order: () => ({ call: mockOperations }) }) }) }),
-    })),
-  },
+  Horizon: { Server: jest.fn(() => mockHorizon()) },
 }))
 
 const mockContractXlm = jest.fn()
@@ -36,7 +36,9 @@ const mockPrices = jest.fn()
 jest.mock('../fetchPrice', () => ({ fetchPrices: (...args: unknown[]) => mockPrices(...args) }))
 
 jest.mock('../wraithBase', () => ({ wraithReady: async () => {}, wraithBase: () => 'https://indexer.test' }))
-jest.mock('@veil/events', () => ({ createActivityFeed: () => ({ start: () => {}, stop: () => {} }) }))
+/** Tells the page of a payment, as the live stream does. */
+let mockStream: (event: object) => void = () => {}
+jest.mock('@veil/events', () => ({ createActivityFeed: ({ onEvent }: { onEvent: typeof mockStream }) => ((mockStream = onEvent), { start: () => {}, stop: () => {} }) }))
 
 import { activityRows, hydrateActivityFeed } from '../activityFeed'
 import { depositAssets, makeDepositAddress, renameDepositAddress, takeOffDepositAddress } from '../depositAddresses'
@@ -56,6 +58,7 @@ import { getNativeAssetContractId, getUsdcIssuer } from '../network'
 import { BLEND_FIXED_V2, BLEND_FIXED_V21 } from '../yield/mainnet'
 import { BLEND_LENDING_POOLS_TESTNET, BLEND_TEST_USDC } from '../yield/testnet'
 import { closedAt, paymentEvent, rpcAnswer, type Payment, type PaymentEvent } from './fixtures/depositEvents'
+import { CALLS, contractCall, payment as paid, swapWithTenth, XLM } from './fixtures/exchange'
 
 const xlm = { code: 'XLM', issuer: null }
 const holding = (balance: string) => ({
@@ -85,10 +88,7 @@ function openWallet(): string {
 beforeEach(() => {
   jest.resetAllMocks()
   const sdk = jest.requireMock('@stellar/stellar-sdk')
-  sdk.Horizon.Server.mockImplementation(() => ({
-    loadAccount: mockLoadAccount,
-    operations: () => ({ forAccount: () => ({ limit: () => ({ order: () => ({ call: mockOperations }) }) }) }),
-  }))
+  sdk.Horizon.Server.mockImplementation(mockHorizon)
   mockContractXlm.mockResolvedValue(1)
   mockContractAssets.mockResolvedValue([])
   mockLoadAccount.mockResolvedValue(holding('5.0000000'))
@@ -232,6 +232,101 @@ describe('history', () => {
     expect(homeOf(wallet).activity?.map((row) => row.id)).toEqual(['op-1'])
   })
 
+  describe('a swap with a fee beside it', () => {
+    const people = { me: 'spending-1', exchange: 'the exchange', friend: 'a friend', other: 'an offer', issuer: 'an issuer' }
+    const told = swapWithTenth(people)
+    const [swap, fee] = told.operations
+    const inOne = [{ id: swap.id, type: 'swapped', amount: '152277.8529544', exchangeFee: { amount: '152.2778529', asset: 'XLM' } }]
+    const row = (id: string, more: Partial<TxRecord>): TxRecord => ({ id, type: 'sent', amount: '1.0000000', asset: 'XLM', counterparty: 'an offer', timestamp: Date.parse(told.at) / 1000, hash: told.hash, ...more })
+    /** Horizon answers, and the indexer does not. */
+    const answer = (records: object[]) => {
+      mockOperations.mockResolvedValue({ records })
+      global.fetch = jest.fn().mockRejectedValue(new Error('network'))
+    }
+
+    // Breaks: the fee that an earlier visit or the live feed has put on the list stays there as money sent to a stranger.
+    it.each([
+      ['two rows of the same operations', [row(fee.id, { amount: '152.2778529', counterparty: 'the exchange' }), row(swap.id, { type: 'swapped', amount: '152125.5751015' })]],
+      ['the indexer’s row for each offer', [row('w-1', { amount: '0.8807941' }), row('w-2', { amount: '45.1372290' })]],
+    ])('is one row once Horizon has told of it, whatever was there before: %s', async (_, before) => {
+      const wallet = openWallet()
+      updateHome(wallet, { activity: before })
+      hydrateActivityFeed([row('live', { hash: 'another', timestamp: Date.now() }), ...before])
+      answer([fee, swap])
+      await refreshActivity(wallet, 'spending-1')
+      expect(homeOf(wallet).activity).toMatchObject([{ id: 'live' }, ...inOne])
+    })
+
+    // Breaks: the last row of a long history is a fee without its swap.
+    it('is left out when the answer ends in the middle of it', async () => {
+      const wallet = openWallet()
+      const others = Array.from({ length: 99 }, (_, i) => ({ ...payment, id: `op-${i}`, transaction_hash: `hash-${i}` }))
+      answer([...others, fee])
+      await refreshActivity(wallet, 'spending-1')
+      expect(activityRows()).toHaveLength(99)
+      expect(activityRows().map(({ id }) => id)).not.toContain(fee.id)
+    })
+
+    // Breaks: while Horizon gives no answer, a swap is told with less than what left, and the fee nowhere.
+    it('is told with all that it took by the stream, for as long as Horizon does not answer', async () => {
+      const wallet = openWallet()
+      answer([])
+      await refreshActivity(wallet, 'spending-1')
+      const at = { timestamp: Date.parse(told.at) / 1000, hash: told.hash }
+      mockStream({ ...at, id: '1', type: 'path_payment', amount: '12.2057378', asset: 'USDC', destAmount: '107.1010101', destAsset: 'XLM', counterparty: 'an offer' })
+      mockStream({ ...at, id: '2', type: 'payment_sent', amount: '0.0305908', asset: 'USDC', counterparty: 'the exchange' })
+      const whole = [{ id: '1', type: 'swapped', amount: '12.2363286', exchangeFee: { amount: '0.0305908', asset: 'USDC' } }]
+      mockOperations.mockRejectedValue(new Error('too many requests'))
+      await refreshActivity(wallet, 'spending-1')
+      expect(activityRows()).toMatchObject(whole)
+      expect(homeOf(wallet).activity).toMatchObject(whole)
+    })
+
+    it('is no reason to leave out an answer that is one transaction', async () => {
+      const wallet = openWallet()
+      answer(Array.from({ length: 100 }, (_, i) => ({ ...payment, ...paid('spending-1', `friend ${i}`, XLM, 1n), id: `op-${i}` })))
+      await refreshActivity(wallet, 'spending-1')
+      expect(activityRows()).toHaveLength(100)
+    })
+  })
+
+  // Breaks: money that has just come in goes from the list again, until Horizon has its ledger too.
+  it('keeps what the stream told after the last that Horizon had yet', async () => {
+    const wallet = openWallet()
+    // An operation that is no payment, and is as good as any to know how far Horizon was.
+    const last = { ...payment, id: 'op-2', type: 'change_trust', transaction_hash: 'hash-2', created_at: '2026-12-17T10:01:00Z' }
+    mockOperations.mockResolvedValue({ records: [last, payment] })
+    await refreshActivity(wallet, 'spending-1')
+    const at = Date.parse(last.created_at) / 1000
+    const told = (id: string, timestamp: number) => mockStream({ id, type: 'payment_received', amount: '7.0000000', asset: 'XLM', counterparty: 'someone', timestamp, hash: `hash-of-${id}` })
+    told('op-3', at)
+    told('op-4', at + 5)
+    await refreshActivity(wallet, 'spending-1')
+    // Horizon had op-3's ledger, and has no payment there.
+    expect(homeOf(wallet).activity?.map(({ id }) => id)).toEqual(['op-4', 'op-1'])
+  })
+
+  // Breaks: somebody whose newest hundred operations moved no money is told that nothing has happened yet.
+  it('reads on when the newest operations have nothing to tell', async () => {
+    const wallet = openWallet()
+    const quiet = Array.from({ length: 100 }, (_, i) => ({ ...payment, id: `op-${200 - i}`, type: 'manage_data', transaction_hash: `hash-${200 - i}` }))
+    // The answer can end inside the last transaction, so that one is read again, from the one before it.
+    const cut = { ...payment, id: 'op-101', transaction_hash: 'hash-101' }
+    mockOperations.mockImplementation(async (from?: string) => ({ records: from ? [cut, payment] : [...quiet.slice(0, 99), cut] }))
+    await refreshActivity(wallet, 'spending-1')
+    expect(activityRows().map(({ id }) => id)).toEqual(['op-101', 'op-1'])
+    expect(mockOperations.mock.calls).toEqual([[], ['op-102']])
+  })
+
+  it('has no history to tell of when it could not read on', async () => {
+    const wallet = openWallet()
+    mockOperations.mockResolvedValueOnce({ records: Array.from({ length: 100 }, (_, i) => ({ ...payment, id: `op-${i}`, type: 'manage_data', transaction_hash: `hash-${i}` })) })
+    mockOperations.mockRejectedValue(new Error('network'))
+    global.fetch = jest.fn().mockRejectedValue(new Error('network'))
+    await refreshActivity(wallet, 'spending-1')
+    expect(homeOf(wallet).activity).toBeNull()
+  })
+
   it('asks the indexer about this network, whatever its own default is', async () => {
     await refreshActivity(openWallet(), 'spending-1')
     const asked = (global.fetch as jest.Mock).mock.calls.map(([url]) => url)
@@ -335,12 +430,28 @@ describe('what came in to deposit addresses', () => {
     let rows = withDeposits([row('w-1'), row('w-2')], [deposit])
     for (let i = 0; i < 3; i++) rows = withDeposits(rows, [deposit])
     expect(ids(rows)).toEqual([deposit.id, 'w-2'])
-    // And as Horizon does, which calls a path payment a swap.
+    // And as Horizon does of one that the person paid with another coin: a swap.
     rows = withDeposits([row(String(place), { type: 'swapped' }), row(String(place + 1n))], [deposit])
     for (let i = 0; i < 3; i++) rows = withDeposits(rows, [deposit])
     expect(ids(rows)).toEqual([String(place + 1n), deposit.id].sort())
     // The row it took the place of is told of again: it stays away.
     expect(ids(withDeposits([...rows, row(String(place), { type: 'swapped' })], [deposit]))).toEqual([String(place + 1n), deposit.id].sort())
+  })
+
+  // Breaks: of two sums that one contract call brought, one is on the list twice and the other is gone from it.
+  it('takes the place of its own sum when one contract call brought more than that', () => {
+    const row = (id: string, amount: string, more: object = {}) => ({ id, type: 'received' as const, amount, asset: 'USDC', counterparty: PAYER, timestamp: 9, hash: HASH, ...more })
+    const call = String((BigInt(90) << 32n) + 4097n)
+    const deposit = (part: number, amount: string) => row(`d-${call.padStart(19, '0')}-000000000${part}`, amount, { deposit: 'Kemi' })
+    const ids = (deposits: TxRecord[]) =>
+      withDeposits([row(`${call}.2`, '2.0000000'), row(`${call}.1`, '5.0000000', { asset: 'AQUA' }), row(call, '5.0000000')], deposits).map(({ id }) => id).sort()
+    const [five, two] = [deposit(1, '5'), deposit(3, '2')]
+    // The other one was paid to the wallet itself, which is no address with a name.
+    expect(ids([two])).toEqual([call, `${call}.1`, two.id])
+    expect(ids([five])).toEqual([`${call}.1`, `${call}.2`, five.id])
+    expect(ids([five, two])).toEqual([`${call}.1`, five.id, two.id])
+    // Two parts of one sum are told as they came in.
+    expect(ids([deposit(1, '3'), deposit(2, '2')])).toEqual([`${call}.1`, `d-${call.padStart(19, '0')}-0000000001`, `d-${call.padStart(19, '0')}-0000000002`])
   })
 
   // Paid from the spending account to an address on it. The live feed calls that sent, and the history leaves it out.
@@ -353,13 +464,15 @@ describe('what came in to deposit addresses', () => {
   })
 
   // Breaks: the agent greets somebody with money they received from themselves.
-  it('is not told to the agent when it came from the person’s own account', async () => {
+  it('is not told to the agent when it came from the person’s own account, or for something that they gave', async () => {
     const kept = new Map<string, string>()
     const store = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) }
     const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
     Object.defineProperty(globalThis, 'localStorage', { value: store, configurable: true })
     try {
       const { wallet, sources } = shop()
+      const people = { me: 'spending-1', exchange: 'an exchange', friend: 'a friend', other: 'a contract', issuer: 'an issuer' }
+      mockOperations.mockResolvedValue({ records: contractCall('spending-1', CALLS.givesTwoForOne(people)).operations })
       sources.transfers = [{ ...seenByIndexer(1, '10000000'), fromAddress: 'spending-1' }]
       await refreshActivity(wallet, 'spending-1')
       expect(kept.get('veil_agent_notification')).toBeUndefined()

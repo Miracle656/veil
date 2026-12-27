@@ -118,7 +118,7 @@ function PutIn({
 
   if (it.closed) return <Words style={styles.closed}>{it.closed}</Words>;
   if (sent && given) {
-    return <Done sum={bothWords(given.outcome)} spoken={spokenPair(it, given.outcome)} words={`${spokenPair(it, given.outcome)}. It earns a share of each swap’s fee from now on, and you can take it out at any time.`} link={sent.link} onClose={onClose} />;
+    return <Done sum={bothWords(it, given.outcome)} spoken={spokenPair(it, given.outcome)} words={`About ${spokenPair(it, given.outcome)}. It earns a share of each swap’s fee from now on, and you can take it out at any time.`} link={sent.link} onClose={onClose} />;
   }
 
   const said = typed ? quotePutIn({ now: it, pools, side, typed }) : null;
@@ -174,7 +174,7 @@ function PutIn({
       {said?.ok ? (
         <Words as="small" muted testID="put-cost">
           {`The network fee is up to ${formatUnits(said.quote.xlm.fee)} XLM.${
-            said.quote.xlm.locks > 0n ? ` The first time in a pool locks ${formatUnits(said.quote.xlm.locks)} XLM. It stays yours, and it stays locked after you take the rest out.` : ''
+            said.quote.xlm.locks > 0n ? ` The first time in a pool locks ${formatUnits(said.quote.xlm.locks)} XLM. It stays yours, and it comes back when you take everything out.` : ''
           }`}
         </Words>
       ) : null}
@@ -230,7 +230,7 @@ function Side({ code, name, has: free, amount, chosen, onPress, testID }: { code
 const PARTS = ['25%', '50%', '75%', 'All'] as const;
 
 /** What a part of the share gives back. It works on both networks. */
-export function TakeOutSheet({ now, pools, doing, onPress, onClose }: Common & { now: PoolNow | null; onPress: (quote: TakeOutQuote) => void }) {
+export function TakeOutSheet({ now, pools, doing, onPress, onClose }: Omit<Common, 'doing'> & { now: PoolNow | null; doing: Doing<string | null> | null; onPress: (quote: TakeOutQuote) => void }) {
   const [last, setLast] = useState(now);
   if (now && now !== last) setLast(now);
   const it = now ?? last;
@@ -242,13 +242,13 @@ export function TakeOutSheet({ now, pools, doing, onPress, onClose }: Common & {
   return (
     <Sheet visible={!!now} onClose={onClose} held={isUnderWay(doing)} title={sent ? 'It is back' : 'Take out'} on="teal" testID="take-sheet">
       {!it || !said ? null : sent && given ? (
-        <Done sum={bothWords(given.back)} spoken={spokenPair(it, given.back)} words={`About ${spokenPair(it, given.back)}. It is in your spending account, ready to use.`} link={sent.link} onClose={onClose} />
+        <Done sum={bothWords(it, given.back)} spoken={spokenPair(it, given.back)} words={`About ${spokenPair(it, given.back)}. It is in your spending account, ready to use.${sent.value ? ` ${sent.value}` : ''}`} link={sent.link} onClose={onClose} />
       ) : (
         <View style={styles.put}>
           {said.ok ? (
             <>
               <Figure size={small ? 72 : 96} label={spokenPair(it, said.quote.back)} live>
-                {bothWords(said.quote.back)}
+                {bothWords(it, said.quote.back)}
               </Figure>
               <Pill fill options={PARTS} value={part} onChange={(next) => !isUnderWay(doing) && setPart(next)} label="How much of it" testID="part" />
               <View>
@@ -256,7 +256,9 @@ export function TakeOutSheet({ now, pools, doing, onPress, onClose }: Common & {
                 <Line name="It goes to" value="Your spending account" />
               </View>
               <Words as="small" muted>
-                You get at least 99.5% of these amounts. If the price moves more than that first, nothing is taken out.
+                {`You get at least 99.5% of these amounts. If the price moves more than that first, nothing is taken out. The network fee is up to ${formatUnits(said.quote.xlm.fee)} XLM.${
+                  said.quote.xlm.lock ? ` ${said.quote.xlm.lock}` : ''
+                }`}
               </Words>
             </>
           ) : null}

@@ -96,3 +96,16 @@ it('hands over one call, from the spending account, signed with its key', async 
   // No auth entries of its own: the source account's signature is the auth.
   expect(op.auth ?? []).toHaveLength(0);
 });
+
+it('tells what it is just before it is sent, as a payment does', async () => {
+  secretOnDevice.mockResolvedValue(spending.secret());
+  const onSending = jest.fn();
+  submit.mockImplementation(async (sent) => {
+    sent.onSending?.({ hash: 'hash', until: 9 });
+    return 'hash';
+  });
+
+  await invokeAsSpendingAccount(spending.publicKey(), CONTRACT, 'buy', args, 'Veil-ian purchase', onSending);
+
+  expect(onSending).toHaveBeenCalledWith({ hash: 'hash', until: 9 });
+});

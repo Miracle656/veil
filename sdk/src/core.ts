@@ -53,6 +53,7 @@ import {
     deriveCounterfactualAddress as _deriveCounterfactualAddress,
     type CounterfactualAddress,
 } from './counterfactual';
+import { inclusionFee } from './fees';
 import { createSep43Wallet, type Sep43Wallet } from './sep43';
 import { signMessage } from './signMessage';
 import { buildWebAuthnSignatureVector } from './signatureVector';
@@ -674,14 +675,22 @@ async function waitForTransaction(
     throw new Error(`Transaction ${hash} not confirmed after ${POLL_MAX_ATTEMPTS} attempts`);
 }
 
-/** What a node's refusal of a sent transaction becomes. */
+/**
+ * The factory's refusal to make a wallet twice: AlreadyDeployed, in
+ * contracts/factory/src/lib.rs. Only the error itself counts, not one named in
+ * the event log after it.
+ */
+const ALREADY_THERE = /HostError: Error\(Contract, #3\)/;
+
+/** What a node's refusal of a sent transaction becomes: all of it, and its reason by name. */
 function rejected(
     sent: SorobanRpc.Api.SendTransactionResponse,
     tx: Transaction | FeeBumpTransaction,
 ): Error {
+    const { errorResult } = sent;
     return new Error(
         tooDearMessage(sent, tx) ??
-            `Transaction rejected: ${sent.errorResult?.toXDR('base64') ?? 'unknown error'}`
+            `Transaction rejected: ${errorResult ? `${errorResult.toXDR('base64')} (${errorResult.result().switch().name})` : 'unknown error'}`
     );
 }
 
@@ -1119,10 +1128,9 @@ export class InvisibleWalletCore {
             const originBytes = new TextEncoder().encode(resolvedOrigin);
 
             const txBuilder = new TransactionBuilder(sourceAccount, {
-                // Mainnet surge-prices Soroban inclusion; the minimum bid gets the
-                // deploy stuck until it expires. Overbidding is safe — the ledger
-                // charges the effective rate, not the bid.
-                fee: networkPassphrase === Networks.PUBLIC ? '1000000' : BASE_FEE,
+                // The same offer as for everything else: an account must have all of
+                // it free, though the ledger takes what the others in it pay.
+                fee: inclusionFee(networkPassphrase === Networks.PUBLIC ? 'mainnet' : 'testnet'),
                 networkPassphrase,
             });
 
@@ -1199,7 +1207,7 @@ export class InvisibleWalletCore {
             } else {
                 try { message = JSON.stringify(err); } catch { message = String(err); }
             }
-            if (message.toLowerCase().includes('alreadydeployed') || message.toLowerCase().includes('already_deployed')) {
+            if (ALREADY_THERE.test(message)) {
                 this.setAddress(walletAddress!);
                 this.setIsDeployed(true);
                 await store.setItem('invisible_wallet_address', walletAddress!);

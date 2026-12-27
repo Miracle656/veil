@@ -244,8 +244,8 @@ const pools = (): TourStop[] => [
     ground: 'teal',
     title: 'Getting it back',
     text:
-      'Once you choose a pool, Put in and Take out are here. Take out gives you your share of both tokens, back in your spending ' +
-      'account. How much of each you get changes with the price.',
+      'Once you choose a pool, Put in and Take out are here. Take out gives your share of both tokens back to your spending ' +
+      'account. How much of each changes with the price. Take out everything, and the pool’s 1 XLM comes back too.',
   },
 ]
 

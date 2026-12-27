@@ -34,6 +34,7 @@ import { horizonErrorMessage } from './horizonError';
 import { buildStellarMemo, validateMemo } from './sep7';
 import { validateMemoText, MAX_MEMO_TEXT_BYTES, MEMO_EXCEEDS_LIMIT_MESSAGE } from './memo';
 import { assertFeePayerCanCoverFee } from './feePayerCheck';
+import { checkFee } from '../shared/lib/fees';
 import { submitClassic } from '../shared/lib/submitClassic';
 import { LOOK_LIMIT_MS, SEND_LIMIT_MS, SEQUENCE_USED_POLLS, UnconfirmedTransactionError, sequenceUsed, withTimeLimit } from '../shared/lib/txUnconfirmed';
 import { applyTxDeadline } from '../shared/lib/txValidity';
@@ -314,6 +315,7 @@ export async function sendPayment(
     throw new Error(`Simulation failed: ${sim.error}`);
   }
   const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+  checkFee(assembled.fee, net().networkPassphrase);
   signer.sign(assembled);
 
   return { hash: await submitSoroban(server, assembled, onSending) };

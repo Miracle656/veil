@@ -10,7 +10,7 @@
 
 import { Keypair, StrKey, scValToNative, type xdr } from '@stellar/stellar-sdk';
 
-import { invokeAsSpendingAccount, simulateRead } from '../contractInvoke';
+import { invokeAsSpendingAccount, simulateRead, tryCall } from '../contractInvoke';
 import { nameState } from '../names';
 import {
   type BuyerState,
@@ -25,6 +25,7 @@ import { fetchOwnedVeilIans } from '../veilIansOwned';
 
 jest.mock('../contractInvoke', () => ({
   simulateRead: jest.fn(),
+  tryCall: jest.fn(),
   invokeAsWallet: jest.fn(),
   invokeAsSpendingAccount: jest.fn(),
 }));
@@ -32,6 +33,7 @@ jest.mock('../network', () => ({ getNetwork: () => ({ name: 'mainnet' }) }));
 
 const read = simulateRead as jest.MockedFunction<typeof simulateRead>;
 const invoke = invokeAsSpendingAccount as jest.MockedFunction<typeof invokeAsSpendingAccount>;
+const tried = tryCall as jest.MockedFunction<typeof tryCall>;
 
 // Generated per run: nothing here is a real account.
 const WALLET = StrKey.encodeContract(Buffer.alloc(32, 7));
@@ -82,6 +84,7 @@ function chain(holdings: {
 beforeEach(() => {
   read.mockReset();
   invoke.mockReset();
+  tried.mockReset();
 });
 
 describe('choosePurchase', () => {
@@ -244,5 +247,34 @@ describe('nameState', () => {
     chain({ resolves: { jack: WALLET } });
 
     expect(await nameState('jack', WALLET)).toBe('yours');
+  });
+
+  // Whoever tries it here has no USDC, which is asked for after the name itself is looked at.
+  const refused = (number: number) => ({ refused: `HostError: Error(Contract, #${number})\n\nEvent log (newest first):` });
+
+  it('calls a name free when only the money of whoever tries it is missing', async () => {
+    chain({});
+    tried.mockResolvedValue(refused(13));
+
+    expect(await nameState('kestrel', [WALLET, SPENDING])).toBe('available');
+    const [who, contractId, method, args] = tried.mock.calls[0];
+    expect([contractId, method]).toEqual([namesContractId(), 'register']);
+    expect([arg(args), arg(args, 1), arg(args, 2)]).toEqual([who, 'kestrel', 1]);
+    // It says nothing about this person, so it is not tried as one of theirs.
+    expect([WALLET, SPENDING]).not.toContain(who);
+  });
+
+  it('says of one that Veil keeps back that it is, though nobody holds it', async () => {
+    chain({});
+    tried.mockResolvedValue(refused(7));
+
+    expect(await nameState('support', [WALLET, SPENDING])).toBe('reserved');
+  });
+
+  it('calls no name free when nobody said whether it can be taken', async () => {
+    chain({});
+    tried.mockRejectedValue(new Error('No answer in time.'));
+
+    expect(await nameState('kestrel', [WALLET, SPENDING])).toBe('unknown');
   });
 });

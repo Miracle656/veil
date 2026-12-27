@@ -53,7 +53,7 @@ afterEach(() => act(() => drawn.splice(0).forEach((tree) => tree.unmount())));
 
 it.each([undefined, SMALL])('says how much there is in all, where it is, and what Stellar keeps', async (phone) => {
   const tree = await open(phone);
-  expect(wordsOf(tree)).toEqual(expect.arrayContaining(['XLM', '40', 'Test money. 1 XLM is $0.12', '30 XLM', '10 XLM', '1.5 XLM', 'Nothing has come or gone in XLM yet.']));
+  expect(wordsOf(tree)).toEqual(expect.arrayContaining(['XLM', '40', 'Test money. 1 XLM is $0.12', '30 XLM', '10 XLM', '1.5 XLM', 'Stellar holds 1 XLM to keep an account open, 0.5 more for each other coin it holds, and 1 more for each pool you are in. It is yours, and it cannot be sent.', 'Nothing has come or gone in XLM yet.']));
   press(tree, 'token-send');
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/send', params: { asset: 'XLM' } });
 });

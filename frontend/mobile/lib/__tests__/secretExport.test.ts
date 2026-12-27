@@ -18,6 +18,7 @@
 
 import { Keypair, StrKey } from '@stellar/stellar-sdk';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 
 const mockStore = new Map<string, string>();
 
@@ -229,6 +230,17 @@ describe('requireDeviceUnlock', () => {
         authenticate: auth({ success: false, error: 'BiometryNotMatch' }),
       }),
     ).resolves.toBe('failed');
+  });
+
+  it('takes back a question that the phone still holds from before, and asks once more', async () => {
+    const os = Platform.OS;
+    Platform.OS = 'android';
+    const fake = { ...auth(), cancelAuthenticate: jest.fn(async () => undefined) };
+    prompts(fake).mockResolvedValueOnce({ success: false, error: 'app_cancel' });
+    await expect(requireDeviceUnlock({ promptMessage: 'x', authenticate: fake })).resolves.toBe('unlocked');
+    expect(fake.cancelAuthenticate).toHaveBeenCalledTimes(1);
+    expect(prompts(fake)).toHaveBeenCalledTimes(2);
+    Platform.OS = os;
   });
 
   it('refuses to reveal behind a lock with nothing on the other side', async () => {
