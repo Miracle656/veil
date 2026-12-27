@@ -109,6 +109,18 @@ const nextConfig = {
       ...(config.resolve.extensionAlias || {}),
       ".js": [".ts", ".tsx", ".js"],
     };
+    config.resolve.alias = {
+      ...(config.resolve.alias || {}),
+      "@veil/backstop-disclosure": path.resolve(
+        __dirname,
+        "../mobile/components/BackstopDisclosure"
+      ),
+      "react-native$": false,
+      "expo-secure-store$": false,
+      "@react-native-async-storage/async-storage$": false,
+      [path.resolve(__dirname, "../mobile/hooks/useTheme")]: false,
+      [path.resolve(__dirname, "../mobile/theme/typography")]: false,
+    };
     return config;
   },
 };
