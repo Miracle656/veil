@@ -142,3 +142,7 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    ignore:
+      # Version 2 of the action needs version 3 of the Changesets CLI. Both move together.
+      - dependency-name: "changesets/action"
+        update-types: ["version-update:semver-major"]
