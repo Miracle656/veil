@@ -18,6 +18,8 @@ import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { peekUnlockReturn, takeUnlockReturn } from '@/lib/unlockReturn'
 import { money } from '@/components/deposit/words'
 import { readHandOver, toPay } from '@/lib/depositToPay'
+// TODO(#1003): remove platform limitation warning when multi-origin wallets are live
+import { SIGN_IN_LIMITATION_MESSAGE } from '@/lib/platformLimitation'
 
 /**
  * The wallet address for a stored passkey public key, or null: the active network's, unless another is asked for.
@@ -280,6 +282,9 @@ export default function LockPage() {
             first one for anyone returning with a wallet, so it does not claim
             either reason. */}
         <p className="veil-lead">{whichWallet(here)}{back}</p>
+        <p id="platform-limitation-notice" role="note" className="veil-note">
+          {SIGN_IN_LIMITATION_MESSAGE}
+        </p>
         <button type="button" onClick={handleUnlock} disabled={busy} className="veil-btn">
           {busy ? (makes ? 'Making it…' : 'Verifying…') : makes ? 'Make it with my passkey' : 'Unlock with passkey'}
         </button>

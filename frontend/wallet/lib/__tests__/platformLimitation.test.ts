@@ -11,6 +11,7 @@ import {
   WALLET_CREATION_LIMITATION_MESSAGE,
   FIRST_SPEND_LIMITATION_MESSAGE,
   WALLET_SETUP_LIMITATION_MESSAGE,
+  SIGN_IN_LIMITATION_MESSAGE,
   WRONG_PLATFORM_ERROR_MESSAGE,
   isNativeOrigin,
   isWebOrigin,
@@ -37,6 +38,7 @@ describe('platformLimitation (web)', () => {
         WALLET_CREATION_LIMITATION_MESSAGE,
         FIRST_SPEND_LIMITATION_MESSAGE,
         WALLET_SETUP_LIMITATION_MESSAGE,
+        SIGN_IN_LIMITATION_MESSAGE,
         WRONG_PLATFORM_ERROR_MESSAGE,
         ...Object.values(APP_WALLET_DEPOSIT),
       ].join(' ')
@@ -59,6 +61,13 @@ describe('platformLimitation (web)', () => {
 
     it('says of a wallet Veil sets up what it says of a first spend', () => {
       expect(WALLET_SETUP_LIMITATION_MESSAGE).toBe(FIRST_SPEND_LIMITATION_MESSAGE.replace('This first spend', 'This'))
+    })
+
+    it('states the platform binding on sign-in without blocking viewing', () => {
+      expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/first spent in the mobile app/i)
+      expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/can be viewed here/i)
+      expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/only sign transactions in the mobile app/i)
+      expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/first spent here is likewise tied to this website/i)
     })
   })
 
