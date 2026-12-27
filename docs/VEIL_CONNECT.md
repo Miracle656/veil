@@ -227,6 +227,7 @@ A test id is removed when the partner goes live.
 |---|---|---|---|
 | Stake-Sync | `stakesync` | `stakesync-test` | `http://localhost:3000` |
 | Santa | `santa` | `santa-test` | `http://localhost:8791` |
+| StepVault | not yet | `stepvault-test` | `http://localhost:3000` |
 
 ## Trying it locally
 

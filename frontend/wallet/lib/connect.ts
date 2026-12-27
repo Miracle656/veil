@@ -122,6 +122,15 @@ export const CONNECT_TEST_APPS: Record<string, ConnectApp> = {
     name: 'Santa (test)',
     origins: ['http://localhost:8791'],
   },
+  // StepVault, step challenges with a stake. A test entry for sign-in and
+  // payments while its deposits and withdrawals are being built; there is no
+  // live entry yet. It has no contract list, so it cannot ask for a contract
+  // call.
+  'stepvault-test': {
+    id: 'stepvault-test',
+    name: 'StepVault (test)',
+    origins: ['http://localhost:3000'],
+  },
 }
 
 /** A stand-in app for building against a local page. Never on in production. */
