@@ -437,6 +437,25 @@ describe('contract calls (invoke)', () => {
   })
 })
 
+describe('StepVault registration', () => {
+  it('has a test entry for the developer machine only, and no live one yet', () => {
+    const test = getConnectApp('stepvault-test')!
+    expect(test.name).toBe('StepVault (test)')
+    expect(isAllowedOrigin(test, 'http://localhost:3000')).toBe(true)
+    expect(isAllowedOrigin(test, 'https://stepvault.vercel.app')).toBe(false)
+    expect(getConnectApp('stepvault')).toBeNull()
+  })
+
+  it('cannot ask for a contract call or an allowance on either network', () => {
+    const usdc = 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75'
+    const app = getConnectApp('stepvault-test')!
+    for (const net of ['mainnet', 'testnet'] as const) {
+      expect(isAllowedContract(app, net, usdc)).toBe(false)
+      expect(isAllowedSpender(app, net, usdc)).toBe(false)
+    }
+  })
+})
+
 describe('Santa registration', () => {
   it('answers only to its own two addresses, and its test entry only to the developer machine', () => {
     const live = getConnectApp('santa')!
