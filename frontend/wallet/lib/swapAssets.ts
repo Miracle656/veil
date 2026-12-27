@@ -84,19 +84,11 @@ export function checkSwapAsset(a: SwapAsset, network: NetworkName): SwapAssetChe
     return {
       ok: false,
       reason:
-        `Unregistered issuer ${a.issuer} for ${a.code}. This is not the ${registered.issuerName} asset — ` +
-        `it only shares its name — so it cannot be swapped here.`,
+        `This ${a.code} is not from ${registered.issuerName}. It is another coin with the same name, ` +
+        `made by ${shortIssuer(a.issuer)}, so it cannot be swapped here.`,
     }
   }
   return { ok: true, asset: a, registered: null }
-}
-
-/** How a swap asset is named on screen: the issuer is always part of it. */
-export function swapAssetLabel(a: SwapAsset, network: NetworkName): string {
-  if (!a.issuer) return 'XLM'
-  const check = checkSwapAsset(a, network)
-  if (check.ok && check.registered) return `${a.code} · ${check.registered.issuerName} (${shortIssuer(a.issuer)})`
-  return `${a.code} · unverified (${shortIssuer(a.issuer)})`
 }
 
 /** The classic-DEX form of a swap asset. */
@@ -127,7 +119,7 @@ export function swapRouteInput(
 ): SwapRouteInput {
   const checks = [checkSwapAsset(from, network), checkSwapAsset(to, network)]
   for (const c of checks) if (!c.ok) return c
-  if (sameSwapAsset(from, to)) return { ok: false, reason: 'Pay and receive are the same asset.' }
+  if (sameSwapAsset(from, to)) return { ok: false, reason: 'You pay and get the same coin. Choose another one for one of the two.' }
 
   const tokens: string[] = []
   for (const c of checks) {
@@ -182,8 +174,6 @@ export function pathPaysOut(record: PathRecordAssets, to: SwapAsset): boolean {
   return record.destination_asset_code === to.code && record.destination_asset_issuer === to.issuer
 }
 
-/** "No route from … to …", naming both issuers, for an unroutable pair. */
-export function noRouteMessage(from: SwapAsset, to: SwapAsset, network: NetworkName): string {
-  return `No route from ${swapAssetLabel(from, network)} to ${swapAssetLabel(to, network)}. ` +
-    'Try a different amount or asset — Veil will not substitute another asset.'
-}
+/** Said when no way leads from one to the other. `amount` is what would be paid, as it is read: "1,250". */
+export const noRouteMessage = (from: SwapAsset, to: SwapAsset, amount: string) =>
+  `Nobody offers ${to.code} for ${amount} ${from.code} just now. Try another amount or another coin.`

@@ -23,3 +23,11 @@ export function formatTokenAmount(raw: string | number): string {
   if (!Number.isFinite(n)) return String(raw)
   return formatTxAmount(Math.abs(n) >= 1 || n === 0 ? n.toFixed(4) : n.toFixed(7))
 }
+
+/**
+ * What is held or free, as formatTokenAmount says it but never more than there
+ * is, so that a sum that is shown can be typed and spent.
+ */
+export function formatHeld(amount: string): string {
+  return formatTxAmount(amount.trim().replace(/^(\d*[1-9]\d*\.\d{4})\d+$/, '$1'))
+}

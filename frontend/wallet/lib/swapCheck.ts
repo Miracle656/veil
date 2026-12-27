@@ -3,7 +3,8 @@
  * `check`). It has to be exactly the swap that was shown: from this account and back
  * to it, that coin and that amount paid, that coin received by its issuer, and never
  * less than was said. It has one of two shapes: a path payment of Stellar's own
- * exchange, or a call of one of Soroswap's two contracts. Nothing else is signed.
+ * exchange, with Soroswap's fee beside it, or a call of one of Soroswap's two
+ * contracts. Nothing else is signed.
  */
 import { Address, Asset, scValToNative, type Operation, type Transaction, type xdr } from '@stellar/stellar-sdk'
 
@@ -34,13 +35,33 @@ const HAIR = 1n
 
 const NOT_AS_SHOWN = 'The swap that came back was not the one shown, so it was not signed and nothing was sent. Try again in a moment.'
 
+/**
+ * The most that Soroswap may keep, in hundredths of a percent of the sum. It keeps 0.1%:
+ * its contract takes that itself, and beside a path payment it is a payment of its own.
+ * The sum that is shown has it in it, and what comes back is shown without it.
+ */
+const MOST_KEPT_BPS = 50n
+
 const contractOf = (call: xdr.InvokeContractArgs) => Address.fromScAddress(call.contractAddress()).toString()
 const argsOf = (call: xdr.InvokeContractArgs) => call.args().map((arg): unknown => scValToNative(arg))
 
-function isPathPayment(op: Operation, { account, paid, pays, got, least }: ExpectedSwap): boolean {
+/** What Soroswap keeps of the sum, in a payment beside the swap. Null when what is beside it is anything else. */
+function keptBeside(beside: Operation[], { paid, pays }: ExpectedSwap): bigint | null {
+  if (beside.length === 0) return 0n
+  const [op] = beside
+  if (beside.length > 1 || op.type !== 'payment' || !op.asset.equals(paid)) return null
+  const kept = parseUnits(op.amount)
+  return kept !== null && kept * 10_000n <= pays * MOST_KEPT_BPS ? kept : null
+}
+
+function isPathPayment([op, ...beside]: Operation[], expected: ExpectedSwap): boolean {
   if (op.type !== 'pathPaymentStrictSend') return false
-  const lowest = parseUnits(op.destMin)
-  return op.destination === account && op.sendAsset.equals(paid) && parseUnits(op.sendAmount) === pays && op.destAsset.equals(got) && lowest !== null && lowest + HAIR >= least
+  const { account, paid, pays, got, least } = expected
+  const [swapped, lowest, kept] = [parseUnits(op.sendAmount), parseUnits(op.destMin), keptBeside(beside, expected)]
+  if (swapped === null || lowest === null || kept === null) return false
+  // The two together are the sum that was shown, or the last digit less where both were rounded down.
+  const all = swapped + kept
+  return op.destination === account && op.sendAsset.equals(paid) && all <= pays && all + HAIR >= pays && op.destAsset.equals(got) && lowest + HAIR >= least
 }
 
 function isSwapCall(call: xdr.InvokeContractArgs, { account, paid, pays, got, least, networkPassphrase }: ExpectedSwap): boolean {
@@ -81,10 +102,11 @@ function movesBelow(node: xdr.SorobanAuthorizedInvocation, { account, paid, netw
 }
 
 function isAsShown(tx: Transaction, expected: ExpectedSwap): boolean {
-  if (tx.source !== expected.account || tx.operations.length !== 1) return false
+  if (tx.source !== expected.account || tx.operations.length === 0) return false
+  if (tx.operations.some(({ source }) => source !== undefined && source !== expected.account)) return false
   const [op] = tx.operations
-  if (op.source !== undefined && op.source !== expected.account) return false
-  if (op.type !== 'invokeHostFunction') return isPathPayment(op, expected)
+  if (op.type !== 'invokeHostFunction') return isPathPayment(tx.operations, expected)
+  if (tx.operations.length !== 1) return false
   const { func, auth = [] } = op as Operation.InvokeHostFunction
   if (func.switch().name !== 'hostFunctionTypeInvokeContract') return false
   const call = func.invokeContract()

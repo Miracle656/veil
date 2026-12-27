@@ -66,6 +66,7 @@ import { notSent } from '@/lib/txFailed'
 import { sendAndWait } from '@/lib/walletInvoke'
 import { LOOK_LIMIT_MS, UnconfirmedTransactionError, withTimeLimit } from '@/lib/txUnconfirmed'
 import { TX_VALID_SECONDS, applyTxDeadline } from '@/lib/txValidity'
+import { typedAmount } from '@/lib/typedAmount'
 import { fetchPrices } from '@/lib/fetchPrice'
 import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
 import { isPrivacyEnabled } from '@/lib/privacy/config'
@@ -124,16 +125,6 @@ function assetKey(a: WalletAsset): string {
 /** An amount as it is typed (".5", "5."), in smallest units and exactly. Null when it is not one that can be paid. */
 const unitsOf = (typed: string) => readAmount(typed.trim().replace(/^\./, '0.').replace(/\.$/, ''))
 
-/**
- * What is typed as an amount, with a comma for the decimals as many people write
- * them. "1,000" pasted in one piece can be a thousand or one, so it stays as it
- * is, and the form asks for it in numbers. Nothing else is changed or left out.
- */
-const typedAmount = (text: string) => {
-  const typed = text.trim()
-  return /^\d*,\d*$/.test(typed) && !/,\d{3}$/.test(typed) ? typed.replace(',', '.') : typed
-}
-
 /** A payment to an address with a number in it (W… or M…), as it was put before the person. This, and not the form, is what is signed. */
 interface Reviewed {
   asset: PaidAsset
@@ -157,7 +148,7 @@ export default onceOnNetwork(
   // On a slow phone this is what somebody looks at for some seconds after "Pay with Veil".
   <Job title={<Shout lines={['Send', 'money *']} thing="card" />} step="opening">
     <Stage is="wait" title="Opening Send">
-      <p className="veil-text">One moment, please.</p>
+      <p className="veil-text">One moment.</p>
     </Stage>
   </Job>,
 )
