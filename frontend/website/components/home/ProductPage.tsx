@@ -8,6 +8,7 @@ import { getMessages } from '@/lib/i18n'
 import { useRegionalCurrency } from '@/lib/regionalCurrency'
 import { Close, Header } from '@/components/LandingPage'
 import { AgentThread, AppPhone } from './AppPhone'
+import { Defi } from './Defi'
 
 /**
  * The frame every page other than the home page is built in.
@@ -24,7 +25,7 @@ import { AgentThread, AppPhone } from './AppPhone'
 const home = getMessages('en').home
 
 export type Visual =
-  | { kind: 'phone'; screen: 'home' | 'send' }
+  | { kind: 'phone'; screen: 'home' | 'sent' }
   | { kind: 'thread' }
   /** A request and its answer. Lines starting `$` or `GET` are the request; lines starting `#` are notes. */
   | { kind: 'term'; text: string }
@@ -97,7 +98,8 @@ function Show({ visual }: { visual: Visual }) {
     return (
       <div className="vh-panel__ui">
         <div className="vh-chat">
-          <AgentThread ask={home.agent.ask} reply={home.agent.reply} cardLabel={home.agent.cardLabel} cardLine={home.agent.cardLine} cardSub={home.agent.cardSub} button={home.agent.button} />
+          {/* Only the start of a page fits in a panel, so it starts with the payment. */}
+          <AgentThread turns={home.agent.turns.slice(1)} placeholder={home.agent.placeholder} amounts={amounts} />
         </div>
       </div>
     )
@@ -152,6 +154,17 @@ export function SiteShell({ children, close }: { children: ReactNode; close?: { 
 export function HomePhone() {
   const amounts = useRegionalCurrency()
   return <AppPhone screen="home" amounts={amounts} label={home.hero.phoneHome} />
+}
+
+/** DeFi in a section of its own, for a page that brings its own sections. */
+export function DefiSection() {
+  return (
+    <section className="vh-show vh-show--own vh-dark">
+      <div className="vh-wrap vh-show__grid">
+        <Defi t={home.defi} label={home.hero.phoneDefi} />
+      </div>
+    </section>
+  )
 }
 
 export function Shout({ lines, long, glyph }: Pick<ProductPageData, 'lines' | 'long' | 'glyph'>) {

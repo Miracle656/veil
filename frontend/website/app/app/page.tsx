@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { banner, socialMetadata } from '@/lib/metadata'
 import { Download } from 'lucide-react'
-import { HomePhone, Shout, SiteShell } from '@/components/home/ProductPage'
+import { DefiSection, HomePhone, Shout, SiteShell } from '@/components/home/ProductPage'
 
 /**
  * The install page behind every "Download for Android" and the QR on the
@@ -143,13 +143,15 @@ export default async function AppPage() {
           </div>
           <div className="vh-panel vh-gold">
             <h2>What you get</h2>
-            <p>Your balance, airtime, bills and bank cash-out, on one screen.</p>
+            <p>Your whole balance on one silver card. Airtime and cash-out to a Nigerian bank are under Services.</p>
             <div className="vh-panel__phone">
               <HomePhone />
             </div>
           </div>
         </div>
       </section>
+
+      <DefiSection />
     </SiteShell>
   )
 }
