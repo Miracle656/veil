@@ -33,6 +33,7 @@ import type { ThemeColors } from '../lib/theme';
 import { fontFamily } from '../theme/typography';
 import { errorMessage } from '../lib/errorMessage';
 import { getAssetIssuer } from '../lib/assets';
+import { useBillFunding } from '../hooks/useBillFunding';
 import { getFeePayerAddress } from '../lib/activity';
 import { NotEnoughToSend, previewSpendFee, spendAsset } from '../lib/spendAsset';
 import type { PlatformFee } from '../lib/platformFee';
@@ -114,6 +115,7 @@ export default function BettingScreen() {
 
   const loadRate = useCallback(async () => {
     if (mainnetOnly) return;
+    setRate(null);
     setRateState('loading');
     try {
       setRate(await getOnrampRate(coin));
@@ -158,6 +160,20 @@ export default function BettingScreen() {
   const ngn = Number(amountNGN.replace(/[^\d]/g, '')) || 0;
   const code = coin.toUpperCase();
   const cost = rate && ngn > 0 ? ngn / rate : 0;
+
+  // Which asset pays, and why. Decided from both balances (XLM reserve-aware)
+  // and both rates, shown before the passkey prompt.
+  const { decision: funding, choose: chooseFunding } = useBillFunding(ngn, true);
+  useEffect(() => {
+    // Only on the form step: on confirm the quoted rate belongs to the
+    // current coin, and swapping it would pay the old coin's figure.
+    if (step === 'form' && funding.coin && funding.coin !== coin) {
+      setRate(null);
+      setRateState('loading');
+      setCoin(funding.coin);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [funding.coin, step]);
 
   useEffect(() => {
     if (step !== 'confirm' || cost <= 0) return;
@@ -371,7 +387,10 @@ export default function BettingScreen() {
               {(['xlm', 'usdc'] as NairaCoin[]).map((c) => (
                 <Pressable
                   key={c}
-                  onPress={() => setCoin(c)}
+                  onPress={() => {
+                    if (funding.canChoose) chooseFunding(c);
+                    else if (funding.status === 'unknown') setCoin(c);
+                  }}
                   style={[styles.segmentItem, coin === c && styles.segmentActive]}
                 >
                   <Text style={[styles.segmentText, coin === c && styles.segmentTextActive]}>
@@ -380,6 +399,7 @@ export default function BettingScreen() {
                 </Pressable>
               ))}
             </View>
+            {funding.reason ? <Text style={styles.hint}>{funding.reason}</Text> : null}
 
             <View style={styles.card}>
               <View style={styles.row}>
@@ -401,10 +421,10 @@ export default function BettingScreen() {
 
             <Pressable
               onPress={() => void continueFromForm()}
-              disabled={accountId.length < 3 || ngn <= 0 || rateState !== 'ready' || lookupLoading}
+              disabled={accountId.length < 3 || ngn <= 0 || rateState !== 'ready' || funding.status === 'neither' || lookupLoading}
               style={({ pressed }) => [
                 styles.primaryBtn,
-                (accountId.length < 3 || ngn <= 0 || rateState !== 'ready' || lookupLoading) && styles.disabled,
+                (accountId.length < 3 || ngn <= 0 || rateState !== 'ready' || funding.status === 'neither' || lookupLoading) && styles.disabled,
                 pressed && styles.pressed,
               ]}
             >
