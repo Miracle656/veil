@@ -3,13 +3,13 @@ import {
   Asset,
   BASE_FEE,
   Operation,
-  StellarToml,
   TransactionBuilder,
   type Account,
   type Transaction,
 } from '@stellar/stellar-sdk'
 import { TRUSTLINE_RESERVE_COST_XLM } from './reserves'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { resolveStellarToml } from '@/lib/stellarToml'
 
 /**
  * Trustline management helpers (issue #343).
@@ -155,8 +155,10 @@ export function normalizeDomain(input: string): string {
  */
 export async function resolveAnchorAssets(
   domain: string,
+  // Through the wallet's own /api/toml: an issuer domain typed on "add asset
+  // by domain" is not in connect-src, and must not be (#971).
   resolver: (domain: string) => Promise<StellarTomlLike> = (d) =>
-    StellarToml.Resolver.resolve(d),
+    resolveStellarToml<StellarTomlLike>(d),
 ): Promise<AnchorAsset[]> {
   const normalized = normalizeDomain(domain)
   if (!normalized) return []
