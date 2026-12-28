@@ -60,8 +60,9 @@ const NIN_LENGTH = 11;
 /**
  * The routes that send anyone here, and so the only routes a `returnTo` may
  * name. Each of the five naira rails passes its own path as a literal —
- * airtime, betting, buy-ngn, cabletv, electricity — and nothing else in the
- * app links here, so nothing else is a place verification can have
+ * airtime, betting, buy-ngn, cabletv, electricity — and so does the names
+ * screen, because a name is one per verified person (#1079). Nothing else in
+ * the app links here, so nothing else is a place verification can have
  * interrupted. A list this small can be checked against the senders by eye,
  * which a rule about paths in general cannot.
  */
@@ -71,6 +72,7 @@ const VERIFY_RETURN_ROUTES: readonly string[] = [
   '/buy-ngn',
   '/cabletv',
   '/electricity',
+  '/names',
 ];
 
 /**

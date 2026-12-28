@@ -44,6 +44,7 @@ import type { ThemeColors } from '../lib/theme';
 import { fontFamily } from '../theme/typography';
 import { errorMessage } from '../lib/errorMessage';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
+import { isNairaVerified } from '../lib/onramp';
 import { getWalletAddress } from '../lib/walletStore';
 import { namesContractId } from '../lib/veilIans';
 import {
@@ -146,6 +147,21 @@ export default function NamesScreen() {
 
   const handleBuy = async () => {
     if (!walletAddress || !shapeOk) return;
+    // One name per verified person (#1079). An unverified buyer is sent to the
+    // one-time NIN check before anything is signed or charged. `/verify` hands
+    // back with `dismissTo`, so this screen is still on the stack underneath
+    // with the name and term they picked, and they slide again from there.
+    if (!(await isNairaVerified())) {
+      router.push({
+        pathname: '/verify',
+        params: {
+          returnTo: '/names',
+          label: 'Veil name',
+          summary: `${name}${SUFFIX} · ${years} ${years === 1 ? 'year' : 'years'}`,
+        },
+      });
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
