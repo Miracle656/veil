@@ -21,6 +21,7 @@ import { TryTestnet } from '@/components/defi/TryTestnet'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { useFee } from '@/hooks/useYield'
 import { PoolStatusNotice } from '@/components/PoolStatusNotice'
+import { BACKSTOP_DISCLOSURE_COPY } from '@veil/backstop-disclosure'
 import { formatApy, reserveFor, reserveLabel, yearlyEarnings, type BlendReserve } from '@/lib/blendReserves'
 import { formatTokenAmount } from '@/lib/formatTxAmount'
 import { spendableNativeXlm } from '@/lib/reserves'
@@ -666,6 +667,23 @@ export default function EarnPage() {
                   </section>
                 ))
               )
+            )}
+
+            {/* ── Backstop entry point (distinct from lending pools list; no rate rendered) ── */}
+            {step === 'pools' && (
+              <section className="vw-panel vw-earn-card" aria-label="Backstop" data-testid="earn-backstop-card">
+                <div className="vw-earn-card__head">
+                  <div className="vw-label">Backstop · Pool insurance</div>
+                  <span className="vw-earn-backstop__badge">{BACKSTOP_DISCLOSURE_COPY.BADGE}</span>
+                </div>
+                <p className="vw-earn-empty">
+                  {BACKSTOP_DISCLOSURE_COPY.INSURING_POOL} {BACKSTOP_DISCLOSURE_COPY.LOSS_AND_QUEUE}
+                </p>
+                <p className="vw-earn-note vw-earn-backstop__warning">
+                  {BACKSTOP_DISCLOSURE_COPY.NOT_SAVINGS_OR_DEPOSIT}
+                </p>
+                <p className="vw-earn-note">Backstop deposits are not open in Veil yet.</p>
+              </section>
             )}
 
             {/* ── Deposit form ── */}

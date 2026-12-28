@@ -20,6 +20,7 @@ import {
   formatObservedRate,
   SavingsRiskDisclosure,
 } from '../../components/SavingsRiskDisclosure';
+import { BACKSTOP_DISCLOSURE_COPY } from '../../components/BackstopDisclosure';
 import { useTheme } from '../../hooks/useTheme';
 import { useHiddenAmounts } from '../../hooks/useHiddenAmounts';
 import type { ThemeColors } from '../../lib/theme';
@@ -494,6 +495,25 @@ export default function EarnRoute() {
                 </View>
               ) : null}
 
+              <View style={styles.section} testID="earn-backstop-section">
+                <Text style={[typography.accent, styles.sectionLabel]}>Backstop</Text>
+                <Card style={styles.card}>
+                  <View style={styles.rowBetween}>
+                    <Text style={[typography.heading, styles.cardTitle]}>Pool insurance</Text>
+                    <Text style={[typography.accent, styles.backstopBadge]}>
+                      {BACKSTOP_DISCLOSURE_COPY.BADGE}
+                    </Text>
+                  </View>
+                  <Text style={styles.muted}>
+                    {BACKSTOP_DISCLOSURE_COPY.INSURING_POOL} {BACKSTOP_DISCLOSURE_COPY.LOSS_AND_QUEUE}
+                  </Text>
+                  <Text style={styles.backstopNotice}>
+                    {BACKSTOP_DISCLOSURE_COPY.NOT_SAVINGS_OR_DEPOSIT}
+                  </Text>
+                  <Text style={styles.footnote}>Backstop deposits are not open in Veil yet.</Text>
+                </Card>
+              </View>
+
             </>
           ) : null}
 
@@ -640,6 +660,13 @@ const createStyles = (colors: ThemeColors) =>
     cardCentered: { padding: 18, gap: 12, alignItems: 'center' },
     cardTitle: { color: colors.textStrong, fontSize: 20, lineHeight: 26 },
     badge: { color: colors.accent, fontSize: 11 },
+    backstopBadge: { color: colors.danger, fontSize: 11 },
+    backstopNotice: {
+      fontFamily: fontFamily.bodySemiBold,
+      fontSize: 13,
+      lineHeight: 19,
+      color: colors.danger,
+    },
     unavailableBadge: { color: colors.textMuted, fontSize: 11 },
     unavailableLabel: { flex: 1 },
     unavailableStatus: { fontFamily: fontFamily.bodySemiBold, fontSize: 14, color: colors.textStrong },

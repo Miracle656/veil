@@ -82,6 +82,8 @@
 .vw-pill:disabled { opacity: 0.4; cursor: not-allowed; }
 .vw-earn-balance { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .vw-earn-balance--over { color: var(--accent); }
+.vw-earn-backstop__badge { font-size: 0.75rem; font-weight: 600; color: var(--down); }
+.vw-earn-backstop__warning { font-weight: 600; color: var(--down); }
 .vw-earn-row__rate--inline { display: none; }
 /* A phone: the rate moves under the asset name and the pool total drops out,
    as in the mobile app, and a deposit's Withdraw button takes its own line. */
