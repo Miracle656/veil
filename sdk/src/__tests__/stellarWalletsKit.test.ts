@@ -1,5 +1,6 @@
 import {
   VeilModule,
+  VEIL_BRIDGE_URL,
   type VeilProvider,
   STELLAR_NETWORKS,
   VEIL_CONNECT_DOCS,
@@ -9,6 +10,9 @@ import {
 // A page that implements the popup protocol, for the tests that exercise it.
 const POPUP_URL = 'http://localhost:3000/?connect';
 const POPUP_ORIGIN = 'http://localhost:3000';
+
+// The bridge origin derived from VEIL_BRIDGE_URL (used in default-URL tests).
+const BRIDGE_ORIGIN = new URL(VEIL_BRIDGE_URL).origin;
 
 describe('VeilModule (Stellar Wallets Kit adapter)', () => {
   let listeners: Set<(e: any) => void>;
@@ -83,31 +87,51 @@ describe('VeilModule (Stellar Wallets Kit adapter)', () => {
   });
 
   describe('on a plain website, with no page configured', () => {
-    test('is not available, so a wallet picker does not offer it', async () => {
-      expect(await new VeilModule().isAvailable()).toBe(false);
+    test('is available whenever window.open exists (hosted bridge is always reachable)', async () => {
+      expect(await new VeilModule().isAvailable()).toBe(true);
     });
 
-    test.each([
-      ['getAddress', (m: VeilModule) => m.getAddress()],
-      ['signTransaction', (m: VeilModule) => m.signTransaction('AAAA')],
-      ['signAuthEntry', (m: VeilModule) => m.signAuthEntry('AAAA')],
-      ['signMessage', (m: VeilModule) => m.signMessage('hi')],
-      ['signAndSubmitTransaction', (m: VeilModule) => m.signAndSubmitTransaction('AAAA')],
-    ])('%s opens nothing and says where to go instead', async (_name, call) => {
-      await expect(call(new VeilModule())).rejects.toEqual(
-        expect.objectContaining({ code: -1, ext: VEIL_NOT_AVAILABLE, message: expect.stringContaining(VEIL_CONNECT_DOCS) }),
-      );
-      expect(dapp.opened).toBe(0);
-    });
-
-    test('never opens the address that was never deployed', async () => {
+    test('getAddress opens the hosted bridge by default', async () => {
       const opened: string[] = [];
       (window as any).open = (href: string) => {
         opened.push(href);
         return popup;
       };
-      await expect(new VeilModule().getAddress()).rejects.toBeDefined();
-      expect(opened).toEqual([]);
+      const pending = new VeilModule().getAddress();
+      expect(opened.length).toBe(1);
+      expect(new URL(opened[0]).origin).toBe(BRIDGE_ORIGIN);
+      pending.catch(() => undefined);
+    });
+
+    test.each([
+      ['signTransaction', (m: VeilModule) => m.signTransaction('AAAA')],
+      ['signAuthEntry', (m: VeilModule) => m.signAuthEntry('AAAA')],
+      ['signMessage', (m: VeilModule) => m.signMessage('hi')],
+      ['signAndSubmitTransaction', (m: VeilModule) => m.signAndSubmitTransaction('AAAA')],
+    ])('%s opens the hosted bridge by default', async (_name, call) => {
+      const opened: string[] = [];
+      (window as any).open = (href: string) => {
+        opened.push(href);
+        return popup;
+      };
+      const pending = call(new VeilModule());
+      expect(opened.length).toBe(1);
+      expect(new URL(opened[0]).origin).toBe(BRIDGE_ORIGIN);
+      pending.catch(() => undefined);
+    });
+
+    test('never opens the apex domain or the old wallet URL', async () => {
+      const opened: string[] = [];
+      (window as any).open = (href: string) => {
+        opened.push(href);
+        return popup;
+      };
+      const pending = new VeilModule().getAddress();
+      for (const url of opened) {
+        expect(url).not.toContain('wallet.useveilapp.xyz');
+        expect(url).not.toMatch(/^https:\/\/useveilapp\.xyz\b/);
+      }
+      pending.catch(() => undefined);
     });
   });
 

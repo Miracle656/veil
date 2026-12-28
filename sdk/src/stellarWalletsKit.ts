@@ -7,15 +7,16 @@
  * Inside Veil's in-app dApp browser it uses the injected `window.veil` and
  * works as it is.
  *
- * On an ordinary website it does NOT work by default. An earlier version
- * opened a popup at an address that was never deployed, so every call failed
- * on a blank page. Veil has no hosted page that speaks this module's popup
- * protocol. For a website, use Veil Connect instead: it connects a wallet,
- * takes a payment and calls an allow-listed contract, but by design does not
- * sign an arbitrary transaction. See https://docs.useveilapp.xyz/veil-connect
+ * On a regular desktop or mobile browser it opens a popup at VEIL_BRIDGE_URL
+ * (`https://app.useveilapp.xyz/connect/sep43`). The user signs there with
+ * their passkey and the result is sent back over postMessage. No `url` option
+ * is needed; pass one only to point at a different host (localhost in dev, or
+ * a fork). Only Veil's own origin and localhost are accepted.
  *
- * The popup bridge is still here for a page that implements the protocol:
- * pass its address as `url` (only Veil's own origin or localhost is opened).
+ * For a website that only needs address sharing or payments and does not need
+ * raw transaction signing, Veil Connect (`/connect`) is simpler — it builds
+ * the transaction from structured parameters and never receives ready-made XDR.
+ * See https://docs.useveilapp.xyz/veil-connect
  */
 
 export const VEIL_ID = 'veil';
@@ -87,11 +88,13 @@ const VEIL_NETWORKS: Record<string, { id: string; name: string }> = {
 
 const VEIL_UNSENT = ['offline', 'unsent', 'locked', 'moved', 'handOver'];
 const VEIL_PROTOCOL = 1;
-/** The only non-local origin a popup may be opened at, and only when `url` names it. */
+/** The only non-local origin a popup may be opened at. */
 const VEIL_ORIGIN = 'https://app.useveilapp.xyz';
 export const VEIL_CONNECT_DOCS = 'https://docs.useveilapp.xyz/veil-connect';
-/** Thrown, as `ext`, when the module is used on a website with no `url` configured. */
+/** Thrown, as `ext`, when the environment cannot open a popup (no window.open). */
 export const VEIL_NOT_AVAILABLE = 'not_available';
+/** The hosted SEP-43 popup bridge. Used by default; pass a different `url` only for local dev. */
+export const VEIL_BRIDGE_URL = `${VEIL_ORIGIN}/connect/sep43`;
 const VEIL_REUSE_MS = 1_500;
 const VEIL_READY_MS = 10_000;
 const VEIL_TIMEOUT_MS = 60_000;
@@ -117,8 +120,10 @@ export class VeilModule implements ModuleInterface {
     const win = typeof globalThis.window !== 'undefined' ? (globalThis.window as any) : undefined;
     if (!win) return false;
     if (win.veil && typeof win.veil.getAddress === 'function') return true;
-    // On a plain website there is nothing to open unless a page was configured.
-    return typeof this.page.url === 'string' && this.page.url.length > 0 && typeof win.open === 'function';
+    // The hosted bridge page is always available; a dApp can open it without
+    // supplying a `url`. A custom url must still be a string.
+    if (this.page.url !== undefined && (typeof this.page.url !== 'string' || this.page.url.length === 0)) return false;
+    return typeof win.open === 'function';
   }
 
   async isPlatformWrapper(): Promise<boolean> {
@@ -274,20 +279,13 @@ function veilId(): string {
 }
 
 function veilPageUrl(url?: string): URL {
-  if (!url) {
-    throw {
-      code: -1,
-      message:
-        'Veil has no hosted signing window for this adapter, so it only works inside the Veil app. ' +
-        `From a website, use Veil Connect: ${VEIL_CONNECT_DOCS}`,
-      ext: VEIL_NOT_AVAILABLE,
-    };
-  }
+  // No url → use the hosted bridge page.
+  const target = url ?? VEIL_BRIDGE_URL;
   let parsed: URL;
   try {
-    parsed = new URL(url);
+    parsed = new URL(target);
   } catch {
-    throw { code: -3, message: `"${String(url)}" is not a URL` };
+    throw { code: -3, message: `"${String(target)}" is not a URL` };
   }
   if (parsed.origin === VEIL_ORIGIN) return parsed;
   if (parsed.hostname === 'localhost' && parsed.protocol === 'http:') return parsed;
