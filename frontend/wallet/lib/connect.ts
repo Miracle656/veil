@@ -122,6 +122,15 @@ export const CONNECT_TEST_APPS: Record<string, ConnectApp> = {
     name: 'Santa (test)',
     origins: ['http://localhost:8791'],
   },
+  // StepVault, step challenges with a stake. A test entry for sign-in and
+  // payments while its deposits and withdrawals are being built; there is no
+  // live entry yet. It has no contract list, so it cannot ask for a contract
+  // call.
+  'stepvault-test': {
+    id: 'stepvault-test',
+    name: 'StepVault (test)',
+    origins: ['http://localhost:3000'],
+  },
 }
 
 /** A stand-in app for building against a local page. Never on in production. */
@@ -211,6 +220,8 @@ export type ParsedRequest =
 
 /** A Stellar account (G…) or contract (C…) address: 56 base32 characters. */
 const ADDRESS = /^[GC][A-Z2-7]{55}$/
+/** An account address with a number in it (M…): 69 of them. Send checks that it is right. */
+const NUMBERED = /^M[A-Z2-7]{68}$/
 /** Up to seven decimals, which is all Stellar can carry. */
 const AMOUNT = /^\d{1,12}(\.\d{1,7})?$/
 const REFERENCE = /^[A-Za-z0-9_-]{1,64}$/
@@ -324,6 +335,15 @@ export function referenceMemo(reference: string): string | null {
   return reference.length <= MEMO_TEXT_MAX ? reference : null
 }
 
+/**
+ * The text memo a payment carries, or null. Stellar takes no memo on a payment
+ * to a contract address (C…), and an address with a number in it (M…) says by
+ * itself who paid, so those are paid without.
+ */
+export function paymentMemo(request: { to: string; reference: string }): string | null {
+  return request.to.startsWith('C') || request.to.startsWith('M') ? null : referenceMemo(request.reference)
+}
+
 /** The most one request may ask for. A pilot limit, not a law of nature. */
 export const MAX_PAY_AMOUNT = 1000
 
@@ -362,7 +382,7 @@ export function parseConnectRequest(raw: unknown): ParsedRequest {
   const { to, amount, reference } = r
   const asset = r.asset ?? 'USDC'
 
-  if (typeof to !== 'string' || !ADDRESS.test(to)) {
+  if (typeof to !== 'string' || !(ADDRESS.test(to) || NUMBERED.test(to))) {
     return refuse('The payment address is not a Stellar address.')
   }
   if (asset !== 'USDC' && asset !== 'XLM') {
@@ -395,7 +415,7 @@ export type ConnectResult =
   // (G…), not the wallet address `connect` shares (C…), so an app that expects
   // the payment to come from the connected address will not find it.
   // `memo` is the text memo on the payment: the reference, or null when the
-  // reference was too long to carry (see referenceMemo).
+  // payment cannot carry it (see paymentMemo).
   | { ok: true; type: 'pay'; hash: string; reference: string; network: string; from: string; memo: string | null }
   // `signer` is the wallet address (C…) that approved the call, the one
   // `connect` shares. `from` is the spending account (G…) that carried the
@@ -439,6 +459,12 @@ export type PendingConnect = {
   /** The origin the request really came from. Results go here only. */
   origin: string
   request: ConnectRequest
+  /**
+   * Set from just before what it asks for is sent, until it is known to have
+   * gone through or not. While it is set the request is not offered again.
+   * The network is the one it was sent on: the wallet may be on another later.
+   */
+  sent?: { hash: string; network: ConnectNetwork }
 }
 
 export const PENDING_KEY = 'veil_connect_pending'
@@ -461,7 +487,12 @@ export function decodePending(raw: string | null, allowDemo = false): PendingCon
   if (!app || typeof p.origin !== 'string' || !isAllowedOrigin(app, p.origin)) return null
   const request = parseConnectRequest(p.request)
   if (!request.ok) return null
-  return { appId: app.id, origin: p.origin, request: request.request }
+  const pending: PendingConnect = { appId: app.id, origin: p.origin, request: request.request }
+  if (p.sent === undefined) return pending
+  const { hash, network } = (p.sent ?? {}) as { hash?: unknown; network?: unknown }
+  if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return null
+  if (network !== 'mainnet' && network !== 'testnet') return null
+  return { ...pending, sent: { hash, network } }
 }
 
 /** The send-page link for a payment request. The issuer comes from Veil, never from the app. */
@@ -469,15 +500,13 @@ export function sendPathFor(
   request: Extract<ConnectRequest, { type: 'pay' }>,
   usdcIssuer: string,
 ): string {
-  const q = new URLSearchParams({ to: request.to, amount: request.amount })
-  if (request.asset === 'USDC') {
-    q.set('asset', 'USDC')
-    q.set('issuer', usdcIssuer)
-    q.set('lock', 'asset')
-  }
+  // The asset is always named, XLM too, and Send keeps to it: the same amount of another one is another payment.
+  const q = new URLSearchParams({ to: request.to, amount: request.amount, asset: request.asset })
+  if (request.asset === 'USDC') q.set('issuer', usdcIssuer)
+  q.set('lock', 'asset')
   // The app's reference, written on the payment so its server can tell whose
   // payment a hash is without trusting the browser that reported it.
-  const memo = referenceMemo(request.reference)
+  const memo = paymentMemo(request)
   if (memo) {
     q.set('memo', memo)
     q.set('memo_type', 'text')

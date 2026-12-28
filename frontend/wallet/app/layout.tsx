@@ -43,6 +43,10 @@ import { SentryInit } from "./SentryInit";
 import { BootnodeBanner } from "./BootnodeBanner";
 import { ConnectResume } from "@/components/ConnectResume";
 import { ModeSplash } from "@/components/ModeSplash";
+import { PhraseKeyLock } from "@/components/PhraseKeyLock";
+import { TestnetMark } from "@/components/TestnetMark";
+import { UnlockReturn } from "@/components/UnlockReturn";
+import { OLD_WORKER_BOOT_SCRIPT } from "@/lib/oldWorker";
 import { SIDEBAR_BOOT_SCRIPT } from "@/lib/sidebarState";
 import { WALLET_MODE_BOOT_SCRIPT } from "@/lib/walletMode";
 
@@ -111,25 +115,30 @@ export default async function RootLayout({
   const nonce = (await headers()).get("x-nonce") ?? undefined;
 
   return (
-    <html lang="en" className={fontVars} suppressHydrationWarning>
+    <html lang="en" className={fontVars} data-scroll-behavior="smooth" suppressHydrationWarning>
       {/* Inline script runs before first paint to apply the stored theme,
           sidebar width and Basic/DeFi mode, so none of them flashes. Storage
-          can throw when blocked. */}
+          can throw when blocked. First of all it lets go of the old service
+          worker, which may load the page again. */}
       <head>
         <script
           nonce={nonce}
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('veil_theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');${SIDEBAR_BOOT_SCRIPT}${WALLET_MODE_BOOT_SCRIPT}}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();`,
+            __html: `${OLD_WORKER_BOOT_SCRIPT}(function(){try{var t=localStorage.getItem('veil_theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');${SIDEBAR_BOOT_SCRIPT}${WALLET_MODE_BOOT_SCRIPT}}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();`,
           }}
         />
       </head>
       <body>
+        {/* First, so that the keyboard and a screen reader meet it before the page. */}
+        <TestnetMark />
         {children}
         {/* Here, not in AppShell: every route mounts its own AppShell, and a
             change of mode that moves to another page must keep its splash. */}
         <ModeSplash />
         <BootnodeBanner />
         <ConnectResume />
+        <UnlockReturn />
+        <PhraseKeyLock />
         <InstallBanner />
         <SentryInit />
       </body>

@@ -37,7 +37,7 @@ passkey.
 
   payButton.onclick = async () => {
     const { hash, reference } = await veil.pay({
-      to: depositAddress,   // full Stellar address, G… or C…
+      to: depositAddress,   // full Stellar address, G…, M… or C…
       amount: '20',         // a string, at most 7 decimals
       asset: 'USDC',        // 'USDC' (default) or 'XLM'
       reference: 'order-123',
@@ -50,8 +50,14 @@ passkey.
 - Call from a click or tap. Browsers block a window opened any other way.
 - A call rejects with an error whose `code` is `cancelled` (the person closed
   the window or pressed Cancel), `refused` (Veil would not take the request,
-  see `message`), or `blocked` (the browser blocked the window).
+  see `message`), or `blocked` (the browser blocked the window). `cancelled`
+  does not prove that nothing was sent: when the network has not confirmed a
+  payment or a call yet, the person can still go back to you. Look on chain
+  before you ask them to do it again.
 - One payment may be at most 1000 (USDC or XLM) during the pilot.
+- Veil's Send opens on the asset you asked for, and it cannot be changed there. The person can
+  still change the amount. Send then says on the check that this is not what you asked for, and
+  the call rejects with `refused` once it was paid.
 - When adding naira, the person can choose to receive USDC: Veil swaps the
   delivered XLM for them in the same flow.
 
@@ -68,6 +74,9 @@ credit anything:
    **right amount**, **to your address**.
    - If your address is a `G…` account, look for a `payment` operation and
      check its `to`, `asset_code`, `asset_issuer` and `amount`.
+   - If you gave an `M…` address (your account with a number in it), look for a
+     `payment` operation and check its `to_muxed`. The number, `to_muxed_id`, says
+     whose payment it is.
    - If your address is a `C…` contract, look for an `invoke_host_function`
      operation and check its `asset_balance_changes` list.
    - **Do not require the sender to be the address `connect()` gave you.**
@@ -87,6 +96,11 @@ credit anything:
    or fewer** (a text memo holds no more). A longer reference is not cut to
    fit: no memo is written and `memo` in the result is `null`. Keep references
    short, and keep personal details out of them, because a memo is public.
+   - Stellar takes no memo on a payment to a `C…` contract, so that payment
+     never has one and `memo` is `null`. Its hash does not say which order it
+     is for. Use a `G…` address if your server has to know that from the chain.
+   - A payment to an `M…` address has no memo either: give each order a number of
+     its own, and find the payment by that.
 5. Accept each hash **once**. Store it with the reference and refuse a repeat.
 6. Check `network` is `mainnet`.
 
@@ -213,6 +227,7 @@ A test id is removed when the partner goes live.
 |---|---|---|---|
 | Stake-Sync | `stakesync` | `stakesync-test` | `http://localhost:3000` |
 | Santa | `santa` | `santa-test` | `http://localhost:8791` |
+| StepVault | not yet | `stepvault-test` | `http://localhost:3000` |
 
 ## Trying it locally
 

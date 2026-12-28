@@ -5,6 +5,7 @@
  * then convert it on the Swap screen. Nothing here signs or sends anything;
  * the person confirms the conversion themselves.
  */
+import { cashOutStand, purchaseStand } from './nairaOrderState'
 import type { NairaCoin } from './ngn'
 
 /** What the person wants to end up holding. */
@@ -47,30 +48,20 @@ export function convertPath(deliveredXlm: number): string {
   return `/swap?from=XLM&to=USDC${amount ? `&amount=${amount}` : ''}`
 }
 
-/** Where a naira order is, in words the page can show. */
-export type OnrampStage = 'waiting' | 'received' | 'done' | 'failed' | 'expired'
-
-const STILL_MOVING = new Set(['pending', 'processing', 'initiated', 'awaiting', 'queued', 'requested'])
-const DONE_WORDS = new Set(['completed', 'complete', 'success', 'successful', 'settled', 'paid', 'delivered'])
-const FAILED_WORDS = new Set(['failed', 'refunded', 'reversed', 'cancelled', 'canceled', 'rejected', 'expired'])
-const RECEIVED_WORDS = new Set(['processing', 'received', 'confirmed', 'funded'])
-
 /**
- * Read the payment service's status word.
- *
- * Whole words only. Matching a piece of a word is how `refund_pending` came to
- * be read as a refund and `unpaid` as paid. A status that is still moving is
- * never an ending, whatever else it says. Anything unrecognised is "waiting",
- * so an odd word keeps the page polling instead of announcing a result.
+ * Where a purchase in naira is. `waiting`: for the transfer, and there is time for it.
+ * `expired`: its time is over, and nobody has seen a transfer. `moving`: under way, and
+ * no more is known. `unclear`: a word that nobody knows. The others are as in
+ * lib/nairaOrderState.ts, which reads the words.
  */
+export type OnrampStage = 'waiting' | 'expired' | 'unclear' | 'moving' | 'returning' | 'returned' | 'cancelling' | 'failed' | 'done'
+
 export function onrampStage(status: string, secondsLeft: number): OnrampStage {
-  const words = String(status ?? '').toLowerCase().split(/[^a-z]+/).filter(Boolean)
-  const has = (set: Set<string>) => words.some((w) => set.has(w))
-  const moving = has(STILL_MOVING)
-  if (!moving && has(DONE_WORDS)) return 'done'
-  if (!moving && has(FAILED_WORDS)) return 'failed'
-  if (has(RECEIVED_WORDS)) return 'received'
-  return secondsLeft <= 0 ? 'expired' : 'waiting'
+  const said = cashOutStand(status)
+  if (said === 'unknown') return 'unclear'
+  if (said === 'expired') return 'expired'
+  const stand = purchaseStand(status)
+  return stand === 'waiting' && secondsLeft <= 0 ? 'expired' : stand
 }
 
 /**

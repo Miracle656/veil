@@ -23,6 +23,7 @@ import * as Sentry from '@sentry/nextjs'
 
 import { buildSponsoredFeeBumpTransaction } from '../feeBump'
 import { getSentryOptIn } from '../sentry'
+import { failedOnLedger, refused } from '../txFailed'
 
 /** Submit an SPP transaction using the wallet's normal fee-payer account. */
 export async function submitPrivateTransaction(params: {
@@ -39,17 +40,13 @@ export async function submitPrivateTransaction(params: {
   })
 
   const sent = await rpc.sendTransaction(submission)
-  if (sent.status === 'ERROR') {
-    throw new Error(
-      `Private transaction rejected: ${sent.errorResult?.toXDR('base64') ?? 'unknown'}`
-    )
-  }
+  if (sent.status === 'ERROR') throw refused(sent)
 
   for (let attempt = 0; attempt < 30; attempt += 1) {
     const result = await rpc.getTransaction(sent.hash)
     if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
       if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Private transaction failed: ${result.status}`)
+        throw failedOnLedger(result, result.status)
       }
 
       recordPrivateTransactionCost(result)

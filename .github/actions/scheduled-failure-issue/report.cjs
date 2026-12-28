@@ -24,19 +24,35 @@ function extractError(logText) {
   return tail.length > LOG_LIMIT ? `[...truncated...]\n${tail.slice(-LOG_LIMIT)}` : tail;
 }
 
-async function listOpenIssues(github, owner, repo) {
+async function listOpenIssues(github, owner, repo, labelNames = [LABEL]) {
+  const seen = new Set();
   const issues = [];
-  for (let page = 1; ; page += 1) {
-    const { data } = await github.rest.issues.listForRepo({
-      owner,
-      repo,
-      state: 'open',
-      labels: LABEL,
-      per_page: 100,
-      page,
-    });
-    issues.push(...data);
-    if (data.length < 100) break;
+  for (const label of labelNames) {
+    if (!label) continue;
+    try {
+      for (let page = 1; ; page += 1) {
+        const { data } = await github.rest.issues.listForRepo({
+          owner,
+          repo,
+          state: 'open',
+          labels: label,
+          per_page: 100,
+          page,
+        });
+        for (const issue of data) {
+          if (!seen.has(issue.number)) {
+            seen.add(issue.number);
+            issues.push(issue);
+          }
+        }
+        if (data.length < 100) break;
+      }
+    } catch (error) {
+      // A label that does not exist on the repo yields 404/422; skip it
+      // instead of failing the whole report step.
+      if (error.status === 404 || error.status === 422) continue;
+      throw error;
+    }
   }
   return issues;
 }
@@ -97,32 +113,54 @@ async function reportScheduledFailure(options) {
 
   const { owner, repo } = context.repo;
   const marker = markerFor(key);
-  const existing = (await listOpenIssues(github, owner, repo))
-    .find((issue) => issue.body?.includes(marker));
+  const extraLabelNames = extraLabels
+    .split(',')
+    .map((label) => label.trim())
+    .filter(Boolean);
   const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
 
   if (status === 'success') {
-    if (!existing) {
+    // On success, close every open issue that this workflow opened. Newer ones
+    // carry its marker. Older ones (#1252, for example) were made before the
+    // marker existed: they have the workflow's extra labels and a title that
+    // starts with `titlePrefix`, but not the `ci-failure` label, so the extra
+    // labels are asked for too.
+    const candidates = await listOpenIssues(github, owner, repo, [LABEL, ...extraLabelNames]);
+    // Only issues this workflow opened itself: never a person's, never a pull request.
+    const toClose = candidates.filter((issue) => {
+      if (issue.pull_request || issue.user?.login !== 'github-actions[bot]') return false;
+      if (issue.body?.includes(marker)) return true;
+      return Boolean(titlePrefix && issue.title?.startsWith(titlePrefix));
+    });
+
+    if (toClose.length === 0) {
       core.info(`No open scheduled failure issue for "${key}".`);
       return;
     }
-    await github.rest.issues.createComment({
-      owner,
-      repo,
-      issue_number: existing.number,
-      body: `Passed in run ${runUrl}`,
-    });
-    await github.rest.issues.update({
-      owner,
-      repo,
-      issue_number: existing.number,
-      state: 'closed',
-      state_reason: 'completed',
-    });
-    core.info(`Closed scheduled failure issue #${existing.number}.`);
+
+    for (const issue of toClose) {
+      await github.rest.issues.createComment({
+        owner,
+        repo,
+        issue_number: issue.number,
+        body: `Passed in run ${runUrl}`,
+      });
+      await github.rest.issues.update({
+        owner,
+        repo,
+        issue_number: issue.number,
+        state: 'closed',
+        state_reason: 'completed',
+      });
+      core.info(`Closed scheduled failure issue #${issue.number}.`);
+    }
     return;
   }
 
+  // Failure path: only the marker-bearing issue is updated, so look it up
+  // using the `ci-failure` label alone (no extra-label fan-out needed).
+  const existing = (await listOpenIssues(github, owner, repo, [LABEL]))
+    .find((issue) => issue.body?.includes(marker));
   await ensureLabel(github, owner, repo);
   const details = failureDetails({ context, jobName, stepName, errorLog, whatToCheck });
   const body = [

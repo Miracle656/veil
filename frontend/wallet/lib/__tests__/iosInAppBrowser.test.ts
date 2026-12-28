@@ -10,6 +10,7 @@
  */
 import {
   isIOSInAppBrowser,
+  isInsideAnotherApp,
   isNonSafariIOS,
   passkeyFailureMessage,
 } from '../iosBrowser'
@@ -35,6 +36,26 @@ const notAllowed = () => {
   e.name = 'NotAllowedError'
   return e
 }
+
+const ANDROID = 'Mozilla/5.0 (Linux; Android 13; SM-A135F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36'
+const ANDROID_WEBVIEW = 'Mozilla/5.0 (Linux; Android 13; SM-A135F Build/TP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0 Mobile Safari/537.36'
+
+describe('isInsideAnotherApp', () => {
+  it('knows both kinds of phone', () => {
+    for (const inside of [TELEGRAM_WEBVIEW, FACEBOOK_WEBVIEW, ANDROID_WEBVIEW, `${ANDROID} Instagram 350.0`]) expect(isInsideAnotherApp(inside, 5)).toBe(true)
+  })
+
+  // Breaks: somebody in Safari or Chrome is sent to the browser that they are in.
+  it('leaves every real browser alone', () => {
+    for (const browser of [SAFARI_IOS, CHROME_IOS, ANDROID, DESKTOP_CHROME]) expect(isInsideAnotherApp(browser, 5)).toBe(false)
+  })
+
+  it('is no other app when Veil is on the Home screen', () => {
+    Object.defineProperty(navigator, 'standalone', { value: true, configurable: true })
+    expect(isInsideAnotherApp(TELEGRAM_WEBVIEW, 5)).toBe(false)
+    Reflect.deleteProperty(navigator, 'standalone')
+  })
+})
 
 describe('isIOSInAppBrowser', () => {
   it('catches a webview with no vendor marker, by the missing Version token', () => {

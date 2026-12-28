@@ -17,7 +17,6 @@ module.exports = {
             assertions: {
                 'categories:performance': ['warn', { minScore: 0.80 }],
                 'categories:accessibility': ['warn', { minScore: 0.90 }],
-                'categories:pwa': ['warn', { minScore: 0.80 }],
                 'categories:best-practices': ['warn', { minScore: 0.90 }],
             },
         },

@@ -66,7 +66,7 @@ async function usdcOnStellar(holder: string): Promise<bigint> {
 
 /** The route, called in-process the way the page calls it. */
 const routeFetch = async (input: string, init?: RequestInit) =>
-  init?.method === 'POST' ? POST(new Request(`http://localhost${input}`, init)) : GET()
+  init?.method === 'POST' ? POST(new Request(`http://localhost${input}`, init)) : GET(new Request('http://localhost/api/cctp/deliver'))
 
 describe('a deposit from Base Sepolia, live', () => {
   it('burns on Base Sepolia and arrives on Stellar, less only Circle’s fee, with Veil paying the Stellar fee', async () => {
@@ -78,7 +78,7 @@ describe('a deposit from Base Sepolia, live', () => {
     console.log(`Base Sepolia ${key.address}: ${usdc} USDC units, ${eth} wei`)
     if (usdc < AMOUNT || eth === 0n) throw new Error(`Fund ${key.address} with Base Sepolia USDC and a little ETH first.`)
 
-    const info = await (await GET()).json()
+    const info = await (await GET(new Request('http://localhost/api/cctp/deliver'))).json()
     const feeBps = info.sources.find((s: { domain: number }) => s.domain === BASE_SEPOLIA.domain)?.fastFeeBps ?? null
     const fast = FAST && feeBps !== null ? { maxFee: fastMaxFee(AMOUNT, feeBps) } : null
     const before = await usdcOnStellar(RECIPIENT)

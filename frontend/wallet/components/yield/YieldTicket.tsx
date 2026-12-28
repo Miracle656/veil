@@ -1,7 +1,8 @@
 'use client'
 
 /**
- * The yield screen's ticket (app/yield), its one block of colour: put test
+ * The yield screen's ticket on testnet (app/yield; mainnet's is LendTicket.tsx),
+ * its one block of colour: put test
  * USDC into a place, move all of it from one place to another, or withdraw all
  * of it. Getting test USDC with the spending account's test XLM is a step of
  * putting in, opened from it. Each asks for the passkey once. A move is two
@@ -13,6 +14,7 @@ import { Row } from '@/components/defi/screen'
 import { Pending } from '@/components/ui/primitives'
 import { isPending, type Read } from '@/hooks/useReads'
 import { formatApy } from '@/lib/blendReserves'
+import { NO_PASSKEY_HERE, hasNoPasskeyHere } from '@/lib/feePayer'
 import type { SpendingFunds } from '@/lib/yield/spending'
 import { formatUnits, minimumOut, parseUnits } from '@/lib/yield/testUsdc'
 import { formatAmount, type YieldVenue } from '@/lib/yield/venues'
@@ -55,7 +57,7 @@ function listOf(names: readonly string[]): string {
 }
 
 /** One choice of place, as radio buttons under a name. */
-function PlacePick({
+export function PlacePick({
   title,
   name,
   places,
@@ -219,7 +221,8 @@ export function YieldTicket({
   }
   const nothingHeld = heldWords !== null
 
-  const choosing = busy !== null || !ready
+  const noPasskey = ready && hasNoPasskeyHere()
+  const choosing = busy !== null || !ready || noPasskey
 
   return (
     <section
@@ -228,7 +231,7 @@ export function YieldTicket({
       data-long={action === 'put' && usdcText.length > 7 ? '' : undefined}
       className="veil-form on-sand veil-yield-ticket"
     >
-      <div role="radiogroup" aria-label="What to do" className="veil-seg">
+      <div role="radiogroup" aria-label="What to do" data-tour="yield-action" className="veil-seg">
         {ACTIONS.map((a) => (
           <button
             key={a.id}
@@ -241,6 +244,8 @@ export function YieldTicket({
           </button>
         ))}
       </div>
+
+      {noPasskey && <p className="veil-error">{NO_PASSKEY_HERE}</p>}
 
       {action === 'get' && (
         <>
@@ -310,7 +315,7 @@ export function YieldTicket({
             detail={rateWords}
             allowed={takesDeposits}
           />
-          <div>
+          <div data-tour="yield-amount">
             <div className="veil-form__line">
               <label htmlFor="yield-usdc">Amount</label>
               <span>

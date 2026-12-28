@@ -2,11 +2,13 @@
 
 import { Pending, PendingRows } from '@/components/ui/primitives'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Horizon, Keypair } from '@stellar/stellar-sdk'
 
 import { useInactivityLock } from '@/hooks/useInactivityLock'
-import { EMPTY_WALLET_MESSAGE, isHorizonNotFound } from '@/lib/horizonError'
+import { depositAssets } from '@/lib/depositAddresses'
+import { EMPTY_WALLET_MESSAGE, errorInWords, isHorizonNotFound } from '@/lib/horizonError'
 import { getNetwork, getUsdcIssuer } from '@/lib/network'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
@@ -21,6 +23,7 @@ import {
   type HorizonBalanceLike,
   type Trustline,
 } from '@/lib/trustlines'
+import { submitClassic } from '@/lib/submitClassic'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import {
   calculateSpendableAfterTrustline,
@@ -173,7 +176,7 @@ export default function AssetsPage() {
       // An account nothing has been sent to yet has been read: it holds nothing.
       const empty = isHorizonNotFound(err)
       if (empty) setUnread(false)
-      setStatus({ kind: 'error', message: empty ? EMPTY_WALLET_MESSAGE : errorMessage(err) })
+      setStatus({ kind: 'error', message: empty ? EMPTY_WALLET_MESSAGE : errorInWords(err) })
     } finally {
       setLoading(false)
     }
@@ -205,6 +208,21 @@ export default function AssetsPage() {
     }
   }, [manualIssuer, server])
 
+  // Another page can open the question for an asset that Veil knows: /assets?add=EURC. Its issuer never comes from the link.
+  const [asked, setAsked] = useState(false)
+  /** They came from the form of a new deposit address, which needs the asset, and go back to it. */
+  const [forAddress, setForAddress] = useState(false)
+  useEffect(() => setForAddress(new URLSearchParams(window.location.search).get('back') === 'address'), [])
+  useEffect(() => {
+    if (asked || loading || unread) return
+    setAsked(true)
+    const code = new URLSearchParams(window.location.search).get('add')
+    const known = depositAssets(network.name).find((asset) => asset.code === code && asset.event !== 'native')
+    if (!known) return
+    const issuer = known.event.split(':')[1]
+    if (!hasTrustline(balances, known.code, issuer)) setPendingAsset({ code: known.code, issuer })
+  }, [asked, loading, unread, balances])
+
   const submitChangeTrust = useCallback(
     async (code: string, issuer: string, remove: boolean) => {
       setStatus({ kind: 'busy', message: remove ? `Removing trustline and reclaiming ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve…` : `Adding trustline and locking ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve…` })
@@ -223,13 +241,13 @@ export default function AssetsPage() {
           remove,
         })
         tx.sign(signer)
-        const res = await server.submitTransaction(tx)
+        const hash = await submitClassic(server, tx)
 
         setStatus({
           kind: 'success',
           message: remove
-            ? `Removed trustline for ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve returned to your spendable balance! (Tx: ${res.hash.slice(0, 8)}…)`
-            : `Now trusting ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM locked as reserve. (Tx: ${res.hash.slice(0, 8)}…)`,
+            ? `Removed trustline for ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve returned to your spendable balance! (Tx: ${hash.slice(0, 8)}…)`
+            : `Now trusting ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM locked as reserve. (Tx: ${hash.slice(0, 8)}…)`,
         })
         setPendingAsset(null)
         await loadAccount()
@@ -242,7 +260,7 @@ export default function AssetsPage() {
         }
         setStatus({
           kind: 'error',
-          message: err instanceof PasskeyCeremonyError ? err.message : errorMessage(err),
+          message: err instanceof PasskeyCeremonyError ? err.message : errorInWords(err),
         })
       }
     },
@@ -340,6 +358,9 @@ export default function AssetsPage() {
             }}
           >
             <p style={{ fontSize: '0.875rem', color: 'var(--fg)' }}>{status.message}</p>
+            {status.kind === 'success' && forAddress && (
+              <p style={{ marginTop: '0.75rem' }}><Link href="/receive/addresses" className="veil-btn veil-btn--sm">Back to your deposit address</Link></p>
+            )}
           </div>
         )}
 

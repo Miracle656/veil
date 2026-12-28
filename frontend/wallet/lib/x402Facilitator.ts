@@ -13,7 +13,7 @@
  *     own events are read. Other contracts' events are ignored, and the token
  *     may not also mint, burn or claw back.
  *   - Its fee ceiling is 50,000 stroops (x402 issue #3515), and such a payment
- *     costs more. This one pays up to the fee relay's cap for a send, 2 XLM.
+ *     costs more. This one pays as much as the fee relay does for one call.
  *
  * Everything else follows the reference facilitator (@x402/stellar 2.34.0),
  * reason codes included: one `transfer` of exactly the price, to exactly the
@@ -23,7 +23,9 @@
  * wallet's own rules (its spending limit and its list of recipients) decide.
  *
  * It settles payments from Veil v2 wallets only, in testnet XLM, USDC or EURC:
- * the same calls the fee relay pays for (lib/v2/relayPolicy.ts).
+ * the same calls the fee relay pays for (lib/v2/relayPolicy.ts). One seller is
+ * the exception: Veil's own demo (app/api/x402/demo), which ordinary accounts
+ * pay too, and only at its own price to its own address.
  */
 import { Address, StrKey, scValToNative, xdr, type Keypair, type rpc } from '@stellar/stellar-sdk'
 
@@ -43,6 +45,7 @@ import {
 import { createWindowLimiter, planRelay } from './v2/relayPolicy'
 import { contractErrors } from './v2/submit'
 import { ESTIMATED_LEDGER_SECONDS, MAX_TIMEOUT_SECONDS, X402_VERSION, parseAmountUnits, type PaymentRequirements } from './x402'
+import type { SettleOutcome } from './x402Seller'
 
 export const FACILITATOR_NETWORK = 'stellar:testnet'
 /** Ledgers a permission may outlive the price's timeout by: the reference facilitator's tolerance. */
@@ -141,7 +144,7 @@ function addressOf(value: xdr.ScVal | undefined): string | null {
  */
 export function readPaymentRequest(
   body: unknown,
-  ctx: { latestLedger: number; facilitator: string; tokens: readonly string[] },
+  ctx: { latestLedger: number; facilitator: string; tokens: readonly string[]; anyAccount?: boolean },
 ): Read {
   if (!isRecord(body) || !isRecord(body.paymentPayload) || !isRecord(body.paymentRequirements)) {
     return fail(REASONS.malformed, 'Send { x402Version, paymentPayload, paymentRequirements }.')
@@ -219,7 +222,7 @@ export function readPaymentRequest(
     return fail(REASONS.wrongAmount, 'The payment is for a different amount from the price.', from)
   }
   if (from === ctx.facilitator) return fail(REASONS.facilitatorIsPayer, 'The facilitator cannot be the payer.', from)
-  if (!StrKey.isValidContract(from)) return fail(REASONS.payerNotSupported, PAYER_NOT_SUPPORTED, from)
+  if (!ctx.anyAccount && !StrKey.isValidContract(from)) return fail(REASONS.payerNotSupported, PAYER_NOT_SUPPORTED, from)
 
   const auth = host.auth()
   if (auth.length === 0) return fail(REASONS.noAuth, "The payment carries no payer's permission.", from)
@@ -314,6 +317,10 @@ function refusalText(sim: rpc.Api.SimulateTransactionErrorResponse): string {
 export interface FacilitatorContext {
   key: Keypair
   server: rpc.Server
+  /** Who asks, as the limits count callers. */
+  caller: string
+  /** Set by a seller of Veil's own, which names its price itself: ordinary accounts may pay it, not only v2 wallets. */
+  anyAccount?: boolean
 }
 
 type Vetted = { ok: true; payment: CheckedPayment } | ({ ok: false } & Problem)
@@ -321,9 +328,11 @@ type Vetted = { ok: true; payment: CheckedPayment } | ({ ok: false } & Problem)
 /** Everything but the simulation: the request, the fee payer's own rule, and that the payer is a Veil v2 wallet. */
 async function vet(body: unknown, ctx: FacilitatorContext): Promise<Vetted> {
   const latest = await ctx.server.getLatestLedger()
-  const read = readPaymentRequest(body, { latestLedger: latest.sequence, facilitator: ctx.key.publicKey(), tokens: scope.tokens })
+  const read = readPaymentRequest(body, { latestLedger: latest.sequence, facilitator: ctx.key.publicKey(), tokens: scope.tokens, anyAccount: ctx.anyAccount })
   if (!read.ok) return read
   const { payment } = read
+  // An ordinary account's one permission, for exactly this transfer, is all there is to check: readPaymentRequest did.
+  if (ctx.anyAccount && StrKey.isValidEd25519PublicKey(payment.payer)) return read
   const plan = planRelay(payment.func, payment.auth, scope)
   if (!plan.ok || plan.kind !== 'send') return fail(REASONS.wrongOperation, plan.ok ? 'The payment is not a transfer.' : plan.reason, payment.payer)
   if (!(await isVeilWallet(ctx.server, payment.payer))) return fail(REASONS.payerNotSupported, PAYER_NOT_SUPPORTED, payment.payer)
@@ -337,6 +346,9 @@ type Simulated =
 /** The payment from the fee payer, simulated in enforce mode, then its events and its fee. */
 async function simulate(payment: CheckedPayment, ctx: FacilitatorContext): Promise<Simulated> {
   const prepared = await prepareAsFeePayer(ctx.server, ctx.key, { func: payment.func, auth: payment.auth })
+  if (!prepared.ok && prepared.outside !== undefined) {
+    return fail(REASONS.payerNotSupported, `The payer's wallet runs a contract that is not Veil's: ${prepared.outside}.`, payment.payer)
+  }
   if (!prepared.ok) return fail(REASONS.simulationFailed, refusalText(prepared.sim), payment.payer)
   const events = checkTransferEvents(prepared.sim.events ?? [], {
     asset: payment.requirement.asset,
@@ -346,13 +358,14 @@ async function simulate(payment: CheckedPayment, ctx: FacilitatorContext): Promi
   })
   if (events) return { ok: false, ...events, payer: payment.payer }
   // What is sent must still be only the payer's own permission.
-  if (!planRelay(payment.func, authOf(prepared.prepared), scope).ok) {
+  const signed = authOf(prepared.prepared)
+  if (signed.length !== 1 || signed[0].toXDR('base64') !== payment.auth[0].toXDR('base64')) {
     return fail(REASONS.wrongOperation, 'The payment changed while it was prepared.', payment.payer)
   }
-  if (prepared.fee > MAX_FEE_STROOPS.send) {
+  if (prepared.fee > MAX_FEE_STROOPS) {
     return fail(
       REASONS.feeTooHigh,
-      `Settling it would cost up to ${xlm(prepared.fee)} XLM in fees, more than the ${xlm(MAX_FEE_STROOPS.send)} XLM Veil pays.`,
+      `Settling it would cost up to ${xlm(prepared.fee)} XLM in fees, more than the ${xlm(MAX_FEE_STROOPS)} XLM Veil pays.`,
       payment.payer,
     )
   }
@@ -386,7 +399,7 @@ export async function settlePayment(body: unknown, ctx: FacilitatorContext): Pro
     const simulated = await simulate(payment, ctx)
     if (!simulated.ok) return failed(simulated)
     const { prepared } = simulated
-    const sent = await sendAsFeePayer(ctx.server, ctx.key, prepared.prepared, prepared.fee)
+    const sent = await sendAsFeePayer(ctx.server, ctx.key, prepared.prepared, prepared.fee, ctx.caller)
     if (!sent.ok) {
       return failed({ reason: sent.status === 429 ? 'facilitator_budget_spent' : 'transaction_failed', message: sent.error, payer: payment.payer }, sent.hash)
     }
@@ -395,6 +408,28 @@ export async function settlePayment(body: unknown, ctx: FacilitatorContext): Pro
       feeStroops: sent.feeStroops,
     }
   })
+}
+
+/**
+ * Settles a payment to Veil's own demo seller, whoever made it: `requirement`
+ * is the seller's price, as readPayment returned it (lib/x402Seller.ts).
+ */
+export async function settleForDemo(requirement: PaymentRequirements, transaction: string, key: Keypair, caller: string): Promise<SettleOutcome> {
+  let response: SettleResponse
+  try {
+    const body = {
+      x402Version: X402_VERSION,
+      paymentPayload: { x402Version: X402_VERSION, accepted: requirement, payload: { transaction } },
+      paymentRequirements: requirement,
+    }
+    response = (await settlePayment(body, { key, server: testnetServer(), caller, anyAccount: true })).response
+  } catch (error: unknown) {
+    console.error('[x402 demo]', error instanceof Error ? error.message : error)
+    // Nothing was sent: once it is, sendAsFeePayer answers whatever happens.
+    return { ok: false, status: 502, reason: 'The network could not be reached. Nothing was charged.' }
+  }
+  if (response.success) return { ok: true, settlement: response }
+  return { ok: false, status: 402, reason: response.errorMessage ?? 'The payment did not settle.', settlement: response }
 }
 
 /** GET /supported: the one kind settled here, and the account that pays the fees. */
@@ -434,7 +469,7 @@ export async function facilitatorPost(req: Request, action: 'verify' | 'settle')
   } catch {
     body = null
   }
-  const ctx = { key, server: testnetServer() }
+  const ctx = { key, server: testnetServer(), caller }
   try {
     if (action === 'verify') return json(await verifyPayment(body, ctx))
     return json((await settlePayment(body, ctx)).response)

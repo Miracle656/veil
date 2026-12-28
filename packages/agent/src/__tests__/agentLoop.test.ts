@@ -334,6 +334,35 @@ describe('runAgent', () => {
     expect(llm.systemPrompts[0]).toContain('CAPABILITY BOUNDARY')
   })
 
+  // Breaks: asked "what is my address?", the assistant gives the contract address to be paid at.
+  it('is told to give the spending address, and only that one, to receive with', async () => {
+    const llm = scripted([{ text: `Your spending address is ${FEE_PAYER}.`, toolCalls: [] }])
+    await runAgent('What is my address?', CONTRACT_ADDRESS, [], FEE_PAYER, undefined, llm)
+    const prompt = llm.systemPrompts[0]
+    const rule = prompt.split('\n').find((line) => line.includes('RECEIVING:')) ?? ''
+
+    expect(rule).toContain('asks for their address, or where to receive money or be paid')
+    expect(rule).toContain(`give only their spending address, ${FEE_PAYER}, in full`)
+    expect(rule).toContain('the Receive screen shows it with a QR code')
+    expect(rule).toContain('Never offer the contract address (C...) as a place to send money.')
+    expect(rule).not.toContain(CONTRACT_ADDRESS)
+    // The one line that names the contract address says what it is not for.
+    const named = prompt.split('\n').filter((line) => line.includes(CONTRACT_ADDRESS))
+    expect(named).toHaveLength(1)
+    expect(named[0]).toContain('not for receiving')
+  })
+
+  it('is told to open Receive, not to give the contract address, when it has no spending address', async () => {
+    for (const spending of [undefined, CONTRACT_ADDRESS]) {
+      const llm = scripted([{ text: 'Open Receive to see it.', toolCalls: [] }])
+      await runAgent('Where can I be paid?', CONTRACT_ADDRESS, [], spending, undefined, llm)
+      const rule = llm.systemPrompts[0].split('\n').find((line) => line.includes('RECEIVING:')) ?? ''
+      expect(rule).toContain('you cannot see their spending address (G...) here, and call open_screen with receive')
+      expect(rule).toContain('Never offer the contract address (C...) as a place to send money.')
+      expect(rule).not.toContain(CONTRACT_ADDRESS)
+    }
+  })
+
   it('refuses to estimate a price when no registered price source can provide it', async () => {
     const llm = scripted([
       {

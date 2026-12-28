@@ -69,9 +69,7 @@ jest.mock('@stellar/stellar-sdk', () => ({
 
 // ── ./utils mock ──────────────────────────────────────────────────────────────
 jest.mock('../src/utils', () => ({
-  // Real round-tripping implementations (not fixed stubs): resolveUserId()
-  // persists via bufferToHex and reads back via hexToUint8Array, so the two
-  // must agree with each other across calls for the persistence test below.
+  // Real round-tripping implementations (not fixed stubs).
   bufferToHex: jest.fn((input: Uint8Array | ArrayBuffer) => {
     const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
     return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -178,20 +176,13 @@ describe('WebAuthn unicode normalization tests', () => {
       await result.current.register(nameNFD);
     });
 
-    // user.name still converges via NFC normalization of the display name.
-    // user.id is independent of the username (persisted per-device, see
-    // resolveUserId in useInvisibleWallet.ts) — it converges here because
-    // both calls share the same storage, not because of Unicode normalization.
+    // user.name converges via NFC normalization of the display name. user.id is
+    // a random number for every passkey, whatever its name (passkeyNumber.test.ts).
     expect(capturedUserOptions).toHaveLength(2);
     const [optionsNFC, optionsNFD] = capturedUserOptions;
 
     expect(optionsNFC.name).toBe(optionsNFD.name);
     expect(optionsNFC.displayName).toBe(optionsNFD.displayName);
-
-    // Verify user ID buffer equality
-    const userIdNFC = new Uint8Array(optionsNFC.id);
-    const userIdNFD = new Uint8Array(optionsNFD.id);
-    expect(userIdNFC).toEqual(userIdNFD);
 
     // Confirm signing works after registration
     mockCredentialsGet.mockResolvedValueOnce(makeMockAssertionCredential());

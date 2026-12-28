@@ -8,7 +8,7 @@
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 
-import { explorer, shortAddress } from '@/components/defi/screen'
+import { shortAddress } from '@/components/defi/screen'
 import { PendingRows } from '@/components/ui/primitives'
 import {
   DEFAULT_LIMIT_XLM,
@@ -19,16 +19,19 @@ import {
 } from '@/lib/v2/agentLimits'
 
 import type { AgentKey } from './AgentBar'
-import { Act, ShopIcon } from './ui'
+import { Act, ShopIcon, WentWrong, onTestnet, type Problem } from './ui'
 
 export function AllowForm({
   ready,
   busy,
+  problem,
   onGrant,
 }: {
   /** There is a test wallet to give the key to. */
   ready: boolean
   busy: string | null
+  /** What went wrong with the last button pressed. */
+  problem: Problem | null
   onGrant: (limitXlm: number, shopNames: string[]) => void
 }) {
   const [limitText, setLimitText] = useState(String(DEFAULT_LIMIT_XLM))
@@ -39,7 +42,7 @@ export function AllowForm({
     <section aria-label="What you allow" data-area="allow" className={`veil-form ${ready ? 'on-lilac' : 'bg-card'}`}>
       <h2 className="veil-h2">What you allow</h2>
 
-      <div>
+      <div data-tour="agent-limit">
         <div className="veil-form__line">
           <label htmlFor="agent-limit">Daily limit</label>
         </div>
@@ -58,7 +61,7 @@ export function AllowForm({
         {!limit.ok && <p className="veil-error mt-3">{limit.reason}</p>}
       </div>
 
-      <div>
+      <div data-tour="agent-shops">
         <p className="veil-form__line">Shops it may pay</p>
         <div className="veil-ticks" role="group" aria-label="Shops it may pay">
           {SHOP_NAMES.map((name) => {
@@ -80,7 +83,7 @@ export function AllowForm({
         {picked.length === 0 && <p className="veil-error mt-3">Pick at least one shop.</p>}
       </div>
 
-      <div className="veil-form__go">
+      <div className="veil-form__go" data-tour="agent-give">
         <Act
           id="grant"
           busy={busy}
@@ -91,6 +94,7 @@ export function AllowForm({
         >
           Give the agent its key
         </Act>
+        <WentWrong problem={problem} at="grant" />
         <p className="veil-hint text-center">{ready ? '1 passkey prompt' : 'Make the test wallet first.'}</p>
       </div>
     </section>
@@ -105,6 +109,7 @@ export function AllowPanel({
   unread,
   listContract,
   busy,
+  problem,
   onChange,
   onTakeAway,
   onReadAgain,
@@ -119,6 +124,8 @@ export function AllowPanel({
   unread: boolean
   listContract: string
   busy: string | null
+  /** What went wrong with the last button pressed. */
+  problem: Problem | null
   /** Says whether the change went through. */
   onChange: (change: 'add' | 'remove', address: string, id: string) => Promise<boolean>
   onTakeAway: () => void
@@ -150,7 +157,7 @@ export function AllowPanel({
     <section aria-label="What you allow" data-area="allow" className="veil-form bg-card">
       <h2 className="veil-h2">What you allow</h2>
 
-      <div>
+      <div data-tour="agent-limit">
         <p className="veil-form__line">
           <span>Daily limit</span>
           <span>
@@ -162,10 +169,10 @@ export function AllowPanel({
         </span>
       </div>
 
-      <div>
+      <div data-tour="agent-list">
         <p className="veil-form__line">
           <span>Shops it may pay</span>
-          <a href={explorer('contract', listContract)} target="_blank" rel="noreferrer" className="veil-inline">
+          <a href={onTestnet('contract', listContract)} target="_blank" rel="noreferrer" className="veil-inline">
             List contract ↗
           </a>
         </p>
@@ -192,7 +199,7 @@ export function AllowPanel({
                     <span>
                       <strong>{name ?? 'An address you added'}</strong>
                       <a
-                        href={explorer(address.startsWith('G') ? 'account' : 'contract', address)}
+                        href={onTestnet(address.startsWith('G') ? 'account' : 'contract', address)}
                         target="_blank"
                         rel="noreferrer"
                         className="veil-mono"
@@ -230,6 +237,7 @@ export function AllowPanel({
             </ul>
           </>
         )}
+        <WentWrong problem={problem} at={['add:', 'remove:']} />
       </div>
 
       {list !== null && (
@@ -255,13 +263,15 @@ export function AllowPanel({
             </Act>
           </div>
           {pasteError && <p className="veil-error mt-3">{pasteError}</p>}
+          <WentWrong problem={problem} at="paste" />
         </div>
       )}
 
-      <div className="veil-form__part">
+      <div className="veil-form__part" data-tour="agent-take">
         <Act id="remove-key" busy={busy} onClick={onTakeAway}>
           Take the key away
         </Act>
+        <WentWrong problem={problem} at="remove-key" />
         <p className="veil-hint !mt-0">Each change takes 1 passkey prompt.</p>
       </div>
     </section>

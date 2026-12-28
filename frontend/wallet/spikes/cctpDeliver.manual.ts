@@ -52,7 +52,7 @@ async function paidTo(recipient: string): Promise<bigint> {
 
 describe('cross-chain delivery, live', () => {
   it('names its fee payer and sources', async () => {
-    const res = await GET()
+    const res = await GET(new Request('http://localhost/api/cctp/deliver'))
     expect(res.status).toBe(200)
     const body = await res.json()
     console.log('fee payer', body.relayer, 'sources', JSON.stringify(body.sources))

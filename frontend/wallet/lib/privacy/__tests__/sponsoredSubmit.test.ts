@@ -28,7 +28,7 @@ Object.defineProperty(globalThis, 'crypto', {
 })
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
-jest.mock('@sentry/nextjs', () => ({ captureMessage: jest.fn() }), { virtual: true })
+jest.mock('@sentry/nextjs', () => ({ captureMessage: jest.fn() }))
 
 // Submission is tested for what happens after the fee bump is built; building
 // and signing it is `feeBump.test.ts`'s job.
@@ -545,19 +545,19 @@ describe('submitPrivateTransaction', () => {
     sendTransaction.mockResolvedValue({ status: 'ERROR', hash: SENT_HASH, errorResult })
 
     await expect(submit()).rejects.toThrow(
-      `Private transaction rejected: ${errorResult.toXDR('base64')}`
+      'Nothing was sent. The network rejected this transaction.'
     )
     expect(getTransaction).not.toHaveBeenCalled()
   })
 
   it('rejects when RPC refuses the submission without an error result', async () => {
     sendTransaction.mockResolvedValue({ status: 'ERROR', hash: SENT_HASH })
-    await expect(submit()).rejects.toThrow('Private transaction rejected: unknown')
+    await expect(submit()).rejects.toThrow('Nothing was sent. The network rejected this transaction.')
   })
 
   it('rejects when the transaction fails on chain', async () => {
     getTransaction.mockResolvedValue(confirmed(invocation(), 174_000, FAILED))
-    await expect(submit()).rejects.toThrow('Private transaction failed: FAILED')
+    await expect(submit()).rejects.toThrow('Nothing moved, and only the network fee was taken.')
   })
 
   it('gives up after 30 polls and says to check before retrying', async () => {

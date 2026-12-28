@@ -1,12 +1,14 @@
 import { Asset, Horizon, Keypair, Operation, TransactionBuilder } from '@stellar/stellar-sdk'
 import { getAssetIssuer, USDC_MAINNET_ISSUER } from '@/lib/assets'
 import { inclusionFee } from '@/lib/fees'
+import { loadPayingAccount } from '@/lib/horizonError'
 import { getNetwork } from '@/lib/network'
 import type { NairaCoin } from '@/lib/ngn'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { fetchPlatformFee, type PlatformFee } from '@/lib/platformFee'
 import { spendableNativeXlm } from '@/lib/reserves'
-import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { submitClassic } from '@/lib/submitClassic'
+import { applyTxDeadline } from '@/lib/txValidity'
 
 const Server = Horizon.Server
 
@@ -15,6 +17,13 @@ interface HorizonBalance {
   asset_code?: string
   asset_issuer?: string
   balance: string
+}
+
+/** Whether the account holds the payment and the fee, which are in the same coin. */
+function covers(account: { balances: unknown[] }, amount: number, fee: PlatformFee): boolean {
+  if (fee.assetIssuer === null) return Number(spendableNativeXlm(account as Parameters<typeof spendableNativeXlm>[0])) >= amount + Number(fee.amount)
+  const held = (account.balances as HorizonBalance[]).find((b) => b.asset_code === fee.assetCode && b.asset_issuer === fee.assetIssuer)
+  return Number(held?.balance ?? 0) >= amount + Number(fee.amount)
 }
 
 /**
@@ -46,20 +55,7 @@ export async function previewBillSpendFee(params: {
     const network = getNetwork()
     const horizon = new Server(network.horizonUrl)
     const account = await horizon.loadAccount(feePayerAddress)
-
-    const feeHeld = (account.balances as HorizonBalance[]).find((b) =>
-      fee.assetIssuer === null
-        ? b.asset_type === 'native'
-        : b.asset_code === fee.assetCode && b.asset_issuer === fee.assetIssuer,
-    )
-    const feeAvailable = fee.assetIssuer === null
-      ? Number(spendableNativeXlm(account))
-      : feeHeld ? Number(feeHeld.balance) : 0
-
-    if (feeAvailable >= amountNumber + Number(fee.amount)) {
-      return fee
-    }
-    return null
+    return covers(account, amountNumber, fee) ? fee : null
   } catch {
     return null
   }
@@ -69,8 +65,10 @@ export async function previewBillSpendFee(params: {
  * Spend crypto from the wallet's fee-payer classic account to pay a reserved bill order.
  *
  * Destination is the classic `G…` address returned by the bill reservation.
- * The payment signs with the fee-payer passkey, applying the Veil platform fee as an
- * additional payment operation when the balance covers both.
+ * The payment signs with the fee-payer passkey, applying the Veil fee that the check
+ * showed as an additional payment operation when the balance covers both.
+ *
+ * Throws an UnconfirmedTransactionError when it was sent and may have gone through.
  */
 export async function sendBillPayment(params: {
   destination: string
@@ -78,10 +76,12 @@ export async function sendBillPayment(params: {
   coin: NairaCoin
   signerSecret: string
   skipPasskey?: boolean
-  /** A payment Veil has chosen to carry free. Must match what the preview was told. */
-  noVeilFee?: boolean
+  /** The fee that the check showed (previewBillSpendFee), and null when it showed none. No other is taken. */
+  veilFee: PlatformFee | null
+  /** Told just before it is sent: from here on it may go through. */
+  onSending?: (sent: { hash: string; until: number | null }) => void
 }): Promise<string> {
-  const { destination, amount, coin, signerSecret, skipPasskey = false } = params
+  const { destination, amount, coin, signerSecret, skipPasskey = false, veilFee } = params
   const amountNumber = Number(amount)
   if (!Number.isFinite(amountNumber) || amountNumber <= 0) {
     throw new Error('Invalid payment amount.')
@@ -90,7 +90,7 @@ export async function sendBillPayment(params: {
   const feePayerKp = Keypair.fromSecret(signerSecret)
   const network = getNetwork()
   const horizonServer = new Server(network.horizonUrl)
-  const account = await horizonServer.loadAccount(feePayerKp.publicKey())
+  const account = await loadPayingAccount(() => horizonServer.loadAccount(feePayerKp.publicKey()))
 
   const isUsdc = coin === 'usdc'
   const issuer = isUsdc ? (getAssetIssuer('USDC', network.name) ?? USDC_MAINNET_ISSUER) : null
@@ -124,35 +124,19 @@ export async function sendBillPayment(params: {
     .addOperation(Operation.payment({
       destination,
       asset,
-      amount: String(amountNumber),
+      amount: amountNumber.toFixed(7),
     }))
-    .setTimeout(TX_VALID_SECONDS)
 
-  // Append platform fee if affordable
-  const platformFee = params.noVeilFee ? null : await fetchPlatformFee(coin.toUpperCase(), amountNumber)
-  if (platformFee) {
-    const feeHeld = (account.balances as HorizonBalance[]).find((b) =>
-      platformFee.assetIssuer === null
-        ? b.asset_type === 'native'
-        : b.asset_code === platformFee.assetCode && b.asset_issuer === platformFee.assetIssuer,
-    )
-    const feeAvailable = platformFee.assetIssuer === null
-      ? Number(spendableNativeXlm(account))
-      : feeHeld ? Number(feeHeld.balance) : 0
-
-    if (feeAvailable >= amountNumber + Number(platformFee.amount)) {
-      builder.addOperation(Operation.payment({
-        destination: platformFee.destination,
-        asset: platformFee.assetIssuer
-          ? new Asset(platformFee.assetCode, platformFee.assetIssuer)
-          : Asset.native(),
-        amount: platformFee.amount,
-      }))
-    }
+  if (veilFee && covers(account, amountNumber, veilFee)) {
+    builder.addOperation(Operation.payment({
+      destination: veilFee.destination,
+      asset: veilFee.assetIssuer ? new Asset(veilFee.assetCode, veilFee.assetIssuer) : Asset.native(),
+      amount: veilFee.amount,
+    }))
   }
 
+  await applyTxDeadline(builder, horizonServer)
   const tx = builder.build()
   tx.sign(feePayerKp)
-  const result = await horizonServer.submitTransaction(tx)
-  return result.hash
+  return submitClassic(horizonServer, tx, (hash) => params.onSending?.({ hash, until: Number(tx.timeBounds?.maxTime) || null }))
 }

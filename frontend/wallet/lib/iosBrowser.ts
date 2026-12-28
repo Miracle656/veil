@@ -69,10 +69,23 @@ export function isIOSInAppBrowser(
   if (!isIOS(userAgent, maxTouchPoints)) return false
   // A real third-party browser is a different problem with a different answer.
   if (isNonSafariIOS(userAgent, maxTouchPoints)) return false
-  if (/FBAN|FBAV|Instagram|LinkedInApp|Line\/|MicroMessenger|Snapchat|Twitter|musical_ly|TikTok|WhatsApp|Telegram/i.test(userAgent)) {
-    return true
-  }
+  if (OTHER_APPS.test(userAgent)) return true
   return !/Version\/\d/.test(userAgent)
+}
+
+/** Apps that open links in a browser of their own, by the names they put into it. */
+const OTHER_APPS = /FBAN|FBAV|Instagram|LinkedInApp|Line\/|MicroMessenger|Snapchat|Twitter|musical_ly|TikTok|WhatsApp|Telegram/i
+
+/**
+ * Whether the page is open inside another app, on an iPhone or on Android. A
+ * passkey often fails there, and what is kept there is apart from the browser.
+ * `; wv)` is how Android's own web view names itself. It is a guess, like the
+ * one above, and Veil on the Home screen is no other app.
+ */
+export function isInsideAnotherApp(userAgent: string = navigator.userAgent, maxTouchPoints = navigator.maxTouchPoints): boolean {
+  if ((navigator as Navigator & { standalone?: boolean }).standalone === true) return false
+  if (isIOS(userAgent, maxTouchPoints)) return isIOSInAppBrowser(userAgent, maxTouchPoints)
+  return /Android/.test(userAgent) && (/; wv\)/.test(userAgent) || OTHER_APPS.test(userAgent))
 }
 
 /**

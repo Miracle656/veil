@@ -94,6 +94,16 @@
   text-overflow: ellipsis;
 }
 
+.agent-network-note {
+  margin: 0;
+  padding: 0.625rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
 /* ── Messages scroll area ──────────────────────────────────────────────── */
 .agent-messages {
   flex: 1;
@@ -296,9 +306,3 @@
 }
 .agent-send--disabled:hover { background: rgba(253,218,36,0.3); }
 .agent-send--disabled:active { transform: none; }
-
-@media (hover: hover) and (pointer: fine) {
-  .vw-recv-tile:hover { border-color: var(--gold); color: var(--accent); }
-  .vw-recv-tile--gold:hover { color: var(--near-black); }
-  .vw-contract-row:hover { border-color: var(--lilac); }
-}

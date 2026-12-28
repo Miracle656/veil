@@ -21,6 +21,7 @@ import {
     extractP256PublicKey,
     computeWalletAddress,
 } from './utils';
+import { defaultPasskeyLabel } from './passkeyLabel';
 import { assertionPublicKeyCandidates } from './crypto/assertionKey';
 
 // Re-export types from the main module
@@ -108,8 +109,10 @@ export class InvisibleWallet {
     async register(username?: string): Promise<RegisterResult> {
         const challenge = crypto.getRandomValues(new Uint8Array(32));
         const normalizedUsername = username ? username.normalize('NFC') : undefined;
-        const name = normalizedUsername || 'Veil User';
-        const userId = normalizedUsername ? new TextEncoder().encode(normalizedUsername) : crypto.getRandomValues(new Uint8Array(16));
+        // Always a new number, whatever the name: an authenticator keeps one
+        // resident passkey for each, so this one stands beside those that are there.
+        const userId = crypto.getRandomValues(new Uint8Array(16));
+        const name = normalizedUsername || defaultPasskeyLabel(userId);
 
         const credential = await navigator.credentials.create({
             publicKey: {

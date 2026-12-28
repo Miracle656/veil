@@ -34,39 +34,33 @@ describe('buying USDC with naira', () => {
 })
 
 describe('onrampStage', () => {
-  it('waits until the service says otherwise', () => {
-    expect(onrampStage('pending', 600)).toBe('waiting')
-    expect(onrampStage('initiated', 600)).toBe('waiting')
-    expect(onrampStage('', 600)).toBe('waiting')
-    expect(onrampStage('something_new', 600)).toBe('waiting')
-  })
-
-  it('says the naira is in once the service is working on the payout', () => {
-    expect(onrampStage('processing', 600)).toBe('received')
-    expect(onrampStage('payment_received', 600)).toBe('received')
-    // Still received after the account's window has closed: the money is in.
-    expect(onrampStage('processing', 0)).toBe('received')
-  })
-
-  it('reads an ending by whole words', () => {
-    expect(onrampStage('completed', 600)).toBe('done')
-    expect(onrampStage('SUCCESS', 600)).toBe('done')
-    expect(onrampStage('settled', 0)).toBe('done')
-    expect(onrampStage('failed', 600)).toBe('failed')
-    expect(onrampStage('refunded', 600)).toBe('failed')
-  })
-
-  it('does not take a piece of a word, or a status still moving, for an ending', () => {
-    expect(onrampStage('unpaid', 600)).toBe('waiting')
-    expect(onrampStage('incomplete', 600)).toBe('waiting')
-    expect(onrampStage('refund_pending', 600)).toBe('waiting')
-    expect(onrampStage('pending_completion', 600)).toBe('waiting')
-    expect(onrampStage('unsuccessful', 600)).toBe('waiting')
-  })
-
-  it('is expired only when nothing arrived before the window closed', () => {
-    expect(onrampStage('pending', 0)).toBe('expired')
-    expect(onrampStage('pending', -5)).toBe('expired')
+  it.each([
+    ['pending', 600, 'waiting'],
+    ['initiated', 600, 'waiting'],
+    ['unpaid', 600, 'waiting'],
+    ['pending', 0, 'expired'],
+    ['pending', -5, 'expired'],
+    ['', 600, 'unclear'],
+    ['transmitting', 600, 'unclear'],
+    ['incomplete', 0, 'unclear'],
+    ['unsuccessful', 600, 'unclear'],
+    ['expired (timeout)', 600, 'expired'],
+    ['processing', 600, 'moving'],
+    // What moves is not over with its time.
+    ['processing', 0, 'moving'],
+    ['not settled', 600, 'moving'],
+    ['refund_pending', 0, 'returning'],
+    ['cancel_requested', 600, 'cancelling'],
+    ['refunded', 600, 'returned'],
+    ['refund completed', 600, 'returned'],
+    ['failed', 600, 'failed'],
+    ['refund_failed', 600, 'failed'],
+    ['completed', 600, 'done'],
+    ['SUCCESS', 600, 'done'],
+    ['disbursed', 600, 'done'],
+    ['settled', 0, 'done'],
+  ])('"%s" with %s seconds left is %s', (word, left, stage) => {
+    expect(onrampStage(word, left)).toBe(stage)
   })
 })
 

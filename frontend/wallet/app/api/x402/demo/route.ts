@@ -8,8 +8,11 @@
  *
  * Stellar TESTNET only: the price is 0.001 US dollars in testnet USDC, or in
  * testnet EURC at the euro rate from Veil's price guard, and the facilitator
- * used serves testnet only. No real money can be spent here. This server
- * holds no key; see lib/x402Seller.ts.
+ * used serves testnet only. No real money can be spent here.
+ *
+ * Veil's own facilitator settles the payment where it is set up
+ * (lib/x402Facilitator.ts). Elsewhere the public one is asked, which pays at
+ * most 0.005 XLM in fees and so refuses while testnet's storage is dear.
  *
  * Set `X402_DEMO=off` to switch it off, or `X402_DEMO_EURC=off` to take USDC
  * only.
@@ -18,6 +21,9 @@ import { NextRequest, NextResponse } from 'next/server'
 
 import { HEADER_PAYMENT_REQUIRED, HEADER_PAYMENT_RESPONSE, HEADER_PAYMENT_SIGNATURE, X402Refused } from '@/lib/x402'
 import { formatGuardPrice } from '@/lib/priceGuard'
+import { relayerKey } from '@/lib/v2/feePayer'
+import { createWindowLimiter } from '@/lib/v2/relayPolicy'
+import { settleForDemo } from '@/lib/x402Facilitator'
 import {
   TESTNET_EURC_CONTRACT,
   demoOffers,
@@ -35,6 +41,8 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 const noStore = { 'Cache-Control': 'no-store' }
+const PAYMENTS_PER_HOUR = 60
+const paymentsByCaller = createWindowLimiter(PAYMENTS_PER_HOUR, 3_600_000)
 
 // One reading of the price guard prices the euro offer for a minute.
 const euroRate = euroRateReader(readTestnetEuroRate)
@@ -67,7 +75,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: message, code: 'invalid_payment' }, { status: 400, headers: noStore })
   }
 
-  const outcome = await settleWithFacilitator(config, payment.requirement, payment.transaction)
+  const key = relayerKey()
+  const caller = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  if (key && !paymentsByCaller.take(caller)) {
+    return NextResponse.json({ error: 'Too many payments from here. Try again within the hour.', code: 'rate_limited' }, { status: 429, headers: noStore })
+  }
+  const outcome = key
+    ? await settleForDemo(payment.requirement, payment.transaction, key, caller)
+    : await settleWithFacilitator(config, payment.requirement, payment.transaction)
   if (!outcome.ok) {
     const receipt = encodeX402Header(outcome.settlement ?? { success: false, errorReason: 'not_settled' })
     return NextResponse.json(

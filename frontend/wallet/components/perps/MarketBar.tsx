@@ -4,6 +4,7 @@
  * The top of the perps screen: the chosen market, whose name opens the list of
  * them, its price, and its other numbers in a line below.
  */
+import type { ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 
 import { Stat } from '@/components/defi/screen'
@@ -23,6 +24,7 @@ export function MarketBar({
   inspection,
   guardPending,
   change,
+  around,
 }: {
   info: PerpsMarketInfo
   /** Opens the list of markets. */
@@ -36,6 +38,8 @@ export function MarketBar({
   guardPending: boolean
   /** The asset's change over the last day, in percent: undefined while it is read, null when unknown. */
   change: number | null | undefined
+  /** The button that starts the page's tour. */
+  around?: ReactNode
 }) {
   const price = market?.price ?? null
   const none = pending ? <Pending /> : '—'
@@ -63,6 +67,7 @@ export function MarketBar({
           </span>
         </p>
       </div>
+      {around}
       <dl className="veil-stats">
         <Stat label="Oracles" className={inspection && !agreed ? 'text-down' : ''}>
           {oracles ?? (guardPending ? <Pending /> : '—')}

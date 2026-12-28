@@ -1,6 +1,7 @@
 export type * from './types';
 export * from './useInvisibleWallet';
 export * from './utils';
+export * from './passkeyLabel';
 export * from './outbox';
 export { encodeApproveArgs } from './allowance';
 export {
@@ -61,6 +62,8 @@ export {
     assertionPublicKeyCandidates,
 } from './crypto/assertionKey';
 export type { AssertionMaterial } from './crypto/assertionKey';
+// Every client that puts a passkey in front of a simulation makes the same check, so it is public.
+export * from './authEntryGuard';
 export * from './signMessage';
 export * from './bulkPayout';
 export * from './counterfactual';
@@ -79,4 +82,3 @@ export * from './sep43';
 
 
 export * from './sessionKey';
-export { AuthEntryRejected, hostFunctionCalls } from './authEntryGuard';

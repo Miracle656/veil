@@ -5,18 +5,20 @@
     "ogTitle": "Veil: la billetera con passkey para el dinero diario en Stellar",
     "ogDescription": "Guarda dólares digitales, míralos en tu propia moneda y aprueba cada pago con tu passkey. Activa en la red principal de Stellar.",
     "twitterTitle": "Veil: la billetera con passkey para el dinero diario en Stellar",
-    "twitterDescription": "Guarda dólares digitales y aprueba pagos con una passkey. Sin frase semilla ni comisión de red."
+    "twitterDescription": "Guarda dólares digitales y aprueba pagos con una passkey. Sin frase semilla."
   },
   "home": {
     "nav": {
       "send": "Enviar dinero",
+      "defi": "DeFi",
       "features": "Qué hace",
       "security": "Seguridad",
       "developers": "Desarrolladores",
       "products": "Productos",
       "docs": "Docs",
       "menu": "Menú",
-      "close": "Cerrar menú"
+      "close": "Cerrar menú",
+      "main": "Principal"
     },
     "action": "Crear una billetera",
     "android": "Descargar para Android",
@@ -31,14 +33,54 @@
         "Los pagos llegan en unos 5 segundos",
         "Código abierto, licencia MIT"
       ],
-      "phoneHome": "La pantalla de inicio de la app Veil: una tarjeta de saldo con Enviar y Recibir, accesos a comprar, saldo y retirar, y la lista de activos",
-      "phoneSend": "La pantalla de envío de la app Veil: un monto en USDC, un destinatario, comisión de red patrocinada y un control de deslizar para enviar"
+      "phoneHome": "La pantalla de inicio de la app Veil: una tarjeta plateada con todo el saldo, Enviar y Recibir, y las monedas en una lista debajo",
+      "phoneSend": "La app Veil después de un pago: Ada ya lo tiene, 20 USDC, con la hora, la comisión de red y lo que queda",
+      "phoneDefi": "La app Veil en modo DeFi: la tarjeta de saldo arriba y cinco tarjetas debajo, para perpetuos, rendimiento, otras cadenas, límites del agente y fondos"
     },
     "show": {
       "cardTitle": "Todo tu dinero en una tarjeta",
-      "cardBody": "Tu saldo completo en tu propia moneda. Toca la tarjeta para girarla y ver tus XLM.",
+      "cardBody": "Tu saldo completo en tu propia moneda, y cada moneda que tienes en una lista.",
       "sendTitle": "Envía a un nombre, no a una dirección larga",
-      "sendBody": "Escribe a quién pagar, desliza y aprueba con tu passkey. La comisión de red va por nuestra cuenta."
+      "sendBody": "Escribe a quién pagar y cuánto. Ves la comisión y confirmas con tu passkey."
+    },
+    "defi": {
+      "title": "Basic para cada día, DeFi cuando quieras",
+      "body": "DeFi es intercambiar y prestar desde tu propia billetera, sin banco ni corredor de por medio. Toca DeFi arriba en la pantalla de inicio y aparecen las herramientas. Prueba el botón en este teléfono.",
+      "real": {
+        "title": "Con dinero real",
+        "items": [
+          {
+            "name": "Swap",
+            "body": "De XLM a dólares, y de vuelta. Veil compara antes el precio con los libros de órdenes de Stellar."
+          },
+          {
+            "name": "Pools",
+            "body": "Pon dos monedas y gana una parte de la comisión de cada intercambio."
+          },
+          {
+            "name": "Other chains",
+            "body": "Trae USDC desde Base a esta billetera, hasta 100 por vez."
+          }
+        ]
+      },
+      "test": {
+        "title": "Con dinero de prueba, por ahora",
+        "items": [
+          {
+            "name": "Perps",
+            "body": "Ganas o pierdes según se mueve un precio, hasta 10x."
+          },
+          {
+            "name": "Yield",
+            "body": "Presta dólares y gana intereses."
+          },
+          {
+            "name": "Agent limits",
+            "body": "Tu agente paga solo en las tiendas que eliges, con un límite diario."
+          }
+        ]
+      },
+      "risk": "En DeFi puedes perder dinero. Los precios se mueven, un fondo puede devolverte menos de lo que pusiste y el código puede fallar. El dinero de prueba no tiene valor, así que empieza por ahí."
     },
     "send": {
       "title": "Envía dinero en tres toques",
@@ -50,10 +92,10 @@
         },
         {
           "title": "Escribe el monto",
-          "body": "Ves su valor en tu propia moneda mientras escribes, y que la comisión de red está pagada."
+          "body": "Ves su valor en tu propia moneda mientras escribes, y la comisión de red antes de enviar."
         },
         {
-          "title": "Desliza para enviar",
+          "title": "Revisa y confirma",
           "body": "Tu teléfono pide tu rostro, tu huella o tu PIN. El dinero llega en unos cinco segundos."
         }
       ]
@@ -62,12 +104,12 @@
       "title": "Qué más hace la billetera",
       "items": [
         {
-          "title": "Gana con los dólares que no estás gastando",
-          "body": "Presta tu USDC a través de Blend, un fondo de préstamos en Stellar, y retíralo cuando quieras. La tasa cambia y no está garantizada."
+          "title": "Envía dinero con un enlace",
+          "body": "Paga a alguien que aún no tiene billetera. Abre tu enlace, crea una billetera con una passkey y recibe el dinero. Desde la app de Android."
         },
         {
-          "title": "Cambia un activo por otro",
-          "body": "Veil revisa varios fondos a través de Soroswap y toma el mejor precio que encuentra. Ves la tasa antes de aprobar."
+          "title": "Recibe pagos con tu nombre",
+          "body": "Elige un nombre como ada y te pagan ahí en lugar de a una dirección larga. El nombre se paga en USDC, por año."
         },
         {
           "title": "Lee tu saldo en tu moneda",
@@ -95,12 +137,18 @@
         "Tu billetera hace cumplir el límite de gasto, así que el asistente no puede pasarlo.",
         "Cuando rechaza una petición, te dice por qué."
       ],
-      "ask": "Recarga la línea de mamá con ₦200 cada semana",
-      "reply": "Puedo configurarlo. Tu billetera hace cumplir el límite, así que no puedo gastar más.",
-      "cardLabel": "RECARGA SEMANAL",
-      "cardLine": "MTN · ₦200 · cada 7 días",
-      "cardSub": "Pagado en USDC desde tu asignación del asistente",
-      "button": "Abrir asignación del asistente"
+      "turns": [
+        {
+          "ask": "¿Cuál es mi saldo?",
+          "reply": "Tienes 380 USDC, 120 XLM y 19.66 USDT0. Juntos valen {balance}."
+        },
+        {
+          "ask": "Envía 20 USDC a Ada",
+          "reply": "Ya lo llené. Revisa el nombre y el monto, y confirma con tu passkey.",
+          "button": "Abrir Enviar: 20 USDC a Ada"
+        }
+      ],
+      "placeholder": "¿Qué hago?"
     },
     "security": {
       "title": "Solo tu passkey puede mover tu dinero",
@@ -131,7 +179,7 @@
       "points": [
         "Sin frase semilla que restaurar en un teléfono nuevo",
         "Retira a una cuenta bancaria nigeriana",
-        "No necesitas XLM para tu primer pago"
+        "Tu saldo en tu propia moneda"
       ],
       "qr": "Escanea con la cámara de tu teléfono para instalar",
       "iphoneTitle": "¿Usas iPhone?",
@@ -170,7 +218,7 @@
         },
         {
           "q": "¿Cuánto cuesta?",
-          "a": "Abrir una billetera es gratis y Veil paga la comisión de red de tus pagos. Cuando interviene alguien más, como un fondo de intercambio o un socio de pagos bancarios, su comisión se muestra antes de que apruebes."
+          "a": "Crear una billetera es gratis. Stellar cobra una pequeña comisión, en XLM, por cada transacción, y sale de tu propia cuenta de gastos. Algunas acciones, como un intercambio, también llevan una comisión de Veil. Cuando interviene alguien más, como un fondo de intercambio o un socio de pagos bancarios, su comisión también se muestra antes de que apruebes."
         },
         {
           "q": "¿De dónde viene el rendimiento?",
@@ -194,7 +242,8 @@
       "wrapped": "Stellar Wrapped",
       "privacy": "Política de privacidad",
       "terms": "Términos del servicio",
-      "legal": "Veil es un producto de Divinity Labs Limited."
+      "legal": "Veil es un producto de Divinity Labs Limited.",
+      "legalMenu": "Legal"
     }
   }
 }

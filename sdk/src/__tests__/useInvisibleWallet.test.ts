@@ -742,6 +742,29 @@ describe('useInvisibleWallet', () => {
         act(async () => { await result.current.signAuthEntry(payload) })
       ).rejects.toThrow(/No key ID/)
     })
+
+    it('leaves the passkey alone when the application signs without one, and only then', async () => {
+      const own = { publicKey: new Uint8Array(65), authData: new Uint8Array(37), clientDataJSON: new Uint8Array(1), signature: new Uint8Array(64) }
+      const withoutPasskey = jest.fn(async () => own)
+      const config = { ...CONFIG, signerWithoutPasskey: jest.fn((): typeof withoutPasskey | null => withoutPasskey) }
+      const { result } = renderHook(() => useInvisibleWallet(config))
+      const payload = new Uint8Array(32).fill(9)
+      const { webAuthnProvider } = require('../webauthn')
+      const asked = webAuthnProvider.authenticate as jest.Mock
+      asked.mockReset()
+      asked.mockResolvedValueOnce({ authData: new Uint8Array(37), clientDataJSON: new Uint8Array(1), signature: new Uint8Array(64), publicKeyBytes: null })
+
+      let sig!: Awaited<ReturnType<typeof result.current.signAuthEntry>>
+      await act(async () => { sig = await result.current.signAuthEntry(payload) })
+      expect(sig).toBe(own)
+      expect(withoutPasskey).toHaveBeenCalledWith(payload)
+      expect(asked).not.toHaveBeenCalled()
+
+      config.signerWithoutPasskey.mockReturnValue(null)
+      await act(async () => { sig = await result.current.signAuthEntry(payload) })
+      expect(sig).not.toBe(own)
+      expect(asked).toHaveBeenCalledTimes(1)
+    })
   })
 
   // ── rotateSigner() ───────────────────────────────────────────────────────────
@@ -774,29 +797,20 @@ describe('useInvisibleWallet', () => {
       )
     })
 
-    it('registers a new credential, preserves the wallet address, and stores the new key', async () => {
+    // As for addSigner() below. The signed path, with real XDR, is covered in
+    // additionalSigners.test.ts.
+    it('refuses to submit rotate_signer when the simulation asks for no wallet authorisation, and keeps the key here', async () => {
       mockCredentialsCreate.mockResolvedValueOnce(makeMockRegistrationCredential())
 
       const { result } = renderHook(() => useInvisibleWallet(CONFIG))
       await act(async () => {}) // flush mount effect so the stored address is picked up
 
-      const signer = mockSigner('GUSER')
-
-      let rotateResult!: Awaited<ReturnType<typeof result.current.rotateSigner>>
       await act(async () => {
-        rotateResult = await result.current.rotateSigner(signer, 'new-device')
+        await expect(result.current.rotateSigner(mockSigner('GUSER'), 'new-device')).rejects.toThrow('did not ask for authorisation')
       })
-
-      // A brand-new WebAuthn credential was registered.
       expect(mockCredentialsCreate).toHaveBeenCalledTimes(1)
-      // The wallet address (and therefore balances) is unchanged.
-      expect(rotateResult.walletAddress).toBe('CEXISTING_WALLET')
       expect(result.current.address).toBe('CEXISTING_WALLET')
-      // A new 65-byte uncompressed P-256 key was produced.
-      expect(rotateResult.newPublicKeyBytes).toHaveLength(65)
-      // Storage now holds the new public key, not the old one.
-      expect(localStorage.getItem('invisible_wallet_public_key')).not.toBe('aabbcc')
-      expect(result.current.error).toBeNull()
+      expect(localStorage.getItem('invisible_wallet_public_key')).toBe('aabbcc')
     })
 
     it('throws when there is no existing public key in storage', async () => {
@@ -843,7 +857,7 @@ describe('useInvisibleWallet', () => {
       const { result } = renderHook(() => useInvisibleWallet(CONFIG))
 
       const sendTransaction = jest.fn()
-      ;(SorobanRpc.Server as jest.Mock).mockImplementationOnce(() => ({
+      ;(SorobanRpc.Server as jest.Mock).mockImplementation(() => ({
         getAccount:      jest.fn().mockResolvedValue({ accountId: () => 'G', sequenceNumber: () => '0', incrementSequenceNumber: jest.fn() }),
         simulateTransaction: jest.fn().mockResolvedValue({ result: { retval: {} }, minResourceFee: '0', transactionData: {}, events: [], latestLedger: 1 }),
         sendTransaction,

@@ -128,6 +128,11 @@ describe('what Veil refuses to pay for', () => {
     expect(planRelay(approve, [signedBy(WALLET)], scope)).toEqual({ ok: false, reason: NOT_COVERED })
   })
 
+  // Breaks: anybody makes a wallet and has Veil pay for any call to any contract, as one on 22 December 2026 did.
+  it.each(['execute', 'upgrade', 'get_context_rule'])("the wallet's own %s, which is not one of its settings", (fn) => {
+    expect(planRelay(call(WALLET, fn), [signedBy(WALLET, rootOf(WALLET, fn))], scope)).toEqual({ ok: false, reason: NOT_COVERED })
+  })
+
   // Breaks: the fee payer becomes a free relay for any contract a wallet signs for.
   it("a call to someone else's contract, even when a wallet signs it", () => {
     const plan = planRelay(call(STRANGER, 'spin'), [signedBy(WALLET, rootOf(STRANGER, 'spin'))], scope)

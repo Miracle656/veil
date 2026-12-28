@@ -23,8 +23,8 @@ const REAL_ORIGIN_MISMATCH =
   'HostError: Error(Auth, InvalidAction) Event log (newest first): ' +
   '0: [Diagnostic Event] contract:CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA, ' +
   'topics:[error, Error(Auth, InvalidAction)], data:["failed account authentication with error", ' +
-  'CDUS5S3AENE5QREEHCIEHGKMP6LMBDELUYB35ZSFYETXETN2674MXQHK, Error(Contract, #9)] ' +
-  '2: [Diagnostic Event] topics:[fn_call, CDUS5S3AENE5QREEHCIEHGKMP6LMBDELUYB35ZSFYETXETN2674MXQHK, __check_auth], ' +
+  'CBINQWHATBPMY73AIGFK6DGFVNMH6QWCK4FIQQEVVHUMZLGQ6ZKFZWWK, Error(Contract, #9)] ' +
+  '2: [Diagnostic Event] topics:[fn_call, CBINQWHATBPMY73AIGFK6DGFVNMH6QWCK4FIQQEVVHUMZLGQ6ZKFZWWK, __check_auth], ' +
   'data:[Bytes(040cf0b87a01c7b9bc00cb40787a1e023a6e48fddbc134b2692fd9c98bca2e8918f97283d3b0d26d45f86d5cba94e382eb98381ed2ca1ffe5a442da269b24a970c), ' +
   // clientDataJSON: {"type":"webauthn.get","challenge":"…","origin":"https://app.useveilapp.xyz","crossOrigin":false}
   'Bytes(7b2274797065223a22776562617574686e2e676574222c226368616c6c656e6765223a224c5a394d6541794a4435797649666b4c56775a594252366136385f6a74545a525031364634686c62396c63222c226f726967696e223a2268747470733a2f2f6170702e7573657665696c6170702e78797a222c2263726f73734f726967696e223a66616c73657d)]'
@@ -33,7 +33,7 @@ describe('the origin mismatch a user actually hit', () => {
   it('names it instead of printing the host error', () => {
     const message = walletContractErrorMessage(REAL_ORIGIN_MISMATCH)
     expect(message).toBeTruthy()
-    expect(message).toMatch(/created/i)
+    expect(message).toMatch(/set up by the Veil mobile app/i)
     expect(message).toMatch(/cannot be signed here/i)
   })
 

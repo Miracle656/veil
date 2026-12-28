@@ -19,6 +19,7 @@ import {
   buyOutcome,
   checkNewRecipient,
   parseLimit,
+  refusingContract,
   shopApiUrl,
   whyRefused,
   type AssistantStep,
@@ -35,15 +36,15 @@ const refusedWith = (code: number) =>
 
 describe('whyRefused', () => {
   it('names the refusal behind each contract error the agent can meet', () => {
-    expect(whyRefused(refusedWith(4203))).toBe('not-listed')
-    expect(whyRefused(refusedWith(3221))).toBe('over-limit')
-    expect(whyRefused(refusedWith(3002))).toBe('wrong-key')
-    expect(whyRefused(refusedWith(3000))).toBe('no-key')
+    expect(whyRefused(refusedWith(4203))).toEqual({ refusal: 'not-listed', code: 4203 })
+    expect(whyRefused(refusedWith(3221))).toEqual({ refusal: 'over-limit', code: 3221 })
+    expect(whyRefused(refusedWith(3002))).toEqual({ refusal: 'wrong-key', code: 3002 })
+    expect(whyRefused(refusedWith(3000))).toEqual({ refusal: 'no-key', code: 3000 })
   })
 
   it('finds the error among others, and when it is the whole reason', () => {
-    expect(whyRefused('The wallet\'s signatures were refused: HostError: Error(Auth, InvalidAction) (Error(Contract, #9), Error(Contract, #4203))')).toBe('not-listed')
-    expect(whyRefused('The network refused this call: HostError: Error(Contract, #3221)')).toBe('over-limit')
+    expect(whyRefused('The wallet\'s signatures were refused: HostError: Error(Auth, InvalidAction) (Error(Contract, #9), Error(Contract, #4203))')?.code).toBe(4203)
+    expect(whyRefused('The network refused this call: HostError: Error(Contract, #3221)')?.code).toBe(3221)
   })
 
   // Breaks: a network that cannot be reached would be shown as the wallet saying no.
@@ -53,6 +54,15 @@ describe('whyRefused', () => {
     expect(whyRefused(refusedWith(1))).toBeNull()
     expect(whyRefused('Error(Contract, #42030)')).toBeNull()
   })
+})
+
+// Breaks: the screen's proof of a refusal links a contract that did not refuse it.
+it('names the contract behind each refusal', () => {
+  const visit = { deployment: V2_TESTNET, main: { address: StrKey.encodeContract(Buffer.alloc(32, 3)) } } as unknown as Session
+  expect(refusingContract(visit, 'not-listed')).toEqual({ part: 'list', address: V2_TESTNET.recipientAllowlistPolicy })
+  expect(refusingContract(visit, 'over-limit')).toEqual({ part: 'daily limit', address: V2_TESTNET.spendingLimitPolicy })
+  expect(refusingContract(visit, 'wrong-key')).toEqual({ part: 'wallet', address: visit.main!.address })
+  expect(refusingContract(visit, 'no-key')).toEqual({ part: 'wallet', address: visit.main!.address })
 })
 
 describe('parseLimit', () => {
@@ -188,6 +198,7 @@ describe('agentBuys: the agent buys from a shop over x402', () => {
     expect(await agentBuys(session(refuses(4203)), shop, ORIGIN, fetchImpl as unknown as typeof fetch)).toEqual({
       done: false,
       refusal: 'not-listed',
+      code: 4203,
     })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
@@ -205,6 +216,7 @@ describe('agentBuys: the agent buys from a shop over x402', () => {
     expect(await agentBuys(session(passes), shop, ORIGIN, fetchImpl as unknown as typeof fetch)).toEqual({
       done: false,
       refusal: 'over-limit',
+      code: 3221,
     })
   })
 
@@ -308,7 +320,7 @@ describe('askAssistant: the assistant decides, the page pays', () => {
       transaction: 'a'.repeat(64),
       feeXlm: 0.1,
     })
-    expect(buyOutcome({ done: false, refusal: 'over-limit' })).toEqual({ outcome: 'refused', refusal: 'over-limit' })
+    expect(buyOutcome({ done: false, refusal: 'over-limit', code: 3221 })).toEqual({ outcome: 'refused', refusal: 'over-limit' })
   })
 
   it("takes questions as long as the server's limit", () => {

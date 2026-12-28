@@ -124,6 +124,12 @@ safe to land without a fund-moving migration:
    address never moves. This avoids stranding balances entirely — there is no
    forced sweep. To move an existing testnet wallet onto PRF, reset it (danger
    zone) and re-create, or sweep its legacy `G…` manually.
+   The marker is one for both networks, so it can be about the other network's
+   wallet, or be gone after an account was merged there. Since 2026-12-22 a key
+   that is stored for a network is used as it is, whatever the marker says, and
+   `ensureFeePayer()` never saves another over it. Recovering the wallet that is
+   already in the browser keeps its key when that key is random, as it has no
+   other copy.
 2. **PRF seed lives in `sessionStorage` + memory, never `localStorage`.** This is
    the concrete form of "no plaintext at rest" (C3): the seed is cleared on lock /
    tab close and re-derived from the passkey on the next assertion, so the

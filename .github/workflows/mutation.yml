@@ -54,6 +54,8 @@ jobs:
         with:
           script: |
             const fs = require('fs');
+            // This path starts at the root of the repository.
+            const { summarizeMutants } = require('./scripts/mutation-summary.cjs');
             const reportPath = 'sdk/reports/mutation/mutation.json';
             if (!fs.existsSync(reportPath)) {
               core.warning('Mutation report not found — skipping comment');
@@ -62,11 +64,8 @@ jobs:
             const report = JSON.parse(fs.readFileSync(reportPath, 'utf-8'));
             const files = report.files ?? {};
             const entry = files['src/utils.ts'] ?? Object.values(files)[0] ?? {};
-            const totals = entry.totals ?? {};
-            const killed   = totals.killed   ?? 0;
-            const survived = totals.survived  ?? 0;
-            const total    = killed + survived + (totals.noCoverage ?? 0);
-            const score    = total > 0 ? ((killed / total) * 100).toFixed(1) : 'n/a';
+            // The report has a list of mutants for each file, each with a status.
+            const { score, killed, survived, total } = summarizeMutants(entry.mutants);
             await github.rest.issues.createComment({
               issue_number: parseInt('${{ inputs.pr_number }}'),
               owner: context.repo.owner,
@@ -76,7 +75,7 @@ jobs:
                 '',
                 `| Metric | Value |`,
                 `|--------|-------|`,
-                `| Mutation score | **${score}%** |`,
+                `| Mutation score | **${score}** |`,
                 `| Killed | ${killed} |`,
                 `| Survived | ${survived} |`,
                 `| Total mutants | ${total} |`,

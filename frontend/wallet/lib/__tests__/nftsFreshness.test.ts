@@ -4,7 +4,7 @@
 
 import { fetchWalletNFTs, type IndexerFreshness } from '../nfts'
 
-const WALLET = 'GAE6BEVEA6IH4HLTGU3AEGZZWSLNCCWLKD4GLN2XHLXFFNFB24COWUJY'
+const WALLET = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF'
 const BASE = 'https://wraith.example'
 
 /**

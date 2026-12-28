@@ -16,7 +16,8 @@
  * mainnet down for web and mobile together.
  */
 
-import { forwardWithFailover, mainnetUpstreams } from '@/lib/rpcFailover'
+import { EARLIER_TRY_LOST } from '@/lib/rpcAsk'
+import { answerLimitMs, forwardWithFailover, mainnetUpstreams } from '@/lib/rpcFailover'
 
 import { ALLOWED_METHODS, disallowedMethod } from '@/lib/rpcAllowlist'
 
@@ -58,7 +59,7 @@ export async function POST(request: Request): Promise<Response> {
 
   // Tried in order, so a provider that is down, rate limited or out of plan
   // hands over to the next instead of failing every wallet at once.
-  const result = await forwardWithFailover(upstreams, JSON.stringify(payload))
+  const result = await forwardWithFailover(upstreams, JSON.stringify(payload), fetch, answerLimitMs(payload))
   if (!result) {
     return Response.json({ error: 'Mainnet RPC provider is unreachable.' }, { status: 502 })
   }
@@ -72,6 +73,7 @@ export async function POST(request: Request): Promise<Response> {
     headers: {
       'content-type': result.contentType,
       'cache-control': 'no-store',
+      ...(result.earlierLost && { [EARLIER_TRY_LOST]: '1' }),
     },
   })
 }

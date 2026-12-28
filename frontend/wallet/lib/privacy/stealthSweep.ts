@@ -55,7 +55,9 @@ import {
 
 import { inclusionFee } from '../fees'
 import { getFeePayerMode, peekFeePayerKeypair } from '../feePayer'
+import { refusedMessage } from '../horizonError'
 import { getNetwork } from '../network'
+import { FAILED_MESSAGE, notSent } from '../txFailed'
 import { walletLocal } from '../walletStorage'
 import { isPrivacyEnabled, isStealthEnabled } from './config'
 import { signPrivacyKeyDerivation } from './keys'
@@ -583,8 +585,10 @@ async function buildSweepTransaction(params: {
 
   const sim = await rpc.simulateTransaction(tx)
   if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new StealthSweepError(`Simulation failed: ${sim.error}`)
+    throw new StealthSweepError(notSent(sim.error).message)
   }
+  // Without testnet's room (@veil/testnet-fees): the amount is fitted to what is left after the fee, so what came back
+  // from the room would stay behind in the one-time account.
   return SorobanRpc.assembleTransaction(tx, sim).build()
 }
 
@@ -804,7 +808,7 @@ async function runSweep(sweepId: string, options: ExecuteSweepOptions): Promise<
     // ERROR such as a used sequence number can mean an earlier one did.
     const reason =
       send.status === 'ERROR'
-        ? `Transaction rejected: ${send.errorResult?.result().switch().name ?? 'unknown error'}`
+        ? refusedMessage(send)
         : 'The network is busy. Try again shortly.'
     updateSweep(sweepId, { submissions: sweep.submissions ?? [] })
     return settle(reason, { txHash: undefined, txExpiresAt: undefined })
@@ -814,8 +818,8 @@ async function runSweep(sweepId: string, options: ExecuteSweepOptions): Promise<
   const result = await waitForConfirmation(rpc, txHash, txExpiresAt, pollOpts)
   if (result.state === 'success') return complete(submission)
   if (result.state === 'failed') {
-    const reason = `Transaction failed on chain${result.detail ? `: ${result.detail}` : ''}.`
-    return settle(reason, { txHash: undefined, txExpiresAt: undefined })
+    console.error('[stealth-sweep] failed on chain:', result.detail)
+    return settle(FAILED_MESSAGE, { txHash: undefined, txExpiresAt: undefined })
   }
   // Keep the hash: the next attempt looks it up again before building anew.
   updateSweep(sweepId, {

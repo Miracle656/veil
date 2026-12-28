@@ -28,6 +28,12 @@ describe('describeAnswer', () => {
     expect(byLabel['Served']).toBeTruthy()
   })
 
+  // Breaks: a refused payment only says it was not confirmed, and why, and that nothing was charged, is folded away.
+  it('says why a payment was refused, as the demo does when testnet asks more than its payment service pays', () => {
+    const why = 'The payment service pays at most 0.005 XLM in network fees, and the test network asks for more at the moment. Nothing was charged.'
+    expect(describeAnswer(JSON.stringify({ error: why, code: 'payment_failed' }))).toMatchObject({ message: why, rows: [] })
+  })
+
   it('never shortens an address or a transaction', () => {
     const shown = describeAnswer(DEMO)
     for (const r of shown.rows.filter((x) => x.mono)) expect(r.value).not.toMatch(/\u2026|\.\.\./)

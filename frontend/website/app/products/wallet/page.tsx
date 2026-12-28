@@ -14,14 +14,14 @@ const data: ProductPageData = {
     {
       ground: 'gold',
       title: 'All your money on one card',
-      body: 'Your whole balance in your own currency. Tap the card to flip it and see your XLM.',
+      body: 'Your whole balance in your own currency, with every coin you hold listed under it.',
       visual: { kind: 'phone', screen: 'home' },
     },
     {
       ground: 'sand',
       title: 'Send to a name, not a long address',
-      body: 'Type who to pay, slide, and approve with your passkey. The network fee is on us.',
-      visual: { kind: 'phone', screen: 'send' },
+      body: 'Type who to pay and how much. You see the fee, then confirm with your passkey.',
+      visual: { kind: 'phone', screen: 'sent' },
     },
   ],
   steps: {
@@ -46,11 +46,11 @@ const data: ProductPageData = {
     title: 'What is in the wallet',
     items: [
       { title: 'No seed phrase', body: 'There are no twelve words to copy onto paper and nothing for someone to find in a drawer.' },
-      { title: 'No network fee to pay', body: 'Veil pays the Stellar network fee on your payments, so you can send without holding XLM first.' },
+      { title: 'Fees you see first', body: 'Stellar charges a small fee, in XLM, for every transaction. It comes out of your own spending account, and you see it before you approve.' },
       { title: 'Dollars and more', body: 'Hold USDC, USDT0 and XLM, and read the total in naira, cedi, shilling or rand.' },
       {
         title: 'Earn on what you are not spending',
-        body: 'Lend your USDC through Blend, a lending pool on Stellar, and take it back whenever you want. The rate moves and is not guaranteed.',
+        body: 'Lend your USDC through Blend, a lending pool on Stellar, and take it back when you like, as far as the pool has it free. The rate moves, and your USDC can be lost. New deposits are closed for now in the web wallet.',
       },
       {
         title: 'Airtime, bills and bank cash-out',

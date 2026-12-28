@@ -266,8 +266,12 @@ can read local storage. `lib/feePayer.ts` (single accessor, per ADR 0003)
 is the only place the rest of the app should read this key from.
 </Callout>
 
-Three derivation modes exist, tracked per-wallet in `veil_feepayer_mode` and
-**pinned for life** once established — a wallet's fee-payer address must never
+Each network has its own key. The derivation modes below are tracked in
+`veil_feepayer_mode`, one note for both networks, so it can be about the other
+network's wallet, or be gone after an account was merged there. A stored key is
+therefore used as it is, whatever is noted, and `ensureFeePayer()` never saves
+another over it. The mode is **pinned** once established: a wallet's fee-payer
+address must never
 change mid-life, or it'd be paying fees from an account that no longer holds
 the funds it was topped up with:
 
@@ -275,7 +279,9 @@ the funds it was topped up with:
 |------|---------------------------|--------------------|----------|
 | `prf-raw` | Raw WebAuthn PRF output used directly as the Ed25519 seed | `sessionStorage` only | Default for new wallets — matches what the mobile app does, so a wallet is recoverable on either client |
 | `prf-hkdf` | PRF output run through HKDF before use | `sessionStorage` only | Wallets that were already pinned this way before `prf-raw` became the default — kept so their `G…` address doesn't move |
-| `legacy` | `HKDF(credentialId)` — the *non-secret* WebAuthn credential ID | `localStorage` (persisted) | Pre-PRF wallets, and the fallback when an authenticator doesn't support PRF |
+| `legacy` | `HKDF(credentialId)`, from the *non-secret* WebAuthn credential ID | `localStorage` (persisted) | Pre-PRF wallets only |
+| `random` | A random keypair, with no other copy | `localStorage` (persisted) | New wallets whose authenticator doesn't support PRF |
+| `phrase` | Made from the 12-word recovery phrase | `localStorage` (persisted) | Wallets recovered from the phrase |
 
 **Why this matters, safety-wise:** the credential ID used by `legacy` is not a
 secret — it's returned in plaintext during every WebAuthn ceremony and stored
@@ -284,7 +290,7 @@ reconstruct the `legacy` fee-payer keypair with no biometric prompt at all.
 The PRF-based modes fix this because a PRF output can only be produced by the
 authenticator that holds the actual passkey — reading storage alone is not
 enough. PRF-derived seeds are therefore kept in `sessionStorage` only (gone on
-tab close / inactivity lock); only `legacy` ever touches `localStorage`. See
+tab close / inactivity lock). See
 [ADR 0003](https://github.com/Miracle656/veil/blob/main/docs/adr/0003-fee-payer-key-from-webauthn-prf.md)
 for the full security rationale and migration plan.
 
@@ -293,10 +299,13 @@ wallet derives every applicable candidate and — if no mode is already pinned �
 probes Horizon for which candidate's address actually exists on-chain,
 picking the first funded one it finds. This beats guessing: guessing wrong
 would strand the user on an unfunded fee-payer with no obvious way to fix it.
-A wallet with no existing on-chain fee-payer defaults to `prf-raw`. If a PRF
-ceremony is attempted but fails or is unsupported, the wallet falls back to
-`legacy` automatically — no device is ever bricked by a missing PRF
-capability, but see the diagnostics note below.
+A wallet with no existing on-chain fee-payer defaults to `prf-raw`. If a
+new wallet's authenticator doesn't support PRF, it gets a `random` key, whose
+only copy is in that browser (`spendingKeyOnlyHere()` says so, and Home shows it).
+Recovering that same wallet in that browser keeps the key. When the browser
+refuses the passkey prompt while a page is loading, or the pinned key cannot be
+made, no key is made and the user is asked again. See also the diagnostics note
+below.
 
 **Diagnostics for support/debugging:** `getFeePayerDiagnostics()` records
 which candidates were tried, their on-chain probe results, and whether a PRF
@@ -304,8 +313,8 @@ ceremony was attempted and why it failed if it did — rendered as plain text
 via `formatFeePayerDiagnostics()` so it can be pasted directly into a bug
 report. `isFeePayerPrfDowngrade()` flags the specific failure mode where a
 PRF ceremony was attempted but didn't produce a usable key and the wallet fell
-back to `legacy` — such a wallet will *not* reproduce the same fee-payer
-address on a different, PRF-capable device, which is worth surfacing to the
+back to a `legacy` or `random` key. A wallet with a `random` one will *not* reproduce the same
+fee-payer address on a different, PRF-capable device, which is worth surfacing to the
 user rather than leaving silent.
 
 ## Network-Aware Inclusion Fee

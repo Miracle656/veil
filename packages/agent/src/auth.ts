@@ -48,7 +48,6 @@ export interface AgentSignedMessage {
   version: number
   domain: string
   messageHash: string
-  credentialId: string
   signature: string
   publicKey: string
   authData: string

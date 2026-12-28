@@ -178,6 +178,7 @@ describe('isProposalForFeePayer', () => {
     memo: null,
     operations: ['Send 1 XLM to GABC'],
     hasUnknownOperation: false,
+    unknownAssets: [],
   };
 
   it('accepts a transaction sourced from this wallet fee payer', () => {

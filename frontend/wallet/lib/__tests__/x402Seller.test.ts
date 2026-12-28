@@ -256,6 +256,12 @@ describe('settleWithFacilitator', () => {
     expect(f).toHaveBeenCalledTimes(1)
   })
 
+  it('says in plain words that the public facilitator will not pay what testnet asks', async () => {
+    const f = facilitator({ isValid: false, invalidReason: 'invalid_exact_stellar_payload_fee_exceeds_maximum' })
+    const out = (await settleWithFacilitator(config, requirement, tx, f)) as { reason: string }
+    expect(out.reason).toMatch(/^The payment service pays at most 0\.005 XLM in network fees.* Nothing was charged\.$/)
+  })
+
   it('serves nothing when settlement fails', async () => {
     const out = await settleWithFacilitator(config, requirement, tx, facilitator({ isValid: true }, { success: false, errorReason: 'expired' }))
     expect(out).toMatchObject({ ok: false, status: 402 })

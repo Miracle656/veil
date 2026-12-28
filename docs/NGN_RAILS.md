@@ -61,6 +61,12 @@ sequencing decision stands: **bills are built, the offramp stays gated** on the 
 letter or the CBN sandbox, and the closed-testing constraint below is unchanged.
 Swapping providers is not a regulatory event.
 
+### Status: the bills leg is built
+
+The naira conversion leg for bills **shipped in October 2026**. The `/ngn/bills`
+endpoint is implemented in wraith, and the web wallet bills page calls the same
+routes as the mobile app.
+
 ---
 
 ## The idea being validated

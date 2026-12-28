@@ -1,7 +1,6 @@
 import { useRouter } from 'next/router'
 import { DocsThemeConfig, useConfig } from 'nextra-theme-docs'
 import React from 'react'
-import { DocSearch } from './components/DocSearch'
 
 const Logo = () => (
   <span
@@ -86,10 +85,6 @@ const config: DocsThemeConfig = {
         © {new Date().getFullYear()} Veil, a product of Divinity Labs Limited (RC 10031131) · Powered by Stellar Soroban · WebAuthn / FIDO2 · MIT
       </span>
     ),
-  },
-
-  navbar: {
-    extraContent: <DocSearch />,
   },
 
   head: Head,

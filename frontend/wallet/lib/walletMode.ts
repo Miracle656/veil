@@ -1,10 +1,10 @@
 /**
  * Basic or DeFi: how much of the wallet is on show.
  *
- * Basic is the wallet as it has always been. DeFi adds the trading and yield
- * tools (perps, stocks, yield, cross-chain deposits) to the menu and the home
- * screen. The choice locks nothing and moves no money: it only decides what is
- * offered, and every DeFi screen stays reachable by its link.
+ * Basic is the wallet as it has always been. DeFi adds its tools (perps,
+ * cross-chain deposits, liquidity pools, yield, agent limits) to the menu and
+ * the home screen. The choice locks nothing and moves no money: it only decides
+ * what is offered, and every DeFi screen stays reachable by its link.
  *
  * Like the sidebar width (lib/sidebarState.ts), the choice lives in two
  * places: localStorage, so it survives a reload, and a
@@ -13,13 +13,21 @@
  * first paint, so the DeFi links never flash in or out as a page loads.
  */
 
+import { DEFI_ONLY } from './defiPaths'
+
 export type WalletMode = 'basic' | 'defi'
 
 export const WALLET_MODE_STORAGE_KEY = 'veil_wallet_mode'
 export const WALLET_MODE_CHANGE_EVENT = 'veil-wallet-mode-change'
+/** Sent once a change made with the switch is done and its splash has gone. */
+export const WALLET_MODE_SETTLED_EVENT = 'veil-wallet-mode-settled'
 
-/** Run before first paint; see app/layout.tsx. Kept here beside the key it reads. */
-export const WALLET_MODE_BOOT_SCRIPT = `if(localStorage.getItem('${WALLET_MODE_STORAGE_KEY}')==='defi')document.documentElement.setAttribute('data-wallet-mode','defi');`
+/**
+ * Run before first paint; see app/layout.tsx. Kept here beside the key it reads.
+ * Whoever opens a DeFi screen by a link is shown the wallet in DeFi, so that the
+ * switch and the menu agree with the page. The stored choice stays as it was.
+ */
+export const WALLET_MODE_BOOT_SCRIPT = `if(localStorage.getItem('${WALLET_MODE_STORAGE_KEY}')==='defi'||${DEFI_ONLY}.test(location.pathname))document.documentElement.setAttribute('data-wallet-mode','defi');`
 
 function applyAttribute(mode: WalletMode) {
   if (mode === 'defi') document.documentElement.setAttribute('data-wallet-mode', 'defi')
@@ -28,6 +36,13 @@ function applyAttribute(mode: WalletMode) {
 
 export function getWalletMode(): WalletMode {
   return document.documentElement.getAttribute('data-wallet-mode') === 'defi' ? 'defi' : 'basic'
+}
+
+/** Shows the wallet in DeFi, for as long as this page is loaded, without storing it as a choice. */
+export function showDefi(): void {
+  if (getWalletMode() === 'defi') return
+  applyAttribute('defi')
+  window.dispatchEvent(new Event(WALLET_MODE_CHANGE_EVENT))
 }
 
 export function setWalletMode(mode: WalletMode): void {
@@ -76,7 +91,19 @@ export function requestWalletMode(next: WalletMode, after?: ModeFollowUp): void 
   }
   setWalletMode(next)
   after?.()
+  modeSettled(next)
 }
+
+/** The last mode chosen with the switch since this page was loaded. A stored one, or one from another tab, does not count. */
+let switchedTo: WalletMode | null = null
+
+/** Called when a change made with the switch is over: by the splash as it goes, or at once without one. */
+export function modeSettled(mode: WalletMode): void {
+  switchedTo = mode
+  window.dispatchEvent(new Event(WALLET_MODE_SETTLED_EVENT))
+}
+
+export const lastSwitchedTo = (): WalletMode | null => switchedTo
 
 /**
  * Calls `onChange` when the mode changes here or in another tab. A change in

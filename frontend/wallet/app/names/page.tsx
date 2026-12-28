@@ -18,7 +18,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useInvisibleWallet } from '@veil/sdk'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { walletConfig } from '@/lib/network'
 import { walletSession } from '@/lib/walletStorage'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { buildSignAuthEntry, getFeePayerKeypair } from '@/lib/passkeySigner'
@@ -29,6 +31,7 @@ import {
   foreignPlatformOrigin,
   formatUsdc,
   nameErrorMessage,
+  namesContractId,
   planFunding,
   registerName,
   registerNameAsFeePayer,
@@ -107,6 +110,7 @@ function NamePill({ name, layer }: { name: string; layer: 0 | 1 | 2 }) {
 
 export default function NamesPage() {
   useInactivityLock()
+  const { deploy } = useInvisibleWallet(walletConfig)
 
   const [walletAddress, setWalletAddress] = useState<string | null>(null)
   const [checkedWallet, setCheckedWallet] = useState(false)
@@ -207,8 +211,13 @@ export default function NamesPage() {
   // its owner had just paid for. The contract refused with NameTaken, so no
   // second charge landed, but the offer should never have been made.
   const alreadySettled = Boolean(boughtHash) || chainState === 'taken' || chainState === 'yours'
+  // A wallet that cannot sign here buys from its spending account, so that has to
+  // hold all of it, and the registry has to have answered as for any other wallet.
+  const spendingPays =
+    chainState === 'available' ||
+    (chainState === 'insufficient_funds' && funding !== null && funding.feePayerStroops >= funding.priceStroops)
   const canBuy =
-    (chainState === 'available' || needsTopUp || lockedOrigin !== null) &&
+    (lockedOrigin !== null ? spendingPays : chainState === 'available' || needsTopUp) &&
     !alreadySettled &&
     !isBuying &&
     Boolean(walletAddress)
@@ -234,15 +243,17 @@ export default function NamesPage() {
         return
       }
 
-      // Move the shortfall into the contract first. Two transactions, one
-      // button: nobody should have to learn that their wallet keeps money in
-      // two places before they can buy a name.
+      // Move the shortfall into the contract first, which also sets the
+      // contract up if it is not there yet. One button: nobody should have to
+      // learn that their wallet keeps money in two places before they can buy
+      // a name.
       if (needsTopUp && funding && funding.topUpStroops > 0n) {
         setTopUpStage(true)
         await topUpWalletUsdc({
           walletAddress,
           feePayerKeypair: getFeePayerKeypair(),
           amountStroops: funding.topUpStroops,
+          deploy,
         })
         setTopUpStage(false)
       }
@@ -286,7 +297,7 @@ export default function NamesPage() {
     <main className="min-h-screen bg-near-black text-fg">
       {/* ── Hero ──────────────────────────────────────────────────────── */}
       <section className="relative overflow-hidden px-4 pb-16 pt-14 sm:pt-20">
-        <div className="pointer-events-none absolute inset-0 hidden lg:block" aria-hidden>
+        <div className="pointer-events-none absolute inset-0 hidden min-[1700px]:block" aria-hidden>
           {CLOUD.map((p) => (
             <div key={p.name} className="absolute" style={{ top: p.top, left: p.left }}>
               <NamePill name={p.name} layer={p.layer} />
@@ -484,14 +495,14 @@ export default function NamesPage() {
                       : lockedOrigin
                         ? 'Registering…'
                         : 'Confirm with your passkey…'
-                    : lockedOrigin
-                      ? `Claim to your fee-payer for ${total} USDC`
-                      : needsTopUp
+                    : lockedOrigin && availability !== 'unknown' && (spendingPays || chainState !== 'insufficient_funds')
+                      ? `Claim with your spending account for ${total} USDC`
+                      : needsTopUp && !lockedOrigin
                       ? `Top up and claim for ${total} USDC`
                       : chainState === 'insufficient_funds'
                         ? `Not enough USDC — ${total} needed`
                         : availability === 'unknown'
-                          ? 'Could not check'
+                          ? namesContractId() ? 'Could not check' : 'Not live yet'
                           : `Claim for ${total} USDC`}
                 </button>
               )}
@@ -510,22 +521,25 @@ export default function NamesPage() {
                   the name outright. */}
               {boughtHash && lockedOrigin && (
                 <p className="mt-3 text-center text-sm text-muted">
-                  It points at your fee-payer account, not your wallet contract — moving it is a
-                  one-way step for now, so it stays here until names work in the mobile app.
+                  It points to your spending account, where you can use what comes in at once.
                 </p>
               )}
-              {lockedOrigin && !boughtHash && (
+              {lockedOrigin && !boughtHash && result?.claimable && (
                 <p className="mt-3 text-center text-sm text-muted">
-                  This wallet was first used in the mobile app, so it can only be signed there.
-                  Your fee-payer account can buy the name instead — it will point at your
-                  fee-payer, and you can move it to your wallet later from mobile.
+                  This wallet was set up by the Veil app on your phone, so this website cannot buy with
+                  it. Your spending account buys the name instead, and the name points to that account.
                 </p>
               )}
               {needsTopUp && funding && !lockedOrigin && !buyError && (
                 <p className="mt-3 text-center text-sm text-muted">
-                  {formatUsdc(funding.topUpStroops)} USDC will move from your fee-payer into your
+                  {formatUsdc(funding.topUpStroops)} USDC will move from your spending account into your
                   wallet first — your wallet holds {formatUsdc(funding.walletStroops)} of the{' '}
                   {total} needed.
+                </p>
+              )}
+              {chainState === 'insufficient_funds' && lockedOrigin && !spendingPays && !buyError && funding !== null && (
+                <p className="mt-3 text-center text-sm text-muted">
+                  Your spending account holds {formatUsdc(funding.feePayerStroops)} of the {total} USDC needed.
                 </p>
               )}
               {chainState === 'insufficient_funds' && !needsTopUp && !lockedOrigin && !buyError && (
@@ -537,7 +551,7 @@ export default function NamesPage() {
                   This wallet needs {total} USDC to claim {name}{SUFFIX} for {years}{' '}
                   {years === 1 ? 'year' : 'years'}
                   {funding !== null
-                    ? ` — it holds ${formatUsdc(funding.walletStroops)}, and your fee-payer ${formatUsdc(funding.feePayerStroops)}.`
+                    ? `. It holds ${formatUsdc(funding.walletStroops)}, and your spending account ${formatUsdc(funding.feePayerStroops)}.`
                     : '.'}
                 </p>
               )}
@@ -555,7 +569,7 @@ export default function NamesPage() {
               {/* Signed in and still unanswered. Saying "not available yet"
                   here claimed something about the name; this says what is
                   actually true, which is that we do not know. */}
-              {availability === 'unknown' && walletAddress && (
+              {availability === 'unknown' && walletAddress && namesContractId() && (
                 <p className="mt-3 text-center text-sm text-muted">
                   Could not check this name just now. Try again in a moment — nothing has been
                   charged.
@@ -627,7 +641,7 @@ export default function NamesPage() {
               {/* Both states occupy the same grid cell so the card never
                   changes height when the toggle flips. */}
               <div
-                className={`grid min-h-[118px] items-center rounded-[18px] border bg-[#0F0F0F] px-5 py-[18px] transition-colors duration-500 ${
+                className={`grid min-h-[118px] grid-cols-[minmax(0,1fr)] items-center rounded-[18px] border bg-[#0F0F0F] px-5 py-[18px] transition-colors duration-500 ${
                   demoMode === 'name' ? 'border-gold/40' : 'border-line'
                 }`}
               >
@@ -637,7 +651,7 @@ export default function NamesPage() {
                     demoMode === 'address' ? 'opacity-100 blur-0' : 'opacity-0 blur-[6px]'
                   }`}
                 >
-                  CDUS5S3AENE5QREEHCIEHGKMP6LMBDELUYB35ZSFYETXETN2674MXQHK
+                  CBINQWHATBPMY73AIGFK6DGFVNMH6QWCK4FIQQEVVHUMZLGQ6ZKFZWWK
                 </p>
                 <div
                   aria-hidden={demoMode !== 'name'}
@@ -669,7 +683,7 @@ export default function NamesPage() {
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                     <path d="M20 6 9 17l-5-5" />
                   </svg>
-                  <span className="font-mono text-[14px]">CDUS5S…4MXQHK</span>
+                  <span className="font-mono text-[14px]">CBINQW…KFZWWK</span>
                 </span>
               </div>
             </div>
@@ -712,8 +726,8 @@ export default function NamesPage() {
             </div>
             <p className="max-w-[430px] text-[16px] leading-[1.6] text-off-white/[0.64] text-pretty">
               Length sets the price, but not in a straight line: six to ten characters cost
-              the most, because that is where real first names sit. Prices are set in USDC. You
-              pay from your Veil wallet with your passkey, and Veil covers the network fee.
+              the most, because that is where real first names sit. Prices are set in USDC.{' '}
+              {lockedOrigin ? 'You pay from your spending account.' : 'You pay from your Veil wallet with your passkey, and Veil covers the network fee.'}
             </p>
           </div>
 
@@ -724,11 +738,11 @@ export default function NamesPage() {
                 className="flex flex-col gap-[34px] rounded-[26px] border border-line bg-[#141414] p-7"
                 style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.05)' }}
               >
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-[13px] font-semibold text-accent">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <span className="whitespace-nowrap text-[13px] font-semibold text-accent">
                     {row.label}
                   </span>
-                  <span className="truncate font-mono text-[15px] text-off-white/[0.55]">
+                  <span className="min-w-0 truncate font-mono text-[15px] text-off-white/[0.55]">
                     {row.example}
                     {SUFFIX}
                   </span>

@@ -42,7 +42,7 @@ export default function VeilWidget() {
         try {
             const challenge = crypto.getRandomValues(new Uint8Array(32));
             const name = username || `user_${Date.now()}`;
-            const userId = new TextEncoder().encode(name);
+            const userId = crypto.getRandomValues(new Uint8Array(16));
 
             const credential = await navigator.credentials.create({
                 publicKey: {

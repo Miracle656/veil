@@ -79,9 +79,8 @@ describe('NAV_FOOT', () => {
 })
 
 describe('NAV_DEFI', () => {
-  it('starts with the DeFi overview and keeps the existing pools screen', () => {
+  it('starts with the DeFi overview', () => {
     expect(NAV_DEFI[0].href).toBe('/defi')
-    expect(NAV_DEFI.some((item) => item.href === '/pools')).toBe(true)
   })
 
   it('lists every DeFi screen, in the same order as the DeFi page', () => {

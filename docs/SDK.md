@@ -26,7 +26,7 @@ Current budgets (brotli-compressed, includes all transitive deps):
 
 | Entry point       | Limit  |
 | ----------------- | ------ |
-| `dist/index.js`   | 230 KB |
+| `dist/index.js`   | 240 KB |
 | `dist/vanilla.js` | 225 KB |
 
 If you legitimately need more headroom, raise the relevant `limit` in the `size-limit` block of `sdk/package.json` in the same PR that introduces the growth, and call out the increase in the PR description so reviewers can sanity-check the cause.

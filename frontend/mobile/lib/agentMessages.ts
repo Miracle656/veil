@@ -1,4 +1,7 @@
-import { Asset, Operation, TransactionBuilder, type Transaction } from '@stellar/stellar-sdk';
+import { Asset, Networks, Operation, TransactionBuilder, type Transaction } from '@stellar/stellar-sdk';
+
+// The website reads this file too, so the list comes from a copy that has nothing of a phone in it.
+import { verifiedAsset } from '../shared/lib/assets';
 
 /**
  * The agent conversation's data model: what the assistant can say, and what a
@@ -47,6 +50,8 @@ export type ProposalReview = {
   operations: string[];
   /** True when the transaction contains an operation this app cannot describe. */
   hasUnknownOperation: boolean;
+  /** Coins in it that are not on Veil's own list, each with its whole issuer. A name alone says nothing: anybody can call a coin USDC. */
+  unknownAssets: string[];
 };
 
 export type AgentMessage =
@@ -129,6 +134,21 @@ function describeAsset(asset: Asset): string {
   return asset.isNative() ? 'XLM' : asset.getCode();
 }
 
+/** The coins an operation names, to be looked up by their issuers. */
+function assetsOf(operation: Operation): Asset[] {
+  switch (operation.type) {
+    case 'payment':
+      return [operation.asset];
+    case 'pathPaymentStrictSend':
+    case 'pathPaymentStrictReceive':
+      return [operation.sendAsset, operation.destAsset];
+    case 'changeTrust':
+      return operation.line instanceof Asset ? [operation.line] : [];
+    default:
+      return [];
+  }
+}
+
 /** One line per operation, in the terms the user cares about. */
 function describeOperation(operation: Operation): { text: string; known: boolean } {
   switch (operation.type) {
@@ -183,6 +203,8 @@ export function reviewProposedTransaction(
     'innerTransaction' in parsed ? (parsed.innerTransaction as Transaction) : parsed;
 
   const described = tx.operations.map(describeOperation);
+  const network = networkPassphrase === Networks.PUBLIC ? 'mainnet' : 'testnet';
+  const unknown = tx.operations.flatMap(assetsOf).filter((asset) => !asset.isNative() && !verifiedAsset(asset.getCode(), asset.getIssuer(), network));
 
   return {
     source: tx.source,
@@ -190,6 +212,7 @@ export function reviewProposedTransaction(
     memo: tx.memo?.value ? String(tx.memo.value) : null,
     operations: described.map((operation) => operation.text),
     hasUnknownOperation: described.some((operation) => !operation.known),
+    unknownAssets: [...new Set(unknown.map((asset) => `${asset.getCode()} from ${asset.getIssuer()}`))],
   };
 }
 
@@ -211,12 +234,13 @@ export function isProposalForFeePayer(
  * for approval. Shared by the mobile Agent tab and the web agent page, so the two
  * cannot drift apart on what gets signed.
  *
- * Two rules, both fail-closed:
+ * Three rules, all fail-closed:
  * - the source must be this wallet's own fee payer (see isProposalForFeePayer);
  * - every operation must be one this app can describe. An operation it cannot
  *   name — `setOptions`, `accountMerge`, anything new — is exactly the kind a
  *   manipulated agent would slip in, and a user cannot meaningfully approve what
- *   the screen cannot show them.
+ *   the screen cannot show them;
+ * - every coin must be on Veil's own list, by its issuer.
  */
 export function proposalRefusal(
   review: ProposalReview | null,
@@ -228,6 +252,9 @@ export function proposalRefusal(
   }
   if (review.hasUnknownOperation) {
     return 'This transaction contains an operation this app cannot show you, so it will not be signed. Nothing was signed.';
+  }
+  if (review.unknownAssets.length > 0) {
+    return `This transaction uses a coin that Veil does not know: ${review.unknownAssets.join(', ')}. Anybody can give a coin a known name, so it will not be signed. Nothing was signed.`;
   }
   return null;
 }

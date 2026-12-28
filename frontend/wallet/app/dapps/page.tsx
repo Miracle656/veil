@@ -21,10 +21,14 @@ import { useRouter } from 'next/navigation'
 import { ArrowUpRight } from 'lucide-react'
 
 import { ConnectDAppModal } from '@/components/ConnectDAppModal'
+import { SetUpElsewhere } from '@/components/SetUpElsewhere'
 import { VeilMark } from '@/components/ui/VeilMark'
 import { Card, PageHeader } from '@/components/ui/primitives'
+import { useSessionWallet } from '@/hooks/useSessionWallet'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
 import { openDappInNewTab } from '@/lib/dapps'
 import { dappLogo } from '@/lib/dappLogos'
+import { isNotFromHere } from '@/lib/walletSetup'
 import { filterDapps, type DappEntry } from '@veil/dapps'
 
 /** The host people recognise, without the scheme in front of it. */
@@ -41,6 +45,10 @@ export default function DappsPage() {
   const [query, setQuery] = useState('')
   const [showConnect, setShowConnect] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const setup = useWalletSetup(useSessionWallet())
+  /** The wallet's own contract approves for an app, and it takes no approval from this website. */
+  const elsewhere = isNotFromHere(setup) ? setup : null
 
   const results = useMemo(() => filterDapps(query), [query])
   const isEmpty = results.length === 0
@@ -75,7 +83,7 @@ export default function DappsPage() {
       <main className="wallet-main">
         <PageHeader
           title="dApps"
-          action={
+          action={elsewhere ? undefined :
             <button
               className="btn-gold"
               style={{ width: 'auto', padding: '0.5rem 1rem', fontSize: '0.8125rem' }}
@@ -88,9 +96,13 @@ export default function DappsPage() {
 
         <p className="vw-dapps-intro">
           Apps built on Stellar that work with Veil. Each one opens in its own
-          tab. When it asks to connect, you approve it here, and only the wallet
-          can sign for you.
+          tab.{!elsewhere && ' When it asks to connect, you approve it here, and only the wallet can sign for you.'}
         </p>
+        {elsewhere && (
+          <div style={{ marginBottom: '1.25rem' }}>
+            <SetUpElsewhere setup={elsewhere} cannot="nothing that an app asks for can be approved on this website" />
+          </div>
+        )}
         <p className="vw-dapps-note">
           Apps you let spend your tokens keep that permission after you disconnect.{' '}
           <button type="button" className="vw-dapps-note__link" onClick={() => router.push('/settings/allowances')}>
@@ -157,9 +169,9 @@ export default function DappsPage() {
           <p style={{ marginTop: '1rem', fontSize: '0.8125rem', color: 'var(--up)' }}>{error}</p>
         )}
 
-        <p className="vw-dapps-note" style={{ marginTop: '1.5rem' }}>
+        {!elsewhere && <p className="vw-dapps-note" style={{ marginTop: '1.5rem' }}>
           Have a connection code from an app instead? Use <strong style={{ color: 'var(--muted)', fontWeight: 600 }}>Connect dApp</strong>.
-        </p>
+        </p>}
 
         <ConnectDAppModal
           isOpen={showConnect}

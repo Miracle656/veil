@@ -22,10 +22,15 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
 import { Card, PageHeader, Pending, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
+import { TxLink } from '@/components/ui/Job'
+import { Support } from '@/components/naira/Support'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { ensureFeePayer } from '@/lib/feePayer'
+import { keepNairaOrder, nairaOrders } from '@/lib/nairaOrders'
 import {
   createOnrampOrder,
   getCustomerRef,
@@ -60,14 +65,19 @@ import {
 import {
   AutoConvertError,
   approveAutoConvert,
+  approvedFee,
+  autoConvertedIn,
   autoConvertToUsdc,
   markAutoConverted,
   quoteBuyInUsdc,
+  quoteConvertFee,
   shouldAutoConvert,
   type AutoConvertResult,
 } from '@/lib/nairaAutoConvert'
 import { horizonErrorMessage } from '@/lib/horizonError'
 import { requirePasskey } from '@/lib/passkeyAuth'
+import type { PlatformFee } from '@/lib/platformFee'
+import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 
 type Step = 'amount' | 'pay' | 'done'
 /** Where the automatic XLM → USDC swap is, once the order has settled. */
@@ -76,6 +86,9 @@ type Convert =
   | { state: 'working' }
   | { state: 'done'; result: AutoConvertResult }
   | { state: 'failed'; reason: string }
+  | { state: 'unconfirmed'; hash: string }
+  /** Sent when this page was open before. */
+  | { state: 'before'; hash: string }
 
 // What the person wants to hold. The naira service delivers XLM only, so
 // choosing USDC buys XLM and then offers the conversion (lib/nairaBuy.ts).
@@ -84,7 +97,34 @@ const COINS: { id: BuyWant; label: string }[] = [
   { id: 'xlm', label: 'XLM' },
 ]
 
-export default function BuyWithNairaPage() {
+const POLL_MS = 10_000
+
+/** The stages in which nobody has to send anything, and how each is told: the same words as in the app. */
+function tell(stage: OnrampStage, code: string): { heading: string; words: string } | null {
+  switch (stage) {
+    case 'moving':
+      return { heading: 'On its way', words: `The order is under way. Your ${code} comes into your balance by itself.` }
+    case 'returning':
+      return { heading: 'On its way back', words: 'Your naira are being sent back. Look at the messages of your bank.' }
+    case 'returned':
+      return { heading: 'Your naira went back', words: 'They were sent back to the bank they came from. Look at the messages of your bank.' }
+    case 'cancelling':
+      return { heading: 'Being cancelled', words: 'The order is being cancelled. Do not send anything to its account any more.' }
+    case 'failed':
+      return { heading: 'The order failed', words: 'Do not send anything to its account. If you sent the transfer, Veil does not know yet what became of it, and keeps asking.' }
+    case 'expired':
+      return { heading: 'The time is over', words: 'Veil has seen no transfer for this order. If you sent it already, do not send it again: a bank transfer can take longer, and Veil goes on looking.' }
+    case 'unclear':
+      return { heading: 'Not clear yet', words: 'Veil does not understand how this order stands, so it asks for no transfer. It keeps asking. If you sent it already, do not send it again.' }
+    default:
+      return null
+  }
+}
+
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(BuyWithNairaPage, <PageHeader title="Buy with naira" />)
+
+function BuyWithNairaPage() {
   const router = useRouter()
 
   const mainnetOnly = !isNairaNetwork()
@@ -92,6 +132,8 @@ export default function BuyWithNairaPage() {
   const [mismatch, setMismatch] = useState(false)
   const [customerRef, setCustomerRef] = useState<string | null>(null)
   const [deliveryAddress, setDeliveryAddress] = useState<string | null>(null)
+  /** The spending account could not be opened, so there is nowhere for the crypto to go. */
+  const [noAccount, setNoAccount] = useState(false)
 
   const [want, setWant] = useState<BuyWant>('usdc')
   const coin: NairaCoin = DELIVERED_COIN
@@ -118,15 +160,31 @@ export default function BuyWithNairaPage() {
   // it is and falls back to the Convert button.
   useEffect(() => {
     if (step !== 'done' || !order || want !== 'usdc') return
-    if (convertStarted.current || !shouldAutoConvert(order.orderId)) return
+    if (convertStarted.current) return
+    const before = autoConvertedIn(order.orderId)
+    if (before) {
+      convertStarted.current = true
+      setConvert({ state: 'before', hash: before })
+      return
+    }
+    if (!shouldAutoConvert(order.orderId)) return
     convertStarted.current = true
     setConvert({ state: 'working' })
-    void autoConvertToUsdc(order.amountStableCoin)
+    const veilFee = approvedFee(order.orderId)
+    void autoConvertToUsdc(order.amountStableCoin, { veilFee, onSending: (hash) => markAutoConverted(order.orderId, hash) })
       .then((result) => {
         markAutoConverted(order.orderId, result.hash)
         setConvert({ state: 'done', result })
       })
       .catch((err: unknown) => {
+        // It may have gone through, so it is not offered again.
+        if (err instanceof UnconfirmedTransactionError) {
+          markAutoConverted(order.orderId, err.hash)
+          setConvert({ state: 'unconfirmed', hash: err.hash })
+          return
+        }
+        // It did not go through, so the approval stands as it was.
+        if (autoConvertedIn(order.orderId)) approveAutoConvert(order.orderId, veilFee)
         const reason =
           err instanceof AutoConvertError
             ? err.message
@@ -148,6 +206,8 @@ export default function BuyWithNairaPage() {
     if (pending) {
       setWant(loadBuyWant())
       setOrder(pending)
+      setSecondsLeft(secondsUntil(pending.expiresAt))
+      setPayStatus(pending.status || 'pending')
       setStep('pay')
     }
 
@@ -171,8 +231,11 @@ export default function BuyWithNairaPage() {
     // idempotent and already runs on the dashboard, so this is usually a
     // cache read rather than a fresh ceremony.
     void ensureFeePayer(undefined, { passive: true })
-      .then((kp) => setDeliveryAddress(kp?.publicKey() ?? null))
-      .catch(() => setDeliveryAddress(null))
+      .catch(() => null)
+      .then((kp) => {
+        setDeliveryAddress(kp?.publicKey() ?? null)
+        setNoAccount(!kp)
+      })
   }, [])
 
   // The rate is indicative until the order locks it, and it is per coin.
@@ -191,13 +254,7 @@ export default function BuyWithNairaPage() {
 
   useEffect(() => {
     if (!order) return
-    const tick = () => {
-      const left = secondsUntil(order.expiresAt)
-      setSecondsLeft(left)
-      // Past the window the account stops accepting the payment, so the stored
-      // copy has to go with it — a refresh must not restore a dead order.
-      if (left <= 0) forgetOnrampOrder()
-    }
+    const tick = () => setSecondsLeft(secondsUntil(order.expiresAt))
     tick()
     const id = setInterval(tick, 1000)
     return () => clearInterval(id)
@@ -205,34 +262,81 @@ export default function BuyWithNairaPage() {
 
   // Ask the payment service where the order is. Used by the timer below and
   // by the "Check now" button, so the person is never left guessing.
+  const shown = useRef<string | null>(null)
+  useEffect(() => { shown.current = order?.orderId ?? null }, [order])
   const checkOrder = useCallback(async () => {
     if (!order || !customerRef) return
     setChecking(true)
     try {
       const s = await getOnrampStatus(customerRef, order.orderId)
-      setPayStatus(s.status)
+      // The person may have begun another one meanwhile.
+      if (shown.current !== order.orderId) return
       setCheckedAt(Date.now())
-      if (onrampStage(s.status, 1) === 'done') {
-        // Settled: the account must not be offered again.
+      // An answer without a word says nothing: the last one stays.
+      if (!s.status) return
+      setPayStatus(s.status)
+      if (deliveryAddress) keepNairaOrder({ kind: 'buy', account: deliveryAddress, orderId: order.orderId, status: s.status })
+      const now = onrampStage(s.status, 1)
+      if (now === 'done' || now === 'returned') {
+        // It is over: the account must not be offered again.
         forgetOnrampOrder()
-        setStep('done')
-      }
+        if (now === 'done') setStep('done')
+      } else rememberOnrampOrder({ ...order, status: s.status })
     } catch {
       // A failed check is not a failed order. Keep the last answer and try again.
     } finally {
       setChecking(false)
     }
-  }, [order, customerRef])
+  }, [order, customerRef, deliveryAddress])
 
-  // Poll until the service says the naira landed and the crypto went out.
+  // An order that is in no list yet is written down, so that it stays in sight whatever happens to this page.
   useEffect(() => {
-    if (!order || !customerRef || step !== 'pay') return
-    void checkOrder()
-    const id = setInterval(() => void checkOrder(), 10_000)
-    return () => clearInterval(id)
-  }, [order, customerRef, step, checkOrder])
+    if (!order || !deliveryAddress) return
+    if (nairaOrders(deliveryAddress).some((one) => one.kind === 'buy' && one.orderId === order.orderId)) return
+    const now = Date.now()
+    const until = new Date(order.expiresAt).getTime() || now
+    keepNairaOrder({
+      kind: 'buy',
+      account: deliveryAddress,
+      orderId: order.orderId,
+      customerRef: order.customerRef || customerRef || undefined,
+      amountNGN: order.amountNgn,
+      amountCrypto: order.amountStableCoin,
+      asset: coin,
+      status: payStatus,
+      time: Math.min(now, until),
+      until,
+    })
+  }, [order, deliveryAddress, customerRef, coin, payStatus])
 
-  const stage: OnrampStage = step === 'done' ? 'done' : onrampStage(payStatus, secondsLeft)
+  // Asked until the service says that the crypto went out, or that the naira went back.
+  const over = onrampStage(payStatus, 1) === 'returned'
+  useEffect(() => {
+    if (!order || !customerRef || step !== 'pay' || over) return
+    void checkOrder()
+    const id = setInterval(() => void checkOrder(), POLL_MS)
+    return () => clearInterval(id)
+  }, [order, customerRef, step, checkOrder, over])
+
+  const stage = onrampStage(payStatus, secondsLeft)
+  const told = tell(stage, coin.toUpperCase())
+
+  /** What somebody who chose USDC still needs this page for. */
+  const comeBack = want === 'usdc' && order
+    ? `Come back to this page when the XLM is there: ${shouldAutoConvert(order.orderId) ? 'Veil swaps it to USDC here.' : 'you can swap it to USDC from here.'}`
+    : null
+
+  /** Begins anew. The earlier order stays in Activity, where Veil goes on asking about it. */
+  const startNew = () => {
+    forgetOnrampOrder()
+    convertStarted.current = false
+    setConvert({ state: 'idle' })
+    setOrder(null)
+    setPayStatus('pending')
+    setCheckedAt(null)
+    setError(null)
+    setStep('amount')
+  }
 
   const amountNgn = Number(ngn.replace(/[^\d.]/g, ''))
   const estimated = rate && amountNgn > 0 ? amountNgn / rate : null
@@ -241,15 +345,22 @@ export default function BuyWithNairaPage() {
   // the naira buys on the way. Asked a moment after they stop typing.
   const [usdcQuote, setUsdcQuote] = useState<number | null>(null)
   const [quoting, setQuoting] = useState(false)
+  /** Veil's own fee for that swap. It is on the screen before the passkey is asked for, and is the one that is taken. Undefined while it is asked for. */
+  const [veilFee, setVeilFee] = useState<PlatformFee | null | undefined>(null)
   useEffect(() => {
     setUsdcQuote(null)
+    setVeilFee(null)
     if (want !== 'usdc' || estimated === null) {
       setQuoting(false)
       return
     }
     let cancelled = false
     setQuoting(true)
+    setVeilFee(undefined)
     const timer = setTimeout(() => {
+      quoteConvertFee(estimated)
+        .then((fee) => !cancelled && setVeilFee(fee))
+        .catch(() => !cancelled && setVeilFee(null))
       quoteBuyInUsdc(estimated)
         .then((q) => !cancelled && setUsdcQuote(q))
         .catch(() => !cancelled && setUsdcQuote(null))
@@ -299,8 +410,23 @@ export default function BuyWithNairaPage() {
       )
       rememberOnrampOrder(created)
       rememberBuyWant(want)
-      if (approved) approveAutoConvert(created.orderId)
+      const now = Date.now()
+      keepNairaOrder({
+        kind: 'buy',
+        account: deliveryAddress,
+        orderId: created.orderId,
+        customerRef: created.customerRef || customerRef,
+        amountNGN: created.amountNgn,
+        amountCrypto: created.amountStableCoin,
+        asset: coin,
+        status: created.status,
+        time: now,
+        until: new Date(created.expiresAt).getTime() || now,
+      })
+      setPayStatus(created.status || 'pending')
+      if (approved) approveAutoConvert(created.orderId, veilFee ?? null)
       setOrder(created)
+      setSecondsLeft(secondsUntil(created.expiresAt))
       setStep('pay')
     } catch (err) {
       setError(
@@ -311,7 +437,7 @@ export default function BuyWithNairaPage() {
     } finally {
       setBusy(false)
     }
-  }, [customerRef, deliveryAddress, amountNgn, coin, want])
+  }, [customerRef, deliveryAddress, amountNgn, coin, want, veilFee])
 
   if (mainnetOnly) {
     return (
@@ -340,9 +466,9 @@ export default function BuyWithNairaPage() {
             </p>
             <p className="text-[13px] leading-relaxed text-muted mb-3">
               Your NIN is verified against a different customer reference, so orders on this
-              one are refused. Send this reference to support and they can re-bind it.
+              one are refused. Veil&apos;s support can re-bind it.
             </p>
-            <p className="text-[12px] font-mono text-accent break-all">{customerRef ?? '—'}</p>
+            <Support reference={customerRef} />
           </Card>
         )}
 
@@ -412,17 +538,25 @@ export default function BuyWithNairaPage() {
                 You approve that now with your passkey. About {XLM_KEPT_BACK} XLM stays behind to
                 keep your account open and pay network fees. The USDC you end up with depends on
                 the price at that moment.
+                {veilFee && ` Veil's fee for the swap is ${veilFee.amount} ${veilFee.assetCode}.`}
               </p>
             )}
             {!deliveryAddress && (
               <p className="text-[12px] text-muted mt-2">
-                Setting up the account that receives your crypto…
+                {noAccount ? (
+                  <>
+                    Veil could not open your spending account, which receives your crypto. Go to{' '}
+                    <Link href="/dashboard" className="veil-inline text-fg">Home</Link> and tap “Set up fee-payer”, then come back.
+                  </>
+                ) : (
+                  'Setting up the account that receives your crypto…'
+                )}
               </p>
             )}
             {error && <p className="text-[13px] text-[rgba(220,38,38,0.9)] mt-3">{error}</p>}
             <div className="mt-6">
               <PrimaryAction
-                disabled={busy || !(amountNgn > 0) || rate === null || !deliveryAddress}
+                disabled={busy || !(amountNgn > 0) || rate === null || !deliveryAddress || veilFee === undefined}
                 onClick={() => void createOrder()}
               >
                 {busy ? 'Creating order…' : 'Continue'}
@@ -431,49 +565,48 @@ export default function BuyWithNairaPage() {
           </Card>
         )}
 
-        {step === 'pay' && order && (
+        {/* The account is there only while the order waits for the transfer and has time left. */}
+        {step === 'pay' && order && stage === 'waiting' && (
           <Card>
             <SectionLabel>Transfer from your bank</SectionLabel>
             <p className="text-[13px] leading-relaxed text-muted mt-3 mb-5">
               Send exactly ₦{order.amountNgn.toLocaleString('en-NG')} to the account below from
-              your own bank app. Your crypto arrives once it lands.
+              your own bank app. If you sent it already, do not send it a second time.
             </p>
             <Detail label="Bank" value={order.bankName} />
             <Detail label="Account number" value={order.accountNumber} mono />
             <Detail label="Account name" value={order.accountName} />
             <Detail label="Amount" value={`₦${order.amountNgn.toLocaleString('en-NG')}`} />
-            <Detail
-              label="You receive"
-              value={`${order.amountStableCoin} ${coin.toUpperCase()}`}
-            />
+            <Detail label="You get, about" value={`${order.amountStableCoin} ${coin.toUpperCase()}`} />
+            {amountNgn > 0 && Math.abs(order.amountNgn - amountNgn) >= 1 && (
+              <p className="text-[13px] leading-relaxed text-fg mt-4">
+                {`The order came out at ₦${order.amountNgn.toLocaleString('en-NG')}, not the ₦${amountNgn.toLocaleString('en-NG')} you typed.`}
+              </p>
+            )}
             <p className="text-[12px] text-muted mt-4">
-              {secondsLeft > 0
-                ? `This account stops accepting the payment in ${Math.floor(secondsLeft / 60)}m ${secondsLeft % 60}s.`
-                : 'This order has expired. Do not send money to it — start a new one.'}
+              {`This account stops accepting the payment in ${Math.floor(secondsLeft / 60)}m ${secondsLeft % 60}s.`}
             </p>
           </Card>
         )}
 
         {step === 'pay' && order && (
           <Card>
-            <SectionLabel>Status</SectionLabel>
-            <Progress stage={stage} wantsUsdc={want === 'usdc'} convert={convert.state} />
-            <p
-              role="status"
-              className={`text-[13px] leading-relaxed mt-4 mb-2 ${
-                stage === 'failed' || stage === 'expired' ? 'text-[rgba(220,38,38,0.9)]' : 'text-muted'
-              }`}
-            >
-              {stage === 'waiting' &&
-                'Waiting for your transfer. This page checks every 10 seconds and updates by itself. You can leave and come back.'}
-              {stage === 'received' && 'Your naira has arrived. Your crypto is being sent now.'}
-              {stage === 'failed' &&
-                'The payment service says this order did not go through. If money left your bank, keep the reference below.'}
-              {stage === 'expired' &&
-                'The time to pay ran out and no transfer was seen. If you did send money, keep the reference below.'}
-            </p>
+            <div role="status">
+              <p className="text-[15px] font-semibold text-fg">{told ? told.heading : 'Waiting for your transfer'}</p>
+              {!told && <Progress stage="waiting" wantsUsdc={want === 'usdc'} convert={convert.state} />}
+              <p className="text-[13px] leading-relaxed text-muted mt-3 mb-2">
+                {told ? told.words : `This page asks every 10 seconds. ${comeBack ? 'You can leave it meanwhile.' : 'You can leave and come back.'}`}
+                {comeBack && (stage === 'waiting' || stage === 'moving') && ` ${comeBack}`}
+              </p>
+            </div>
+            {stage === 'expired' && (
+              <p className="text-[13px] leading-relaxed text-[rgba(220,38,38,0.9)] mb-2">
+                {`Do not send money to ${order.accountNumber}, ${order.bankName}, any more.`}
+              </p>
+            )}
+            {told && <Detail label="The order was for" value={`₦${order.amountNgn.toLocaleString('en-NG')}`} />}
             <Detail label="Order reference" value={order.orderId} mono />
-            <div className="flex items-center justify-between gap-4 mt-4">
+            {!over && <div className="flex items-center justify-between gap-4 mt-4">
               <span className="text-[12px] text-muted">
                 {checkedAt ? `Last checked ${new Date(checkedAt).toLocaleTimeString()}` : 'Checking…'}
               </span>
@@ -485,18 +618,31 @@ export default function BuyWithNairaPage() {
               >
                 {checking ? 'Checking…' : 'Check now'}
               </button>
-            </div>
+            </div>}
+            {told && deliveryAddress && (
+              <>
+                {!over && (
+                  <p className="text-[12px] leading-relaxed text-muted mt-4">
+                    You can close this page. Activity shows how it stands, under “In naira”.
+                    {comeBack && ['moving', 'unclear', 'expired'].includes(stage) && ' If you start a new order, the XLM of this one stays XLM. You can swap it on Swap.'}
+                  </p>
+                )}
+                <button type="button" onClick={startNew} className="block w-full text-center text-[13px] text-muted hover:text-fg mt-4">
+                  Start a new order
+                </button>
+              </>
+            )}
           </Card>
         )}
 
-        {step === 'done' && (
+        {step === 'done' && order && (
           <Card>
-            <p className="text-[15px] font-semibold text-fg mb-2">Crypto on its way</p>
+            <p className="text-[15px] font-semibold text-fg mb-2">Sent to you</p>
             <div className="mb-4">
               <Progress stage="done" wantsUsdc={want === 'usdc'} convert={convert.state} />
             </div>
             <p className="text-[13px] leading-relaxed text-muted mb-5">
-              Your naira landed and the payout has been sent to your wallet.
+              {`The order says that your ${order.amountStableCoin} ${coin.toUpperCase()} is sent. Your balance shows it when it is there.`}
             </p>
             {want === 'usdc' && order && convert.state === 'working' ? (
               <p className="text-[13px] leading-relaxed text-muted">
@@ -510,6 +656,21 @@ export default function BuyWithNairaPage() {
                   {Number(convert.result.quotedUsdc).toFixed(2)} USDC. The rest of the XLM stays in
                   your wallet for fees.
                 </p>
+                <PrimaryAction onClick={() => router.push('/dashboard')}>Back to wallet</PrimaryAction>
+              </>
+            ) : want === 'usdc' && order && convert.state === 'unconfirmed' ? (
+              <>
+                <p className="text-[15px] font-semibold text-fg mb-2">Swap sent, not confirmed yet</p>
+                <p role="status" className="text-[13px] leading-relaxed text-muted mb-3">{UNCONFIRMED_MESSAGE}</p>
+                <p className="mb-5"><TxLink hash={convert.hash} /></p>
+                <PrimaryAction onClick={() => router.push('/dashboard')}>Back to wallet</PrimaryAction>
+              </>
+            ) : want === 'usdc' && order && convert.state === 'before' ? (
+              <>
+                <p role="status" className="text-[13px] leading-relaxed text-muted mb-3">
+                  Your XLM was already sent to be swapped to USDC. The transaction says how it went.
+                </p>
+                <p className="mb-5"><TxLink hash={convert.hash} /></p>
                 <PrimaryAction onClick={() => router.push('/dashboard')}>Back to wallet</PrimaryAction>
               </>
             ) : want === 'usdc' && order ? (
@@ -553,32 +714,28 @@ function Progress({
   wantsUsdc,
   convert,
 }: {
-  stage: OnrampStage
+  stage: 'waiting' | 'done'
   wantsUsdc: boolean
   convert: Convert['state']
 }) {
-  const paid = stage === 'received' || stage === 'done'
-  const delivered = stage === 'done'
-  const steps: { label: string; state: 'done' | 'now' | 'todo' | 'stopped' }[] = [
-    {
-      label: 'You send the naira',
-      state: paid ? 'done' : stage === 'failed' || stage === 'expired' ? 'stopped' : 'now',
-    },
-    { label: 'Naira received', state: delivered ? 'done' : paid ? 'now' : 'todo' },
-    { label: 'XLM sent to your wallet', state: delivered ? 'done' : 'todo' },
+  const steps: { label: string; state: 'done' | 'now' | 'todo' | 'stopped' | 'unknown' | 'sent' }[] = [
+    { label: 'You send the naira', state: stage === 'done' ? 'done' : 'now' },
+    { label: 'XLM sent to your wallet', state: stage === 'done' ? 'done' : 'todo' },
   ]
   if (wantsUsdc) {
     steps.push({
       label: 'Swapped to USDC',
       state:
-        convert === 'done' ? 'done' : convert === 'working' ? 'now' : convert === 'failed' ? 'stopped' : 'todo',
+        convert === 'done' ? 'done' : convert === 'working' ? 'now' : convert === 'failed' ? 'stopped' : convert === 'unconfirmed' ? 'unknown' : convert === 'before' ? 'sent' : 'todo',
     })
   }
-  const note = { done: ' · done', now: ' · in progress', stopped: ' · stopped', todo: '' }
+  const note = { done: ' · done', now: ' · in progress', stopped: ' · stopped', unknown: ' · not confirmed yet', sent: ' · sent', todo: '' }
   const dot = {
     done: 'bg-gold',
     now: 'bg-gold animate-pulse',
     stopped: 'bg-[rgba(220,38,38,0.9)]',
+    unknown: 'bg-gold',
+    sent: 'bg-gold',
     todo: 'bg-field',
   }
   return (

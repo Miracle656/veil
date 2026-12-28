@@ -45,7 +45,8 @@ codes below drop the `invalid_exact_stellar_` prefix.
 | The permission ends within the price's timeout: `ceil(timeout / 5 s)` ledgers, plus 2 for a facilitator that is behind. It has not ended. | `signature_expiration_too_far`, `signature_expired` (Veil's own) |
 | A simulation from the fee payer in `enforce` mode. The wallet's own rules run, so a payment to a shop not on the list, over the limit, or by a key that was taken away fails here. | `payload_simulation_failed`, with the wallet's contract error, such as `Error(Contract, #4203)` |
 | The token's events: one transfer, from the payer, to `payTo`, of the price, and no mint, burn or clawback. Other contracts' events are not read: the rule x402 PR #3399 proposes. | `payload_event_not_transfer`, `payload_no_transfer_events`, `payload_multiple_transfers`, `payload_event_wrong_from`, `payload_event_wrong_to`, `payload_event_wrong_amount` |
-| The fee: at most 2 XLM, the fee relay's most for a payment | `payload_fee_exceeds_maximum` |
+| The contracts it runs: Veil's v2 contracts, the token and the payer, and no other | `payload_payer_not_supported` |
+| The fee: at most 2,000 XLM, the fee relay's most for one call | `payload_fee_exceeds_maximum` |
 
 **The fee payer signs nothing but the fee,** as in the fee relay. It makes its
 own account the transaction's source, simulates in `enforce` mode, and checks
@@ -65,7 +66,7 @@ again afterwards that only the payer's permission will be signed
 
 ## Limits
 
-- **It shares the fee relay's limits:** the same fee payer account, one transaction at a time per server instance, and the same 1,000 XLM a day per instance (`lib/v2/feePayer.ts`).
+- **It shares the fee relay's limits:** the same fee payer account, one transaction at a time per server instance, and the same 100,000 XLM a day per instance, 25,000 of it for one caller (`lib/v2/feePayer.ts`).
 - **Its own:** 60 requests per caller (IP) per hour, and requests of up to 64 KB.
 - **Like the relay, it reads the caller's IP only to count requests,** in memory, and does not log it.
 
@@ -76,6 +77,16 @@ again afterwards that only the payer's permission will be signed
 - **Without a payment:** 402, with a price of 1 XLM to the shop at `to`, a 60-second timeout and the fee sponsored.
 - **With a payment:** this facilitator settles it in the same process. The answer is 200 with the item and a receipt in `PAYMENT-RESPONSE`, or 402 with the reason.
 - **The shops are the throwaway testnet accounts the screen makes for each visit,** so the address to pay comes with the request. Whether the agent may pay it is the wallet's decision, on chain.
+
+## The demo at `/pay-per-use`
+
+`GET /api/x402/demo` is paid from an ordinary account, in testnet USDC or EURC.
+The public facilitator settled those payments until testnet's storage got dear:
+on 22 December 2026 it refused them, because it pays at most 0.005 XLM in fees
+and one cost 0.0058. Where Veil's fee payer is set up, this facilitator settles
+them now (`78f452c83a4415d7570846714a77d1d4ca470e6b1b9c053441697247a9d24ba3`),
+for that one seller, at its own price to its own address, 60 an hour per caller.
+The endpoints above still settle payments from Veil v2 wallets only.
 
 ## How the agent pays
 
@@ -115,7 +126,7 @@ buying over x402, and a limit of 4 XLM a day. The test wallet is
 ## Not built
 
 - **Mainnet.** The facilitator and the fee payer sign only testnet transactions.
-- **Payments from accounts other than Veil v2 wallets.** Sellers taking those can use the reference facilitator.
+- **Payments from accounts other than Veil v2 wallets,** the demo's aside. Sellers taking those can use the reference facilitator.
 - **Veil's main assistant buying under a key of its own.** On `/agent-limits`, Veil's assistant decides what to buy and the page pays with the agent's key (docs/AGENT_ASSISTANT.md); the chat at `/agent` holds no such key.
 - **The `upto` scheme, and tokens other than XLM, USDC and EURC.**
 - **Taking the event rule upstream.** x402 PR #3399 is open.

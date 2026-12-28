@@ -1,3 +1,10 @@
+import { TextDecoder, TextEncoder } from 'util'
+Object.assign(globalThis, { TextDecoder, TextEncoder })
+
+import { Keypair, StrKey } from '@stellar/stellar-sdk'
+import { encodeMuxedContract } from '@veil/muxed-contract'
+
+import { encodeSpendingAddress } from '../spendingAddress'
 import { mapOperations, type HorizonOperation } from '../walletHistory'
 
 // Placeholders, not addresses: the mapper only compares strings, and no real
@@ -23,6 +30,29 @@ function op(fields: Partial<HorizonOperation>): HorizonOperation {
 
 const usdc = { asset_type: 'credit_alphanum4', asset_code: 'USDC' }
 
+describe('an account that was closed into this one', () => {
+  const LINK = 'G-LINK'
+  it('is what was left in it', () => {
+    expect(mapOperations([op({ type: 'account_merge', account: LINK, into: SPENDING, amount: '21.4999700' })], MINE))
+      .toMatchObject([{ type: 'received', amount: '21.4999700', asset: 'XLM', counterparty: LINK }])
+  })
+
+  it('is one row with the XLM that opened the account in the same transaction', () => {
+    const transaction_hash = 'taken'
+    const rows = mapOperations([
+      op({ type: 'account_merge', account: LINK, into: SPENDING, amount: '1.9999400', transaction_hash }),
+      op({ type: 'payment', from: LINK, to: SPENDING, amount: '5.0000000', ...usdc, transaction_hash }),
+      op({ type: 'create_account', funder: LINK, account: SPENDING, starting_balance: '1.5000000', transaction_hash }),
+      op({ type: 'payment', from: LINK, to: SPENDING, amount: '7.0000000', asset_type: 'native' }),
+    ], MINE)
+    expect(rows.map(({ amount, asset }) => `${amount} ${asset}`)).toEqual(['3.4999400 XLM', '5.0000000 USDC', '7.0000000 XLM'])
+  })
+
+  it('has no row until it is known how much it was, and none for an account that went elsewhere', () => {
+    expect(mapOperations([op({ type: 'account_merge', account: LINK, into: SPENDING }), op({ type: 'account_merge', account: LINK, into: BANK, amount: '1' })], MINE)).toEqual([])
+  })
+})
+
 describe('the web history shows what the wallet contract did', () => {
   it('shows a cash-out paid from the wallet contract as sent', () => {
     const rows = mapOperations(
@@ -36,6 +66,32 @@ describe('the web history shows what the wallet contract did', () => {
     )
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ type: 'sent', amount: '3.4600000', asset: 'USDC', counterparty: BANK })
+  })
+
+  // Breaks: the payer cannot tell which invoice was paid: every one of them went to the same wallet.
+  it('names the deposit address that was paid, and not the wallet behind it', () => {
+    const shop = StrKey.encodeContract(Buffer.alloc(32, 3))
+    const paid = (to: string, id: string) =>
+      mapOperations([op({ type: 'invoke_host_function', asset_balance_changes: [{ asset_type: 'native', type: 'transfer', from: SPENDING, to, amount: '5.0000000', destination_muxed_id: id }] })], MINE)[0]
+    expect(paid(shop, '18446744073709551615')).toMatchObject({ type: 'sent', amount: '5.0000000', counterparty: encodeMuxedContract(shop, 2n ** 64n - 1n) })
+    // What Horizon says that cannot be in one is left out, and never throws.
+    for (const id of ['18446744073709551616', '0', 'abc', '']) expect(paid(shop, id).counterparty).toBe(shop)
+    expect(paid(BANK, '7').counterparty).toBe(BANK)
+    // To the person's own address, it is no more spending than any move to their own wallet.
+    expect(mapOperations([op({ type: 'invoke_host_function', asset_balance_changes: [{ asset_type: 'native', from: SPENDING, to: WALLET, amount: '5', destination_muxed_id: '7' }] })], MINE)).toEqual([])
+  })
+
+  // Breaks: "People you have paid" pays an exchange again without the number that says for whom it is.
+  it('names the address with a number (M) that was paid, by a payment or by a contract, and not the account behind it', () => {
+    const shop = Keypair.random().publicKey()
+    const M = encodeSpendingAddress(shop, '104')
+    const paid = (fields: Partial<HorizonOperation>) => mapOperations([op(fields)], MINE)[0]
+    expect(paid({ from: SPENDING, to: shop, to_muxed: M, amount: '5', asset_type: 'native' })).toMatchObject({ type: 'sent', counterparty: M })
+    expect(paid({ from: SPENDING, to: shop, to_muxed: M.slice(1), amount: '5', asset_type: 'native' }).counterparty).toBe(shop)
+    expect(paid({ from: SPENDING, to: shop, amount: '5', asset_type: 'native' }).counterparty).toBe(shop)
+    expect(paid({ type: 'invoke_host_function', asset_balance_changes: [{ asset_type: 'native', type: 'transfer', from: WALLET, to: shop, amount: '5', destination_muxed_id: '104' }] }).counterparty).toBe(M)
+    // To this wallet, it is whoever paid that is named.
+    expect(paid({ from: shop, to: SPENDING, to_muxed: M, amount: '5', asset_type: 'native' })).toMatchObject({ type: 'received', counterparty: shop })
   })
 
   it('shows money arriving from another contract as received', () => {

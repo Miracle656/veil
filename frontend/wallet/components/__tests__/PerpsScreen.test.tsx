@@ -3,9 +3,11 @@ import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 let mockQuery = ''
+const mockDear = jest.fn(async () => false)
+jest.mock('../../lib/testnetStorage', () => ({ storageIsDear: () => mockDear() }))
 jest.mock('next/navigation', () => {
   const router = { push: jest.fn(), replace: jest.fn() }
   return { useRouter: () => router, useSearchParams: () => new URLSearchParams(mockQuery) }
@@ -45,6 +47,8 @@ jest.mock('../../lib/priceGuard', () => ({
 }))
 const mockSpending = jest.fn((): string | null => 'GOWNER')
 jest.mock('../../lib/feePayer', () => ({ peekFeePayerAddress: () => mockSpending() }))
+const mockEmpty = jest.fn(async (_owner: string) => false)
+jest.mock('../../lib/testMoney', () => ({ isEmptyTestAccount: (owner: string) => mockEmpty(owner), fillTestAccount: async () => {} }))
 jest.mock('../../lib/payPerUse', () => ({
   spendingUnits: () => mockReads.units(),
   getTestUsdc: jest.fn(),
@@ -57,6 +61,8 @@ jest.mock('../../lib/sorobanTx', () => ({ signAndSubmitSorobanXdr: (args: { xdr:
 import PerpsPage from '../../app/perps/page'
 import { NotListedError, type PerpsHolding, type PerpsMarket } from '../../lib/perps'
 import { DEFAULT_MARKET } from '../../lib/perpsMarkets'
+import { TransactionFailedError } from '../../lib/txFailed'
+import { UnconfirmedTransactionError } from '../../lib/txUnconfirmed'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 
 const USDC = 10_000_000n
@@ -107,6 +113,8 @@ beforeEach(() => {
   mockSpending.mockReturnValue('GOWNER')
   mockPasskey.mockResolvedValue(undefined)
   mockReturned.mockResolvedValue(7n)
+  mockSend.mockReset().mockResolvedValue('f'.repeat(64))
+  mockEmpty.mockResolvedValue(false)
 })
 
 const opened = async () => {
@@ -127,6 +135,62 @@ describe('the perps screen', () => {
     expect(mockOpen.mock.calls[0].slice(1)).toEqual([expect.objectContaining({ contract: 'CBTC' }), 'GOWNER', false, 2n * USDC, 5])
     expect(mockSend.mock.calls[0][0].xdr).toBe('open-xdr')
     expect((await screen.findByRole('status')).textContent).toContain('Opened a 5x short on BTC-USD with 2.00 USDC, as position 7.')
+  })
+
+  describe('when somebody else opens a position at the same moment', () => {
+    const overtaken = () => new TransactionFailedError('It did not go through.', 'Transaction failed: FAILED', true)
+
+    // Breaks: with many people trying it at once, one of every two reads that it did not go through.
+    it('builds the open again and sends it, after the one approval', async () => {
+      mockSend.mockRejectedValueOnce(overtaken()).mockRejectedValueOnce(overtaken())
+      await opened()
+      await act(async () => { fireEvent.click(button('Open 5x long')) })
+      expect((await screen.findByRole('status')).textContent).toContain('Opened a 5x long')
+      expect([mockOpen.mock.calls.length, mockSend.mock.calls.length, mockPasskey.mock.calls.length]).toEqual([3, 3, 1])
+    })
+
+    it('says why after the third time, and stops', async () => {
+      mockSend.mockImplementation(async () => { throw overtaken() })
+      await opened()
+      await act(async () => { fireEvent.click(button('Open 5x long')) })
+      expect((await screen.findByRole('alert')).textContent).toContain('somebody else opened a position at the same moment. Nothing moved')
+      expect(mockSend).toHaveBeenCalledTimes(3)
+    })
+
+    // Breaks: an open that may have gone through is sent again, and opens two.
+    it.each([
+      ['may have gone through', new UnconfirmedTransactionError('no answer', 'f'.repeat(64), null)],
+      ['failed for another reason', new TransactionFailedError('It did not go through.', 'Transaction failed: FAILED')],
+    ])('sends no second one when the first %s', async (_what, error) => {
+      mockSend.mockRejectedValue(error)
+      await opened()
+      await act(async () => { fireEvent.click(button('Open 5x long')) })
+      await screen.findByRole('alert')
+      expect(mockSend).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // Breaks: a person's own test account pays 150 XLM for one call, and nothing says why.
+  it('says why its fees are high, only while storage on testnet is dear', async () => {
+    await opened()
+    await act(async () => undefined)
+    expect(screen.queryByTestId('test-fees-note')).toBeNull()
+    cleanup()
+    mockDear.mockResolvedValueOnce(true)
+    await opened()
+    expect((await screen.findAllByTestId('test-fees-note')).map((note) => note.textContent)).toEqual([
+      'These fees are test money. Storing data on the test network costs far more than usual at the moment.',
+    ])
+  })
+
+  // Breaks: Open is offered to a wallet with nothing in it, and answers "Account not found: G…".
+  it('offers no trade while the test wallet is empty, and says what to do', async () => {
+    mockEmpty.mockResolvedValue(true)
+    await opened()
+    await screen.findByRole('button', { name: 'Fill it with test money' })
+    expect(button('Open 5x long').disabled).toBe(true)
+    expect(button('Get 10 test USDC').disabled).toBe(true)
+    screen.getByText(/^Your test wallet is empty\. Fill it/)
   })
 
   it('sends nothing when the passkey is cancelled', async () => {

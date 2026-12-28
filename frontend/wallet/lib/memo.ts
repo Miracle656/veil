@@ -11,6 +11,8 @@
 
 export const MAX_MEMO_TEXT_BYTES = 28
 export const MEMO_EXCEEDS_LIMIT_MESSAGE = 'Memo exceeds the 28-byte limit'
+/** Stellar refuses a contract transaction that carries one. */
+export const CONTRACT_MEMO_MESSAGE = 'A payment to a contract address (C…) cannot carry a memo. Take the memo out to pay it.'
 
 /**
  * Returns the UTF-8 byte length of a string.

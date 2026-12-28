@@ -83,7 +83,7 @@ export default function ContactsPage() {
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
-            placeholder="G… or C…"
+            placeholder="G…, C… or M…"
             aria-describedby={error ? 'contact-error' : undefined}
             aria-invalid={error ? true : undefined}
             value={address}

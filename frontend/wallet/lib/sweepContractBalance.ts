@@ -58,7 +58,8 @@ export async function sweepContractBalance(
 
   const balanceSim = await rpc.simulateTransaction(balanceTx)
   if (SorobanRpc.Api.isSimulationError(balanceSim)) {
-    throw new Error(`Balance check failed: ${balanceSim.error}`)
+    console.error('[sweep] balance check failed:', balanceSim.error)
+    throw new Error('Your wallet’s balance could not be read just now, so nothing was sent. Try again in a moment.')
   }
 
   const balResult = (balanceSim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result

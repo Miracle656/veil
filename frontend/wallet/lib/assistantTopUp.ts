@@ -23,16 +23,19 @@
 import { Horizon } from '@stellar/stellar-sdk'
 
 import { drawFromAllowance, readAssistantAllowance, unitsToUsdc, USDC_UNITS } from './assistantAllowance'
-import { saveBillOrder } from './billOrders'
+import { forgetBillOrder, noteBillPaid, saveBillOrder } from './billOrders'
 import { sendBillPayment } from './billSpend'
-import { loadPayingAccount } from './horizonError'
+import { errorInWords, loadPayingAccount } from './horizonError'
+import { seenByHorizon } from './horizonSeen'
 import { needXlmMessage, receiveReadiness } from './moveFromWallet'
+import { openTrustline } from './moveToSpending'
 import { getNetwork, getUsdcIssuer } from './network'
 import { getCustomerRef, getOnrampRate, isNairaVerified, payBill } from './ngn'
 import { detectNetwork, MOBILE_NETWORKS } from './nigerianNetworks'
 import { getFeePayerKeypair } from './passkeySigner'
 import { spendableNativeXlm, type HorizonAccountLike } from './reserves'
-import { buildChangeTrustTx, type HorizonBalanceLike } from './trustlines'
+import type { HorizonBalanceLike } from './trustlines'
+import { UnconfirmedTransactionError } from './txUnconfirmed'
 import { walletLocal, walletSession } from './walletStorage'
 
 export const MIN_TOPUP_NGN = 50
@@ -150,6 +153,18 @@ export function afterProblem(plan: TopUpPlan, now: number, problem: string): Top
 }
 
 /**
+ * The plan from just before the draw is sent, and after, when it is not known what
+ * came of it. It counts as run: the next one is a whole period away, so that
+ * neither a reload in the middle nor the next day pays it twice.
+ */
+export function afterUnknown(plan: TopUpPlan, now: number, problem: string = CLOSED_WHILE_PAYING): TopUpPlan {
+  return { ...plan, nextRunAt: now + plan.everyDays * DAY_MS, lastProblem: problem }
+}
+
+const CLOSED_WHILE_PAYING =
+  'Veil was closed while this was being paid, so it does not know if it went through. Check your activity before you pay it again.'
+
+/**
  * The USDC cost of a naira amount at a rate, in USDC's smallest unit. Rounded
  * to seven decimals exactly as the Airtime screen does, so the order and the
  * payment carry the same figure.
@@ -171,9 +186,16 @@ export interface TopUpResult {
 
 /**
  * Pay one top-up from the allowance. Throws with a sentence the person can
- * act on. Until the draw succeeds, nothing has left the wallet.
+ * act on. Until the draw succeeds, nothing has left the wallet. Throws
+ * UnconfirmedTransactionError when the draw, or the payment, may have gone
+ * through: it must not be tried again by itself. `onDrawing` is called just
+ * before the draw is sent, and throws to stop it.
  */
-export async function payTopUp(wallet: string, plan: Pick<TopUpPlan, 'phone' | 'network' | 'amountNgn'>): Promise<TopUpResult> {
+export async function payTopUp(
+  wallet: string,
+  plan: Pick<TopUpPlan, 'phone' | 'network' | 'amountNgn'>,
+  onDrawing?: () => void,
+): Promise<TopUpResult> {
   const customerRef = getCustomerRef()
   if (!isNairaVerified() || !customerRef) {
     throw new Error('Airtime needs your identity check first. Open Airtime once to complete it.')
@@ -209,9 +231,9 @@ export async function payTopUp(wallet: string, plan: Pick<TopUpPlan, 'phone' | '
   )
   if (readiness === 'need-xlm') throw new Error(needXlmMessage('USDC'))
   if (readiness === 'add-trustline') {
-    const trustTx = buildChangeTrustTx({ account, networkPassphrase: network.networkPassphrase, ...usdc })
-    trustTx.sign(spender)
-    await horizon.submitTransaction(trustTx)
+    await openTrustline(spender, usdc, network).catch((err: unknown) => {
+      throw new Error(errorInWords(err))
+    })
   }
 
   const order = await payBill({
@@ -235,7 +257,7 @@ export async function payTopUp(wallet: string, plan: Pick<TopUpPlan, 'phone' | '
       amount: plan.amountNgn,
       amountCrypto: amountUsdc,
       asset: 'usdc',
-      status: 'pending',
+      status: order.status || 'pending',
       time: Date.now(),
     })
   } catch {
@@ -243,7 +265,13 @@ export async function payTopUp(wallet: string, plan: Pick<TopUpPlan, 'phone' | '
   }
 
   // The step the wallet contract limits.
-  const drawHash = await drawFromAllowance(wallet, units)
+  const drawHash = await drawFromAllowance(wallet, units, onDrawing).catch((err: unknown) => {
+    // Whatever became of the draw, the order was not paid.
+    forgetBillOrder(order.id)
+    throw err
+  })
+  // The payment is built from what Horizon says the account has and has sent, and the draw changed both.
+  await seenByHorizon(drawHash)
 
   // From here the USDC is in the spending account. If paying the order fails
   // it stays there, in the person's own account, and the message says so.
@@ -255,8 +283,19 @@ export async function payTopUp(wallet: string, plan: Pick<TopUpPlan, 'phone' | '
       coin: 'usdc',
       signerSecret,
       skipPasskey: true,
+      // Nobody is shown a fee here, so none is taken.
+      veilFee: null,
     })
+    noteBillPaid(order.id, payHash)
   } catch (err) {
+    if (err instanceof UnconfirmedTransactionError) {
+      throw new UnconfirmedTransactionError(
+        `The airtime payment of ${unitsToUsdc(units)} USDC was sent, but it is not confirmed yet. It may still go through. Look at the transaction before you pay this top-up again.`,
+        err.hash,
+        err.validUntil,
+      )
+    }
+    forgetBillOrder(order.id)
     const why = err instanceof Error ? err.message : String(err)
     throw new Error(
       `${unitsToUsdc(units)} USDC was taken from the allowance into your spending account, but paying for the airtime failed, so the USDC is still there. (${why})`,

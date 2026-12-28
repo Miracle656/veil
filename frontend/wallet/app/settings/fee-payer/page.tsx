@@ -9,9 +9,11 @@ import {
   peekFeePayerKeypair,
   getFeePayerMode,
   getFeePayerDiagnostics,
+  hasNoPasskeyHere,
   isFeePayerPrfDowngrade,
   formatFeePayerDiagnostics,
   retryPrfFeePayer,
+  spendingKeyOnlyHere,
   type FeePayerMode,
   type FeePayerDiagnostics,
   type PrfRetryResult,
@@ -53,9 +55,17 @@ export default function FeePayerSettingsPage() {
   const [settled, setSettled] = useState(false)
 
   const refresh = useCallback(() => {
-    setAddress(peekFeePayerKeypair()?.publicKey() ?? null)
-    setMode(getFeePayerMode())
-    setDiagnostics(getFeePayerDiagnostics())
+    const key = peekFeePayerKeypair()?.publicKey() ?? null
+    setAddress(key)
+    const log = getFeePayerDiagnostics()
+    if (!spendingKeyOnlyHere()) {
+      setMode(getFeePayerMode())
+      setDiagnostics(log)
+      return
+    }
+    // The pinned mode, and the log that repeats it, can be about the other network's wallet. This key is random.
+    setMode('random')
+    setDiagnostics(log?.chosenPublicKey === key ? { ...log!, chosenMode: 'random', candidates: log!.candidates.map((c) => (c.publicKey === key ? { ...c, mode: 'random' } : c)) } : log)
   }, [])
 
   useEffect(() => {
@@ -110,9 +120,8 @@ export default function FeePayerSettingsPage() {
         </div>
 
         <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1.75rem', lineHeight: 1.6 }}>
-          Your wallet contract holds your funds, but a separate account — the fee payer — signs
-          and pays the network fee for every transaction. This page shows which one is active and
-          how it was derived from your passkey.
+          Your spending account holds what you send, swap and lend, and it pays the network fees. This page
+          shows which one is in use, and how your passkey makes it.
         </p>
 
         {/* Downgrade warning */}
@@ -143,8 +152,10 @@ export default function FeePayerSettingsPage() {
             needs `prfAttempted`, which is only true in the session where the
             ceremony ran. Every later visit takes the pinned fast path and
             records `prfAttempted: false`, so a card gated on it is invisible
-            exactly when someone comes looking for a way out. */}
-        {(mode === 'random' || mode === 'legacy') && (
+            exactly when someone comes looking for a way out. Not offered while
+            the other network's PRF mode is pinned, as retryPrfFeePayer refuses,
+            nor to a wallet recovered from its 12 words, which has no passkey here. */}
+        {(mode === 'random' || mode === 'legacy') && !getFeePayerMode()?.startsWith('prf') && !hasNoPasskeyHere() && (
           <div className="card-md" style={{ marginBottom: '1.5rem' }}>
             <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--fg)', marginBottom: '0.375rem' }}>
               {mode === 'legacy' ? 'Is this the wrong address?' : 'Move this onto your passkey'}
@@ -156,6 +167,10 @@ export default function FeePayerSettingsPage() {
                 : 'If you dismissed the passkey prompt when this wallet was set up, that is why this account is random. '
                   + 'Try again and complete it. While this account is still empty, the fee payer can move onto a key '
                   + 'your passkey rebuilds on any device.'}
+            </p>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--fg)', lineHeight: 1.5, marginTop: '0.5rem' }}>
+              This changes your spending address. If you have given the one below to anybody, give them the new one: the old
+              one must not be used any more.
             </p>
             <button
               type="button"
@@ -174,7 +189,7 @@ export default function FeePayerSettingsPage() {
                 padding: '0.5rem 1rem',
               }}
             >
-              {retrying ? 'Asking your passkey…' : 'Try your passkey again'}
+              {retrying ? 'Asking your passkey…' : 'Try your passkey again and change the address'}
             </button>
           </div>
         )}
@@ -194,7 +209,8 @@ export default function FeePayerSettingsPage() {
             {retry.ok
               ? retry.foundOnChain
                 ? 'Found it. Your spending account is back on the address your passkey makes, shown below.'
-                : 'Done. Your fee payer is now derived from your passkey, so any device with it can rebuild this account.'
+                : 'Done. Your fee payer is now derived from your passkey, so any device with it can rebuild this account. '
+                  + `Its address is new. Do not give ${retry.previousPublicKey} to anybody any more. Veil keeps its key in this browser, and Home says so if money still arrives there.`
               : retry.message}
           </p>
         )}

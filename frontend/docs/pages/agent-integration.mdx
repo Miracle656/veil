@@ -1,42 +1,49 @@
 ---
 title: Agent Integration
-description: Integrate the Veil AI agent into your application — self-hosted or SDK-based.
+description: Use the Veil AI agent from a checkout of this repository.
 ---
 
 import { Callout } from 'nextra/components'
 
 # Agent Integration
 
-Veil includes an AI agent powered by Claude that can check balances, fetch live prices, build swaps/payments, and request user approval — all through natural language. The agent uses **x402 micropayments** for paid data feeds (Oracle, Wraith).
+Veil includes an AI agent that works through natural language. It reads balances, prices and transfer history, prepares a payment for the user to approve, and hands swaps, investing and cash-out to the wallet's own screens. It never signs or submits a transaction.
 
-There are two ways to integrate:
-1. **SDK** (`createVeilAgent`) — import and use directly in your Node.js backend
-2. **WebSocket server** — self-host the agent backend, connect from any frontend
+Reading prices and history costs nothing per request, and the agent holds no Stellar key. Prices come from Soroswap's aggregator when `SOROSWAP_API_KEY` is set (mainnet only), otherwise from Horizon. History comes from Horizon, plus the Wraith indexer when `wraithUrl` is set.
+
+The model is Claude by default. OpenRouter and DeepSeek models can be used instead.
 
 ---
 
-## SDK Usage (Recommended)
+## SDK Usage
 
-Install the agent package:
+The package `@veil/agent` is private and is **not published to npm**. Use it from a checkout of this repository.
+
+Build it:
 
 ```bash
-npm install @veil/agent
+git clone https://github.com/Miracle656/veil.git
+cd veil/packages/agent
+npm install
+npm run build   # compiles TypeScript into dist/
 ```
 
-Create an agent and start chatting:
+Then add it to your own Node.js project by path:
+
+```bash
+npm install /path/to/veil/packages/agent
+```
+
+The package is an ES module. Create an agent and start chatting:
 
 ```typescript
 import { createVeilAgent } from '@veil/agent'
 
 const agent = createVeilAgent({
-  anthropicApiKey: 'sk-ant-...',       // Your Claude API key
-  agentKeypairSecret: 'S...',          // Stellar keypair for x402 payments
-  oracleUrl: 'https://oracle.example.com',
-  wraithUrl: 'https://wraith.example.com',
+  // Read the key from the environment. Never put a key in source code.
+  anthropicApiKey: process.env.ANTHROPIC_API_KEY,
   // Optional:
-  horizonUrl: 'https://horizon-testnet.stellar.org',
-  network: 'testnet',
-  model: 'claude-sonnet-4-6',
+  wraithUrl: 'https://wraith.example.com',
   maxHistoryTurns: 20,
 })
 
@@ -55,170 +62,70 @@ const result = await agent.chat('What is my balance?', {
 console.log(result.response)
 // "Your balance is 1,500 XLM and 47.3 USDC."
 
-// If the agent built a transaction, it returns the unsigned XDR
+// If the agent built a payment, it returns the unsigned XDR
 if (result.pendingTxXdr) {
   console.log('Transaction needs approval:', result.pendingTxSummary)
-  // → Sign with passkey and submit to Horizon
+  // → Sign with passkey and submit
+}
+
+// A swap is not built by the agent: open your Swap screen with these values
+if (result.swapIntent) {
+  console.log('Open swap:', result.swapIntent.from, '→', result.swapIntent.to)
 }
 
 // Clear history for a wallet
 agent.clearHistory('CABC...')
-
-// The agent's Stellar public key (for x402 funding)
-console.log('Fund this address for x402:', agent.publicKey)
 ```
+
+<Callout type="warning">
+**The default network is mainnet.** The agent uses mainnet unless the environment variable `STELLAR_NETWORK` is `testnet` when the process starts. Set `STELLAR_NETWORK=testnet` to develop against testnet: the `network` field alone does not switch it, because `createVeilAgent` does not pass that field to the tools.
+</Callout>
 
 ### `AgentConfig`
 
+Every field is optional.
+
+| Field | Description |
+|---|---|
+| `anthropicApiKey` | Claude API key. Falls back to the `ANTHROPIC_API_KEY` env var |
+| `openRouterApiKey` | OpenRouter API key. When set, OpenRouter's free models are used instead of Claude |
+| `deepSeekApiKey` | DeepSeek API key. When set, and no OpenRouter key is set, a DeepSeek model is used |
+| `deepSeekModel` | DeepSeek model ID. Default: `DEEPSEEK_MODEL`, else `"deepseek-flash"` |
+| `models` | OpenRouter model IDs, in order of preference. Default: the package's list of free models |
+| `provider` | A ready-made model provider. Overrides the keys above |
+| `wraithUrl` | Transfer indexer (Wraith) for Soroban token history. Without it, history comes from Horizon only |
+| `lensUrl` | Lens market-data API. Default: `LENS_URL`, else the hosted Lens service |
+| `horizonUrl` | Horizon URL. Default: `HORIZON_URL`, else the Horizon of the network |
+| `sorobanRpcUrl` | Soroban RPC URL. Default: `SOROBAN_RPC_URL`, else the RPC of the network |
+| `network` | `"testnet"` or `"mainnet"`. Default: `STELLAR_NETWORK`, else **`"mainnet"`**. See the warning above |
+| `model` | Claude model ID, for Claude only. Default: `CLAUDE_MODEL`, else `"claude-opus-5"` |
+| `maxHistoryTurns` | Conversation turns to keep per wallet. Default: `20` |
+
+The model provider is chosen in this order: `provider`, then `openRouterApiKey`, then `deepSeekApiKey`, then Claude.
+
+### `ChatOptions`
+
 | Field | Required | Description |
 |---|---|---|
-| `anthropicApiKey` | No | Claude API key. Falls back to `ANTHROPIC_API_KEY` env var |
-| `agentKeypairSecret` | Yes | Stellar secret key for x402 micropayments |
-| `oracleUrl` | Yes | Price oracle endpoint (x402-enabled) |
-| `wraithUrl` | Yes | Transfer indexer endpoint (x402-enabled) |
-| `horizonUrl` | No | Default: `https://horizon-testnet.stellar.org` |
-| `sorobanRpcUrl` | No | Default: `https://soroban-testnet.stellar.org` |
-| `network` | No | `"testnet"` or `"mainnet"`. Default: `"testnet"` |
-| `model` | No | Claude model ID. Default: `"claude-sonnet-4-6"` |
-| `maxHistoryTurns` | No | Conversation turns to keep per wallet. Default: `20` |
+| `walletAddress` | Yes | The user's wallet address. History is kept per wallet address |
+| `feePayerAddress` | No | The user's `G...` spending account. Payments are built from it |
+| `profile` | No | `{ name?, role?, language?, persona? }`, see below |
 
 ### `AgentResult`
 
 | Field | Type | Description |
 |---|---|---|
 | `response` | `string` | The agent's text response |
-| `pendingTxXdr` | `string?` | Unsigned transaction XDR if the agent built a tx |
-| `pendingTxSummary` | `string?` | Human-readable summary of the pending tx |
+| `pendingTxXdr` | `string?` | Unsigned transaction XDR if the agent built a payment |
+| `pendingTxSummary` | `string?` | Human-readable summary of the pending transaction |
+| `swapIntent` | `{ from, to, amount? }?` | A swap for your Swap screen to open, filled in. The agent does not build swaps |
+| `investIntent` | `{ code?, issuer?, amount?, quoteCurrency?, asset? }?` | A buy request for your Invest screen. The agent never builds or signs a buy |
+| `cashOutIntent` | `{ amountNGN, rate }?` | A cash-out amount with the live rate. The Cash Out screen does every payout step |
+| `screenIntent` | `{ screen, title }?` | A wallet screen to offer the user a button to. Nothing is done for them |
 
----
+### How the wallet calls the agent
 
-## Architecture
-
-```
-Your App (React)           Agent Backend (Node.js)         Stellar
-──────────────────         ─────────────────────────       ────────────
-WebSocket client           Express + WebSocket server       Horizon API
- │                          │                               Soroban RPC
- │  { type: 'chat',        │                               │
- │    walletAddress,        │  Claude API (tool use)        │
- │    feePayerAddress,      │   ├─ get_price → Oracle ──── x402
- │    message,              │   ├─ get_transfer_history     │
- │    profile }             │   ├─ get_wallet_balance       │
- │ ─────────────────────▶   │   ├─ build_swap ──────────── Horizon
- │                          │   ├─ build_payment            │
- │  { type: 'response',    │   └─ request_user_approval    │
- │    message,              │                               │
- │    pendingTxXdr? }       │                               │
- │ ◀─────────────────────   │                               │
- │                          │                               │
- │  User approves with      │                               │
- │  passkey (biometric)     │                               │
- │  Signs + submits tx ─────┼───────────────────────────▶  Horizon
-```
-
----
-
-## Self-Hosting the Agent Backend
-
-The agent backend is a standalone Node.js server at `packages/agent/`.
-
-### 1. Install dependencies
-
-```bash
-cd packages/agent
-npm install
-```
-
-### 2. Configure environment
-
-```bash
-# .env
-ANTHROPIC_API_KEY=sk-ant-...       # Your Claude API key
-AGENT_KEYPAIR_SECRET=S...          # Stellar keypair for x402 micropayments
-ORACLE_URL=https://your-oracle.com # Price feed API (x402-enabled)
-WRAITH_URL=https://your-wraith.com # Transfer indexer API (x402-enabled)
-HORIZON_URL=https://horizon-testnet.stellar.org
-SOROBAN_RPC_URL=https://soroban-testnet.stellar.org
-STELLAR_NETWORK=testnet            # or "mainnet"
-CLAUDE_MODEL=claude-sonnet-4-6   # optional, defaults to claude-sonnet-4-6
-AGENT_PORT=3001                    # optional
-ALLOWED_ORIGIN=*                   # CORS origin
-```
-
-### 3. Run
-
-```bash
-npm run dev    # Development with hot-reload
-npm run build  # Compile TypeScript
-npm start      # Production
-```
-
-The server exposes:
-- `GET /health` — returns `{ ok: true, agentAddress: "G..." }`
-- `WebSocket /` — chat endpoint
-
----
-
-## WebSocket Protocol
-
-### Client → Server
-
-**Chat message:**
-```json
-{
-  "type": "chat",
-  "walletAddress": "C...",
-  "feePayerAddress": "G...",
-  "message": "Swap 100 XLM to USDC",
-  "profile": {
-    "name": "Alice",
-    "language": "English",
-    "role": "trader",
-    "persona": "concise and direct"
-  }
-}
-```
-
-**Clear history:**
-```json
-{
-  "type": "clear_history",
-  "walletAddress": "C..."
-}
-```
-
-### Server → Client
-
-**Thinking indicator:**
-```json
-{ "type": "thinking" }
-```
-
-**Response (text only):**
-```json
-{
-  "type": "response",
-  "message": "Your balance is 1,500 XLM."
-}
-```
-
-**Response with pending transaction:**
-```json
-{
-  "type": "response",
-  "message": "I've built a swap of 100 XLM → USDC. Please review and approve.",
-  "pendingTxXdr": "AAAAAB...",
-  "pendingTxSummary": "Swap 100 XLM for ~12.5 USDC via SDEX"
-}
-```
-
-**Error:**
-```json
-{
-  "type": "error",
-  "message": "walletAddress and message required"
-}
-```
+The Veil web wallet does not run a separate agent service. It calls the agent through one route, `frontend/wallet/app/api/agent/route.ts`: each chat message is one `POST` that carries the recent conversation and returns the reply, with any transaction for the user to approve.
 
 ---
 
@@ -253,17 +160,25 @@ Set `profile.language` to any supported language (e.g. `"Spanish"`, `"Yoruba"`, 
 
 ## Agent Tools
 
-The agent has access to these tools via Claude's tool-use API:
+The agent has access to these tools through the model's tool-use API. A `read` tool only reads data. A `prepare` tool gets something ready for the user to confirm; none of them signs or submits.
 
-| Tool | Description | Cost |
+| Tool | Kind | What it does |
 |---|---|---|
-| `get_price` | Live SDEX + AMM prices and swap routes | x402 micropayment |
-| `get_transfer_history` | Recent Soroban + classic transfers | x402 micropayment |
-| `get_wallet_balance` | XLM + token balances (fee-payer + contract); each issued asset is classified `verified`, `unverified` (registered code, different issuer) or `unlisted` | Free |
-| `get_asset_info` | Verified issuer of an asset (USDT0, USDC) and whether its issuer can freeze or claw back | Free |
-| `build_swap` | Build a path payment (unsigned XDR) | Free |
-| `build_payment` | Build a payment transaction (unsigned XDR) | Free |
-| `request_user_approval` | Send transaction to frontend for passkey approval | Free |
+| `get_trending_activity` | read | Lists the most active pairs among the markets Lens watches, by volume over the last 24 hours. |
+| `get_price` | read | Gives the current price of one asset in terms of another on the Stellar DEX. |
+| `get_offramp_rate` | read | Says whether cash-out is available and gives the live NGN-per-USDC rate. |
+| `prepare_cash_out` | prepare | Prepares a cash-out hand-off with the NGN amount and the live rate; the Cash Out screen does the rest. |
+| `get_asset_info` | read | Looks up an asset in Veil's verified registry: its issuer, and whether it can be frozen or clawed back. |
+| `open_invest` | prepare | Hands a buy request to the wallet's Invest section. |
+| `get_transfer_history` | read | Gets recent transfers for a `G...` or `C...` address from Horizon, and from Wraith when it is set. |
+| `get_wallet_balance` | read | Gets XLM and token balances; each issued asset is marked `verified`, `unverified` or `unlisted`. |
+| `open_screen` | prepare | Offers a button to a wallet screen for anything the other tools do not cover. |
+| `open_swap` | prepare | Hands a swap to the wallet's Swap screen, filled in with the assets and the amount. |
+| `build_payment` | prepare | Builds an unsigned payment of XLM or a token to a `G...` address. |
+| `prepare_recurring_topup` | prepare | Checks the details of a repeating airtime top-up and offers a button to the Assistant allowance screen. |
+| `list_recurring_topups` | read | Explains where the user's repeating top-up plans are kept: in their browser, not on a server. |
+| `cancel_recurring_topup` | prepare | Opens the Assistant allowance screen so the user can cancel a repeating top-up. |
+| `request_user_approval` | prepare | Sends the payment built in this turn to the wallet for passkey approval. |
 
 <Callout type="warning">
 The agent **never** executes transactions directly. It always calls `request_user_approval` which sends the unsigned XDR to the frontend. The user must approve with their biometric (passkey) before the transaction is signed and submitted.
@@ -281,57 +196,3 @@ The Veil wallet frontend detects new incoming transfers and generates role-aware
 - **Explorer**: "You got 500 XLM — want me to explain what you can do?"
 
 These are stored in `localStorage` as `veil_agent_notification` and displayed as the first agent message when the user opens the chat. A notification badge appears on the Agent button in the dashboard.
-
----
-
-## Connecting from Your Own Frontend
-
-If you're building a custom frontend, connect to the agent WebSocket:
-
-```typescript
-const ws = new WebSocket('wss://your-agent-backend.com')
-
-ws.onopen = () => {
-  ws.send(JSON.stringify({
-    type: 'chat',
-    walletAddress: 'C...',
-    feePayerAddress: 'G...',
-    message: "What's my balance?",
-    profile: { name: 'Alice', role: 'trader', language: 'English' },
-  }))
-}
-
-ws.onmessage = (event) => {
-  const data = JSON.parse(event.data)
-
-  if (data.type === 'thinking') {
-    // Show loading indicator
-  }
-
-  if (data.type === 'response') {
-    console.log('Agent:', data.message)
-
-    if (data.pendingTxXdr) {
-      // Transaction needs user approval
-      // Sign with passkey and submit to Horizon
-    }
-  }
-}
-```
-
----
-
-## Environment Variables Reference
-
-| Variable | Required | Description |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | Yes | Claude API key |
-| `AGENT_KEYPAIR_SECRET` | Yes | Stellar secret for x402 payments |
-| `ORACLE_URL` | Yes | Price oracle endpoint |
-| `WRAITH_URL` | Yes | Transfer indexer endpoint |
-| `HORIZON_URL` | No | Horizon endpoint (default: testnet) |
-| `SOROBAN_RPC_URL` | No | Soroban RPC (default: testnet) |
-| `STELLAR_NETWORK` | No | `"testnet"` or `"mainnet"` |
-| `CLAUDE_MODEL` | No | Model ID (default: `claude-sonnet-4-6`) |
-| `AGENT_PORT` | No | HTTP/WS port (default: 3001) |
-| `ALLOWED_ORIGIN` | No | CORS origin (default: `*`) |

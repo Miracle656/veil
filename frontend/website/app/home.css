@@ -156,7 +156,7 @@
 
 /* Step cards: a piece of the real screen on top, the words under it. */
 .vh-step { padding: 0; overflow: hidden; gap: 0; }
-.vh-step__ui { background: var(--ink); padding: 24px; min-height: 300px; display: grid; align-content: center; }
+.vh-step__ui { background: var(--sand); padding: 24px; min-height: 324px; display: grid; align-content: center; }
 .vh-step__txt { padding: 24px 28px 28px; display: grid; gap: 10px; }
 .vh-step__n { font: 500 0.9375rem/1 var(--sans); color: var(--muted); }
 /* ── Split sections ────────────────────────────────────────────────────── */
@@ -166,8 +166,8 @@
 .vh-list { list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
 .vh-list li { padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 1.0625rem; line-height: 1.5; }
 
-/* The assistant's thread sits on a dark panel, as it does in the app. */
-.vh-chat { background: var(--ink); border-radius: 28px; padding: 28px; }
+/* The agent's page, with the app's dark top and lilac sheet. */
+.vh-chat { border-radius: 28px; overflow: hidden; }
 
 /* Security: four plain statements */
 .vh-grid2 { display: grid; gap: 32px; }
@@ -216,19 +216,19 @@
 @media (min-width: 1024px) { .vh-foot { grid-template-columns: auto 1fr auto; align-items: center; } .vh-foot nav:first-of-type { justify-content: center; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .vh-enter > *, .vp-slide.is-live > *, .vp-flip__in { animation: none; }
+  .vh-enter > * { animation: none; }
+  .vp-home, .vp-home * { transition: none !important; }
   .vh-btn, .vh-link, .vh-link svg { transition: none; }
 }
 
 /* ── The app, drawn from its own screens (see components/home/AppPhone.tsx) ─ */
-.vp, .vp-ui {
-  --bg: #0f0f0f; --surface: rgba(255, 255, 255, 0.03); --md: rgba(255, 255, 255, 0.06);
-  --border: rgba(255, 255, 255, 0.08); --strong: #fff; --text: #f6f7f8;
-  --sec: rgba(246, 247, 248, 0.62); --muted: rgba(246, 247, 248, 0.55); --faint: rgba(246, 247, 248, 0.35);
-  --gold: #fdda24; --on: #0f0f0f; --pos: #00a7b5;
-  font-family: var(--sans); color: var(--text); line-height: normal; text-align: left;
-}
+.vp, .vp-ui { --lilac: #b7ace8; --rule: rgba(15, 15, 15, 0.2); --soft: rgba(15, 15, 15, 0.74); --wave: cubic-bezier(0.65, 0, 0.35, 1); font: 400 16px/21px var(--sans); color: var(--ink); text-align: left; }
 .vp *, .vp-ui * { box-sizing: border-box; }
+.vp b, .vp-ui b { font-weight: 600; }
+.vp-anton { font-family: var(--font-anton), Anton, Impact, sans-serif; font-weight: 400; text-transform: uppercase; white-space: nowrap; }
+.vp-heading { font: 500 26px/34px var(--serif); letter-spacing: -0.65px; }
+
+/* The phone itself */
 .vp-fit { zoom: var(--pz, 0.78); flex: none; }
 .vp {
   position: relative; width: 410px; height: 864px; border-radius: 44px;
@@ -238,54 +238,143 @@
 .vp::before, .vp::after { content: ''; position: absolute; right: -3.5px; width: 4px; border-radius: 0 2px 2px 0; background: linear-gradient(90deg, #141416, #3a3c41); }
 .vp::before { top: 178px; height: 92px; }
 .vp::after { top: 292px; height: 52px; }
-.vp-screen { position: absolute; left: 10px; top: 10px; width: 390px; height: 844px; border-radius: 35px; overflow: hidden; background: var(--bg); box-shadow: 0 0 0 1.5px #000; }
+.vp-screen { position: absolute; left: 10px; top: 10px; width: 390px; height: 844px; border-radius: 35px; overflow: hidden; background: var(--ink); box-shadow: 0 0 0 1.5px #000; }
 .vp-status { position: absolute; left: 0; right: 0; top: 0; height: 50px; z-index: 5; display: flex; justify-content: space-between; align-items: center; padding: 0 22px 4px 24px; font-weight: 500; font-size: 14.5px; letter-spacing: 0.2px; color: #fff; }
-.vp-status__r { display: flex; gap: 5px; align-items: center; }
 .vp-island { position: absolute; left: 50%; top: 15px; width: 15px; height: 15px; margin-left: -7.5px; border-radius: 50%; z-index: 6; background: radial-gradient(circle at 38% 34%, #3a4658 0, #10141b 28%, #020203 60%); box-shadow: 0 0 0 1.5px #0a0a0b, 0 0 0 2.5px rgba(255, 255, 255, 0.05); }
-.vp-sc { position: absolute; inset: 0; padding-top: 50px; }
 .vp-gesture { position: absolute; left: 50%; bottom: 8px; width: 118px; height: 4.5px; margin-left: -59px; border-radius: 3px; background: rgba(255, 255, 255, 0.72); z-index: 8; }
-.vp-gloss { position: absolute; inset: 0; z-index: 9; pointer-events: none; border-radius: 35px; background: linear-gradient(118deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.035) 16%, transparent 34%, transparent 72%, rgba(255, 255, 255, 0.03) 100%); }
-.vp-row { display: flex; justify-content: space-between; align-items: center; }
-.vp-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 13px 16px; }
-.vp-lab { font-weight: 600; font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; color: var(--faint); margin: 22px 0 8px; }
-.vp-mono { font-family: var(--mono); }
-.vp-lora { font-family: var(--serif); font-style: italic; font-weight: 600; letter-spacing: 0; }
-.vp-anton { font-family: var(--font-anton), Anton, Impact, sans-serif; }
-.vp-fh { display: flex; align-items: center; gap: 14px; }
-.vp-fh h4 { font-family: var(--serif); font-style: italic; font-weight: 600; font-size: 26px; color: var(--strong); }
-.vp-back { width: 36px; height: 36px; border-radius: 18px; background: var(--md); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; }
-.vp-slide { position: relative; height: 62px; border-radius: 31px; border: 1px solid rgba(253, 218, 36, 0.35); background: rgba(253, 218, 36, 0.05); overflow: hidden; }
-.vp-slide__th { position: absolute; left: 5px; top: 4px; width: 52px; height: 52px; border-radius: 26px; background: var(--gold); display: flex; align-items: center; justify-content: center; }
-.vp-slide__lb { position: absolute; left: 62px; right: 0; top: 0; line-height: 60px; text-align: center; font-weight: 500; font-size: 14px; letter-spacing: 0.4px; color: var(--sec); }
-.vp-slide__fill { position: absolute; inset: 0; border-radius: 31px; background: var(--gold); opacity: 0; }
-.vp-slide__ok { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; font-size: 15px; color: var(--on); opacity: 0; }
-/* Plays the approval every four seconds: slide across, "Payment sent", reset. */
-.vp-slide.is-live .vp-slide__th { animation: vp-th 4s var(--ease) infinite; }
-.vp-slide.is-live .vp-slide__lb { animation: vp-lb 4s linear infinite; }
-.vp-slide.is-live .vp-slide__fill, .vp-slide.is-live .vp-slide__ok { animation: vp-ok 4s linear infinite; }
-@keyframes vp-th { 0%, 20% { left: 5px; opacity: 1; } 46% { left: calc(100% - 57px); opacity: 1; } 52%, 90% { left: calc(100% - 57px); opacity: 0; } 100% { left: 5px; opacity: 1; } }
-@keyframes vp-lb { 0%, 24% { opacity: 1; } 40%, 92% { opacity: 0; } 100% { opacity: 1; } }
-@keyframes vp-ok { 0%, 46% { opacity: 0; } 54%, 88% { opacity: 1; } 96%, 100% { opacity: 0; } }
+.vp-gesture--ink { background: rgba(15, 15, 15, 0.6); }
+.vp-gloss { position: absolute; inset: 0; z-index: 9; pointer-events: none; border-radius: 35px; background: linear-gradient(118deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.025) 16%, transparent 34%); }
 
-/* The balance card flips on a tap, as it does in the app. */
-.vp-flip { display: block; position: relative; cursor: pointer; perspective: 1400px; }
-.vp-flip__cb { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 3; }
-.vp-flip__in { display: block; position: relative; transform-style: preserve-3d; transition: transform 800ms cubic-bezier(0.2, 0.8, 0.2, 1); animation: vp-nudge 1400ms 1800ms var(--ease) 1; }
-.vp-flip__cb:checked ~ .vp-flip__in { transform: rotateY(180deg); }
-.vp-flip__cb:focus-visible ~ .vp-flip__in { outline: 2px solid var(--gold); outline-offset: 4px; border-radius: 24px; }
-.vp-face { display: block; position: relative; border-radius: 24px; padding: 24px; overflow: hidden; backface-visibility: hidden; -webkit-backface-visibility: hidden; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); background: linear-gradient(135deg, #3a3d42 0%, #8f959c 22%, #e8ebee 38%, #9aa0a7 52%, #5c6066 70%, #caced3 88%, #75797f 100%); }
-.vp-face--back { position: absolute; inset: 0; transform: rotateY(180deg); }
-.vp-face__shine { position: absolute; inset: 0; background: linear-gradient(115deg, transparent 38%, rgba(255, 255, 255, 0.55) 46%, transparent 55%); }
-/* A small turn on load, so it reads as something you can tap. */
-@keyframes vp-nudge { 0%, 100% { transform: rotateY(0); } 40% { transform: rotateY(-22deg); } }
+/* Home: the top row, the silver card and the coins */
+.vp-top { position: absolute; left: 16px; right: 16px; top: 50px; height: 60px; display: flex; align-items: center; justify-content: space-between; color: var(--paper); }
+.vp-top__name { display: flex; align-items: center; gap: 8px; font: 500 21px/27px var(--serif); }
+.vp-pill { position: absolute; left: 50%; top: 6px; margin-left: -76px; display: flex; padding: 4px; border-radius: 99px; background: #1b1b1d; }
+.vp-pill i { position: absolute; left: 4px; top: 4px; width: 72px; height: 40px; border-radius: 99px; background: var(--gold); transition: transform 220ms var(--ease); }
+.vp-pill button { position: relative; width: 72px; height: 40px; border-radius: 99px; font: 600 15px/19px var(--sans); color: rgba(246, 247, 248, 0.66); cursor: pointer; transition: color 160ms; }
+/* The finger gets more than the eye sees: the phone is drawn small. */
+.vp-pill button::after { content: ''; position: absolute; inset: -12px 0; }
+.vp-pill button:hover { color: var(--paper); }
+.vp-pill button[aria-pressed='true'] { color: var(--ink); }
+.vp-pill button:focus-visible { outline: 2.5px solid var(--paper); outline-offset: 2px; }
+.vp-silver, .vp-little { background: #c6cacf url('/silver.jpg') left top / 380px 336px no-repeat; }
+.vp-silver { position: absolute; left: 16px; right: 16px; top: 116px; height: 336px; border-radius: 28px; overflow: hidden; transition: height 340ms var(--wave); }
+.vp-silver__label { position: absolute; left: 20px; top: 23px; font: 600 15px/19px var(--sans); transition: opacity 200ms 140ms; }
+.vp-silver__eye { position: absolute; right: 20px; top: 22px; }
+.vp-silver__sum { position: absolute; left: 20px; top: 0; line-height: 1.15; transform-origin: left top; transform: translateY(var(--y)); transition: transform 340ms var(--wave); }
+.vp-silver__buttons { position: absolute; left: 20px; right: 20px; bottom: 20px; display: flex; gap: 12px; }
+.vp-silver__buttons b { flex: 1; height: 52px; border-radius: 99px; display: grid; place-items: center; font-size: 17px; border: 1.5px solid rgba(15, 15, 15, 0.58); }
+.vp-silver__buttons b:first-child { background: var(--ink); border-color: var(--ink); color: var(--gold); }
+.vp-list { position: absolute; left: 16px; right: 16px; top: 482px; color: var(--paper); transition: transform 340ms var(--wave); }
+.vp-coin { flex: none; border-radius: 50%; background: #29292c; display: grid; place-items: center; }
+.vp-coin::before { content: ''; width: 70%; height: 70%; background: var(--paper); -webkit-mask: url('/tokens/xlm-mark.png') center / contain no-repeat; mask: url('/tokens/xlm-mark.png') center / contain no-repeat; }
+.vp-asset { display: flex; align-items: center; gap: 14px; height: 68px; border-bottom: 1px solid rgba(246, 247, 248, 0.16); }
+.vp-asset:last-child { border-bottom: 0; }
+.vp-asset__name { flex: 1; display: grid; }
+.vp-asset__name b { font-size: 17px; line-height: 22px; }
+.vp-asset__name span { font-size: 15px; line-height: 22px; color: rgba(246, 247, 248, 0.66); }
+.vp-asset__sum { font-size: 26px; line-height: 30px; }
+.vp-tabs { position: absolute; left: 0; right: 0; bottom: 0; height: 92px; padding: 0 12px 24px; display: flex; background: var(--ink); border-top: 1px solid rgba(246, 247, 248, 0.16); color: rgba(246, 247, 248, 0.66); }
+.vp-tabs span { flex: 1; display: grid; justify-items: center; align-content: center; gap: 4px; position: relative; font: 500 13px/16px var(--sans); }
+.vp-tabs .is-here { color: var(--gold); font-weight: 600; }
+.vp-tabs .is-here::before { content: ''; position: absolute; top: -1px; width: 28px; height: 3px; border-radius: 0 0 3px 3px; background: var(--gold); }
+
+/* DeFi: gold comes up over the coins, its name gets small, and five cards follow */
+.vp-flood { position: absolute; left: 0; right: 0; top: 278px; bottom: 0; overflow: hidden; border-radius: 32px 32px 0 0; background: var(--gold); transform: translateY(100%); transition: transform 340ms var(--wave); }
+.vp-flood__word { position: absolute; left: 20px; top: 8px; font-size: 60px; line-height: 68px; transform-origin: left top; transform: translate(7px, 104px) scale(3.65); transition: transform 0s 340ms; }
+.vp-flood__use { position: absolute; right: 20px; top: 31px; font: 600 16px/22px var(--sans); opacity: 0; transition: opacity 0s 340ms; }
+.vp-strip { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 20px; border-radius: 32px 32px 0 0; transform: translateY(500px); transition: transform 0s 340ms; }
+.vp-strip--gold { background: var(--gold); box-shadow: inset 0 1.5px 0 rgba(15, 15, 15, 0.32); }
+.vp-strip--teal { background: var(--teal); }
+.vp-strip--sand { background: var(--sand); }
+.vp-strip--lilac { background: var(--lilac); }
+.vp-strip--ink { background: var(--ink); color: var(--paper); --soft: rgba(246, 247, 248, 0.7); }
+.vp-strip__top { display: flex; align-items: center; justify-content: space-between; font-size: 46px; line-height: 54px; }
+.vp-strip__top b { font: 600 14px/22px var(--sans); white-space: nowrap; }
+.vp-strip__line { font-size: 15px; line-height: 22px; color: var(--soft); }
+[data-mode='defi'] .vp-pill i { transform: translateX(72px); }
+[data-mode='defi'] .vp-silver { height: 148px; transition-duration: 460ms; }
+[data-mode='defi'] .vp-silver__label { opacity: 0; transition: opacity 120ms; }
+[data-mode='defi'] .vp-silver__sum { transform: translateY(9px) scale(var(--small)); transition-duration: 460ms; }
+[data-mode='defi'] .vp-list { transform: translateY(-188px); transition-duration: 460ms; }
+[data-mode='defi'] .vp-flood { transform: none; transition-duration: 460ms; }
+[data-mode='defi'] .vp-flood__word { transform: none; transition: transform 420ms cubic-bezier(0.4, 0, 0.2, 1) 440ms; }
+[data-mode='defi'] .vp-flood__use { opacity: 1; transition: opacity 220ms linear 780ms; }
+[data-mode='defi'] .vp-strip { transform: none; transition: transform 460ms cubic-bezier(0.2, 0.8, 0.2, 1) calc(500ms + var(--i) * 50ms); }
+
+/* A payment: the page after it, and the three steps before it */
+.vp-head { position: absolute; left: 16px; right: 16px; top: 50px; height: 60px; display: flex; align-items: center; gap: 14px; color: var(--paper); font-size: 38px; line-height: 46px; }
+.vp-little { width: 46px; height: 32px; border-radius: 5px; background-size: 58px 51px; transform: rotate(-7deg); display: flex; justify-content: flex-end; padding: 3px; }
+.vp-sheet { position: absolute; left: 0; right: 0; top: 114px; bottom: 0; padding: 22px 20px 40px; border-radius: 32px 32px 0 0; background: var(--teal); }
+.vp-sheet .vp-button { position: absolute; left: 20px; right: 20px; bottom: 40px; margin: 0; }
+.vp-heading--sent { font-size: 28px; }
+.vp-figure { display: flex; align-items: baseline; gap: 10px; margin: 0.03em 0 0.04em -0.015em; line-height: 1.06; }
+.vp-figure__unit { font: 600 18px/22px var(--sans); }
+.vp-line { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; border-top: 1px solid var(--rule); }
+.vp-line span { color: var(--soft); }
+.vp-ledger { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 22px; font-weight: 600; }
+.vp-ledger u { text-underline-offset: 5px; text-decoration-thickness: 1.5px; }
+.vp-button { display: grid; place-items: center; min-height: 56px; margin-top: 12px; padding: 0 22px; border-radius: 99px; background: var(--ink); color: var(--gold); font: 600 17px/21px var(--sans); text-align: center; }
+.vp-between { display: flex; align-items: center; justify-content: space-between; min-height: 48px; }
+.vp-between + .vp-line { margin-top: 10px; }
+.vp-pick { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 18px; border-radius: 99px; border: 1.5px solid rgba(15, 15, 15, 0.58); }
+.vp-under { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 10px 0 12px; border-top: 1px solid var(--rule); color: var(--soft); }
+.vp-parts { display: flex; gap: 8px; }
+.vp-parts span { flex: 1; display: grid; place-items: center; height: 44px; border-radius: 99px; border: 1.5px solid rgba(15, 15, 15, 0.58); font: 600 15px/19px var(--sans); }
+.vp-field { display: flex; align-items: center; height: 56px; margin: 14px 0 6px; padding: 0 20px; border-radius: 99px; background: #fff; border: 1.5px solid var(--ink); font-size: 17px; }
+.vp-field::after { content: ''; width: 2px; height: 22px; margin-left: 2px; background: var(--ink); }
+.vp-person { display: flex; align-items: center; gap: 10px; min-height: 60px; border-bottom: 1px solid var(--rule); }
+.vp-person:last-child { border-bottom: 0; }
+.vp-person b { font-size: 17px; }
+.vp-person span { flex: 1; font: 600 16px/22px var(--mono); color: var(--soft); }
+
+/* The agent's page */
+.vp-agent { background: linear-gradient(var(--ink) 120px, var(--lilac) 0); }
+.vp-agent__head { padding: 16px 24px 14px; font-size: 40px; line-height: 46px; color: var(--paper); }
+.vp-agent__page { padding: 22px 24px 24px; border-radius: 28px 28px 0 0; background: var(--lilac); }
+.vp-turn { padding-bottom: 22px; margin-bottom: 18px; border-bottom: 1px solid var(--rule); }
+.vp-said { margin-top: 6px; font-size: 17px; line-height: 25px; }
+.vp-turn .vp-button { display: inline-grid; min-height: 52px; margin-top: 14px; }
+.vp-ask { display: flex; align-items: center; justify-content: space-between; min-height: 60px; padding: 0 6px 0 22px; border-radius: 99px; background: #fff; border: 1.5px solid var(--ink); font-size: 17px; color: var(--soft); }
+.vp-ask i { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: rgba(15, 15, 15, 0.2); }
+/* On narrow phones each line of the app still fits on one line. */
+@media (max-width: 479px) {
+  .vp-ui .vp-button { padding: 0 14px; }
+  .vh-panel__ui .vp-agent__page { padding: 20px 18px; }
+  .vh-panel__ui .vp-heading { font-size: 23px; line-height: 30px; }
+  .vh-panel__ui .vp-button { font-size: 16px; }
+}
+@media (max-width: 389px) {
+  .vp-turn .vp-button { font-size: 16px; }
+  .vp-ask { padding-left: 16px; }
+  .vh-panel__ui .vp-button { display: grid; padding: 0 8px; font-size: 14.5px; }
+}
+
+/* DeFi: the words and the phone side by side, the whole phone in sight. */
+.vh-show--own { padding-top: 88px; }
+/* The menu stays on top, so a jump to #defi stops below it. */
+.vh-panel--wide { padding-bottom: 40px; text-align: left; justify-items: stretch; gap: 32px; scroll-margin-top: 92px; }
+.vh-panel--wide .vh-panel__phone { height: auto; margin-top: 0; }
+.vh-defi { display: grid; gap: 16px; align-content: center; }
+.vh-panel .vh-defi p { max-width: 58ch; opacity: 1; line-height: 1.55; text-wrap: pretty; }
+.vh-defi__lists { display: grid; gap: 32px; margin: 16px 0 8px; }
+.vh-defi h3 { padding-bottom: 14px; border-bottom: 1.5px solid var(--ink); }
+.vh-defi dl > div { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.vh-defi dt { font: 400 1.875rem/1.15 var(--font-anton), Anton, Impact, sans-serif; text-transform: uppercase; }
+.vh-defi dd { margin: 4px 0 0; line-height: 1.45; text-wrap: pretty; }
+@media (min-width: 640px) { .vh-defi__lists { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 1024px) {
+  .vh-show--own { padding-top: 128px; }
+  .vh-panel--wide { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) auto; padding: 56px 72px; gap: 72px; align-items: center; }
+  .vh .vh-panel--wide h2 { font-size: clamp(2rem, 3.5vw, 3.25rem); }
+}
 
 /* ── The other pages (components/home/ProductPage.tsx) ───────────────────── */
 /* A headline with longer lines takes a smaller size so it still fits one row. */
 .vh h1.vh-shout--long { font-size: clamp(1.5rem, 7vw, 6.75rem); }
 .vh-panel .vh-link { margin-top: 4px; }
 .vh-panel--text { padding-bottom: 48px; align-content: center; }
-.vh-panel__ui { margin-top: 24px; height: 380px; width: 100%; display: flex; justify-content: center; align-items: flex-start; color: var(--paper); text-align: left; }
-.vh-panel__ui .vh-chat { width: 100%; max-width: 520px; border-radius: 28px 28px 0 0; }
+.vh-panel__ui { margin-top: 24px; align-self: end; height: 380px; width: 100%; display: flex; justify-content: center; align-items: flex-start; color: var(--paper); text-align: left; }
+.vh-panel__ui .vh-chat { display: grid; align-self: stretch; width: 100%; max-width: 440px; border-radius: 28px 28px 0 0; }
 /* A request and its answer, on the app's own dark ground. */
 .vh-term { width: 100%; max-width: 560px; min-height: 100%; margin: 0; background: var(--ink); color: var(--paper); border-radius: 22px 22px 0 0; padding: 26px 28px; font: 0.9375rem/1.75 var(--mono); white-space: pre; overflow: hidden; }
 .vh-term .is-req { color: var(--gold); }

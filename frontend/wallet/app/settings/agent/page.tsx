@@ -12,7 +12,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { SetUpElsewhere } from '@/components/SetUpElsewhere'
+import { TxLink } from '@/components/ui/Job'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
 import {
   ALLOWANCE_DAY_CHOICES,
   grantAssistantAllowance,
@@ -25,6 +28,7 @@ import {
 import {
   afterProblem,
   afterSuccess,
+  afterUnknown,
   duePlans,
   loadPlans,
   newPlan,
@@ -36,6 +40,8 @@ import {
 } from '@/lib/assistantTopUp'
 import { isNairaNetwork } from '@/lib/ngn'
 import { detectNetwork, MOBILE_NETWORKS } from '@/lib/nigerianNetworks'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
+import { isNotFromHere } from '@/lib/walletSetup'
 import { walletSession } from '@/lib/walletStorage'
 
 const label: React.CSSProperties = { fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem' }
@@ -47,6 +53,9 @@ const every = (days: number) => (days === 1 ? 'Every day' : days === 7 ? 'Every 
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
+const CHANGED_ELSEWHERE =
+  'This top-up was changed in another window while it was being prepared here, so nothing was paid from this one.'
+
 type Notice = { text: string; ok: boolean; hash?: string } | null
 
 export default function AssistantAllowancePage() {
@@ -54,6 +63,9 @@ export default function AssistantAllowancePage() {
   useInactivityLock()
 
   const [wallet, setWallet] = useState<string | null>(null)
+  /** The wallet's contract gives the allowance, and takes no approval from here when this says so. */
+  const setup = useWalletSetup(wallet)
+  const elsewhere = isNotFromHere(setup) ? setup : null
   const [allowance, setAllowance] = useState<AssistantAllowance | null | undefined>(undefined)
   const [loadProblem, setLoadProblem] = useState<string | null>(null)
   const [amount, setAmount] = useState('5')
@@ -118,34 +130,58 @@ export default function AssistantAllowancePage() {
   }
 
   const addPlan = () => {
+    if (!wallet) return
     const amountNgn = Number(ngn)
     const problem = planProblem(phone, network, amountNgn, everyDays)
     if (problem) { setNotice({ text: problem, ok: false }); return }
     const id = `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`
-    keepPlans([...plans, newPlan(phone, network, amountNgn, everyDays, Date.now(), id)])
+    keepPlans([...loadPlans(window.localStorage, wallet), newPlan(phone, network, amountNgn, everyDays, Date.now(), id)])
     setPhone('')
     setNotice({ text: 'Top-up saved. Press "Pay now" for the first one. After that it is paid when it falls due and you open this page.', ok: true })
   }
 
-  const run = useCallback(async (plan: TopUpPlan, current: TopUpPlan[]): Promise<TopUpPlan[]> => {
-    if (!wallet) return current
+  const removePlan = (id: string) => {
+    if (wallet) keepPlans(loadPlans(window.localStorage, wallet).filter((p) => p.id !== id))
+  }
+
+  /** Changes one plan as it is stored, so that nothing older on this screen is written over it. */
+  const changePlan = useCallback((id: string, change: (plan: TopUpPlan) => TopUpPlan) => {
+    if (wallet) keepPlans(loadPlans(window.localStorage, wallet).map((p) => (p.id === id ? change(p) : p)))
+  }, [wallet, keepPlans])
+
+  const run = useCallback(async (plan: TopUpPlan) => {
+    if (!wallet) return
     setBusy(plan.id); setNotice(null)
+    // Every payment moves its date, so another date means that another window has paid it, or is paying it now.
+    const storedDate = () => loadPlans(window.localStorage, wallet).find((p) => p.id === plan.id)?.nextRunAt
+    let date: number | undefined = plan.nextRunAt
     try {
-      const done = await payTopUp(wallet, plan)
+      const done = await payTopUp(wallet, plan, () => {
+        if (storedDate() !== date) throw new Error(CHANGED_ELSEWHERE)
+        // Kept before the draw is sent, so that a reload from here on does not pay it again. When it cannot be kept, nothing is paid.
+        changePlan(plan.id, (p) => afterUnknown(p, Date.now()))
+        date = storedDate()
+      })
       setNotice({
         text: `Paid ₦${plan.amountNgn.toLocaleString('en-US')} of ${plan.network} airtime to ${plan.phone} with ${done.spentUsdc} USDC from the allowance.`,
         ok: true,
         hash: done.drawHash,
       })
-      return current.map((p) => (p.id === plan.id ? afterSuccess(p, Date.now(), done.orderId) : p))
+      // It is paid, whatever this browser keeps of it: what was kept before stays.
+      try { changePlan(plan.id, (p) => afterSuccess(p, Date.now(), done.orderId)) } catch { /* a full or blocked store */ }
     } catch (e) {
-      setNotice({ text: message(e), ok: false })
-      return current.map((p) => (p.id === plan.id ? afterProblem(p, Date.now(), message(e)) : p))
+      const unknown = e instanceof UnconfirmedTransactionError && !e.tooLate
+      setNotice({ text: message(e), ok: false, hash: unknown ? e.hash : undefined })
+      // What the other window kept of it stays.
+      if (storedDate() !== date) { setPlans(loadPlans(window.localStorage, wallet)); return }
+      try {
+        changePlan(plan.id, (p) => (unknown ? afterUnknown : afterProblem)(p, Date.now(), message(e)))
+      } catch { /* a full or blocked store: what was kept before stays */ }
     } finally {
       setBusy(null)
       void refresh(wallet)
     }
-  }, [wallet, refresh])
+  }, [wallet, refresh, changePlan])
 
   // Pay whatever has fallen due, one at a time, once per visit.
   const [ranDue, setRanDue] = useState(false)
@@ -157,13 +193,13 @@ export default function AssistantAllowancePage() {
     const due = duePlans(plans, Date.now()).filter((p) => p.lastRunAt !== undefined || p.lastProblem !== undefined)
     if (due.length === 0) return
     void (async () => {
-      let current = plans
-      for (const plan of due) current = await run(plan, current)
-      keepPlans(current)
+      for (const plan of due) {
+        // Read again: another window may have paid it while the ones before it were being paid.
+        const stored = loadPlans(window.localStorage, wallet).find((p) => p.id === plan.id)
+        if (stored && duePlans([stored], Date.now()).length > 0) await run(stored)
+      }
     })()
-  }, [ranDue, wallet, allowance, plans, run, keepPlans])
-
-  const payNow = async (plan: TopUpPlan) => keepPlans(await run(plan, plans))
+  }, [ranDue, wallet, allowance, plans, run])
 
   return (
     <div className="wallet-shell">
@@ -182,14 +218,16 @@ export default function AssistantAllowancePage() {
       </header>
 
       <main className="wallet-main" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <div className="card">
+        {elsewhere ? (
+          <SetUpElsewhere setup={elsewhere} cannot="the assistant cannot be given an allowance on this website" />
+        ) : <div className="card">
           <p style={{ fontSize: '0.9375rem', fontWeight: 600, marginBottom: '0.5rem' }}>Let the assistant pay small amounts for you</p>
           <p style={small}>
             You approve an amount of USDC once, with your passkey. After that the assistant can pay from it
             without asking each time. Your wallet itself enforces the limit: it refuses anything over the
             amount, and everything after the end date. The rest of your money cannot be touched this way.
           </p>
-        </div>
+        </div>}
 
         <button
           className="card"
@@ -203,11 +241,14 @@ export default function AssistantAllowancePage() {
         {notice && (
           <div className="card" role={notice.ok ? 'status' : 'alert'} style={{ borderColor: notice.ok ? 'rgba(253,218,36,0.35)' : 'rgba(220,38,38,0.5)' }}>
             <p style={{ fontSize: '0.875rem', lineHeight: 1.5 }}>{notice.text}</p>
-            {notice.hash && <p style={{ ...mono, marginTop: '0.5rem' }}>Transaction {notice.hash}</p>}
+            {notice.hash && <div style={{ ...mono, marginTop: '0.5rem' }}>
+              <p>Transaction {notice.hash}</p>
+              {!notice.ok && <TxLink hash={notice.hash} />}
+            </div>}
           </div>
         )}
 
-        <div className="card">
+        {!elsewhere && <div className="card">
           <div style={heading}>The allowance</div>
           {loadProblem && <p role="alert" style={{ ...small, color: 'rgba(248,113,113,0.95)' }}>{loadProblem}</p>}
           {!loadProblem && allowance === undefined && <p style={small}>Reading it from the network…</p>}
@@ -235,7 +276,7 @@ export default function AssistantAllowancePage() {
           <p style={{ ...small, marginTop: '0.6rem' }}>
             A new allowance replaces the one before it. It does not add to it.
           </p>
-          <button className="btn-gold" style={{ marginTop: '1rem', width: '100%' }} onClick={grant} disabled={busy !== null}>
+          <button className="btn-gold" style={{ marginTop: '1rem', width: '100%' }} onClick={grant} disabled={busy !== null || setup === 'reading'}>
             {busy === 'grant' ? 'Waiting for your passkey…' : allowance?.usable ? 'Replace the allowance' : 'Give the allowance'}
           </button>
           {allowance?.usable && (
@@ -247,9 +288,10 @@ export default function AssistantAllowancePage() {
             Stopping needs your passkey. A stopped or ended allowance stays listed under Spending permissions:
             this wallet cannot delete one, only make it unusable.
           </p>
-        </div>
+        </div>}
 
-        <div className="card">
+        {/* They are paid from the allowance. A plan that is there already can still be seen and removed. */}
+        {(!elsewhere || plans.length > 0) && <div className="card">
           <div style={heading}>Airtime top-ups</div>
           {!isNairaNetwork() && <p style={small}>Airtime is available on mainnet only.</p>}
           {plans.length === 0 && <p style={small}>No top-ups yet.</p>}
@@ -262,12 +304,12 @@ export default function AssistantAllowancePage() {
                 {every(plan.everyDays)}. {plan.nextRunAt <= Date.now() ? 'Due now.' : `Next ${when(plan.nextRunAt)}.`}
                 {plan.lastRunAt ? ` Last paid ${when(plan.lastRunAt)}.` : ''}
               </p>
-              {plan.lastProblem && <p role="alert" style={{ ...small, color: 'rgba(248,113,113,0.95)' }}>Last attempt: {plan.lastProblem}</p>}
+              {plan.lastProblem && busy !== plan.id && <p role="alert" style={{ ...small, color: 'rgba(248,113,113,0.95)' }}>Last attempt: {plan.lastProblem}</p>}
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <button className="btn-gold" onClick={() => void payNow(plan)} disabled={busy !== null || !allowance?.usable}>
+                <button className="btn-gold" onClick={() => void run(plan)} disabled={busy !== null || !allowance?.usable}>
                   {busy === plan.id ? 'Paying…' : 'Pay now'}
                 </button>
-                <button className="btn-ghost" onClick={() => keepPlans(plans.filter((p) => p.id !== plan.id))} disabled={busy !== null}>
+                <button className="btn-ghost" onClick={() => removePlan(plan.id)} disabled={busy !== null}>
                   Remove
                 </button>
               </div>
@@ -298,7 +340,7 @@ export default function AssistantAllowancePage() {
             A top-up that has fallen due is paid when you open this page with your wallet unlocked. Nothing
             runs while the wallet is closed, and no key leaves this device. The list is kept in this browser only.
           </p>
-        </div>
+        </div>}
 
         <button className="btn-ghost" onClick={() => router.push('/settings/allowances')}>
           See all spending permissions

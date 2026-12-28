@@ -79,6 +79,9 @@ export function openActivityFeed(wallet: string, remembered: TxRecord[]): void {
   hydrateActivityFeed(remembered)
 }
 
+/** How long to wait after one for the others of the same moment, before all is read again. */
+export const LIVE_PAUSE_MS = 1_000
+
 /** Told when the live stream reports a payment, not when history is loaded. */
 export function onLiveActivity(listener: () => void): () => void {
   _liveListeners.add(listener)
@@ -98,10 +101,12 @@ export function hydrateActivityFeed(records: TxRecord[]): void {
 export function appendActivityFeed(newRecords: TxRecord[]): void {
   // A row is a repeat when its id is already here. A row from the indexer
   // (id `w-…`) also gives way to Horizon's for the same transaction, whichever
-  // of the two came first.
+  // of the two came first. A deposit's row (id `d-…`) is not Horizon's: it takes
+  // the place of the one payment it is about (lib/depositActivity.ts).
   const fromIndexer = (r: TxRecord) => r.id.startsWith('w-')
+  const fromHorizon = (r: TxRecord) => !fromIndexer(r) && !r.id.startsWith('d-')
   const horizonHas = (r: TxRecord, rows: TxRecord[]) =>
-    fromIndexer(r) && !!r.hash && rows.some(other => !fromIndexer(other) && other.hash === r.hash)
+    fromIndexer(r) && !!r.hash && rows.some(other => fromHorizon(other) && other.hash === r.hash)
   const deduped = newRecords.filter(r =>
     !_records.some(existing => existing.id === r.id) && !horizonHas(r, _records))
   if (deduped.length === 0) return

@@ -16,8 +16,12 @@ import {
 } from '@stellar/stellar-sdk'
 
 import { getNetwork } from './network'
+import { assembleCall, prepareCall, signCall } from '@veil/testnet-fees'
+import { TransactionFailedError, notSent } from './txFailed'
+import { sendAndWait } from './walletInvoke'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
-import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { networkClock } from './networkClock'
+import { TX_VALID_SECONDS, applyTxDeadline } from '@/lib/txValidity'
 
 const STROOPS_PER_XLM = 10_000_000n
 
@@ -149,22 +153,12 @@ export function stroopsToXlm(stroops: bigint): string {
   return `${negative ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`
 }
 
-async function waitForTransaction(
-  server: SorobanRpc.Server,
-  hash: string,
-): Promise<SorobanRpc.Api.GetTransactionResponse> {
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    const result = await server.getTransaction(hash)
-    if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
-      if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Vault transaction failed with status ${result.status}.`)
-      }
-      return result
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1_000))
-  }
-
-  throw new Error('Vault transaction timed out. Check its status on Stellar Explorer.')
+/** What a person can do about the vault's own refusals (`VaultError` in contracts/vault/src/lib.rs). */
+const VAULT_WORDS: Record<string, string> = {
+  '5': 'The vault does not have that withdrawal.',
+  '6': 'That withdrawal was already sent or cancelled.',
+  '7': 'The waiting time of that withdrawal is not over yet.',
+  '8': 'The vault does not have that much free: some may be set aside for another withdrawal.',
 }
 
 async function submitOperation(
@@ -174,31 +168,23 @@ async function submitOperation(
   const network = getNetwork()
   const server = new SorobanRpc.Server(network.rpcUrl)
   const account = await server.getAccount(signer.publicKey())
-  const transaction = new TransactionBuilder(account, {
+  const builder = new TransactionBuilder(account, {
     fee: inclusionFee(),
     networkPassphrase: network.networkPassphrase,
-  })
-    .addOperation(operation)
-    .setTimeout(60)
-    .build()
+  }).addOperation(operation)
+  await applyTxDeadline(builder, networkClock())
+  const transaction = builder.build()
 
   const simulation = await server.simulateTransaction(transaction)
   if (SorobanRpc.Api.isSimulationError(simulation)) {
-    throw new Error(`Vault simulation failed: ${simulation.error}`)
+    const why = VAULT_WORDS[/Error\(Contract, #(\d+)\)/.exec(simulation.error)?.[1] ?? '']
+    const refusal = notSent(simulation.error)
+    throw why ? new TransactionFailedError(`${why} Nothing moved.`, refusal.detail) : refusal
   }
 
-  const assembled = SorobanRpc.assembleTransaction(transaction, simulation).build()
-  assembled.sign(signer)
+  const signed = signCall(assembleCall(transaction, simulation), signer)
 
-  const submitted = await server.sendTransaction(assembled)
-  if (submitted.status === 'ERROR') {
-    throw new Error(
-      `Vault transaction was rejected: ${submitted.errorResult?.toXDR('base64') ?? 'unknown error'}`
-    )
-  }
-
-  await waitForTransaction(server, submitted.hash)
-  return submitted.hash
+  return sendAndWait(server, signed, 'vault')
 }
 
 async function simulateCall(
@@ -219,7 +205,8 @@ async function simulateCall(
 
   const simulation = await server.simulateTransaction(transaction)
   if (SorobanRpc.Api.isSimulationError(simulation)) {
-    throw new Error(`Could not read ${method} from the vault: ${simulation.error}`)
+    console.error(`[vault] could not read ${method}:`, simulation.error)
+    throw new Error('Your vault could not be read just now. Try again in a moment.')
   }
   if (!simulation.result) {
     throw new Error(`Vault read ${method} returned no result.`)
@@ -258,7 +245,7 @@ export async function deployAndInitializeVault(params: {
   const account = await server.getAccount(signer.publicKey())
   const salt = crypto.getRandomValues(new Uint8Array(32))
 
-  const deployTransaction = new TransactionBuilder(account, {
+  const builder = new TransactionBuilder(account, {
     fee: inclusionFee(),
     networkPassphrase: network.networkPassphrase,
   })
@@ -269,19 +256,11 @@ export async function deployAndInitializeVault(params: {
       wasmHash: Buffer.from(getVaultWasmHash(), 'hex'),
       salt: Buffer.from(salt),
     }))
-    .setTimeout(60)
-    .build()
+  await applyTxDeadline(builder, networkClock())
+  const deployTransaction = builder.build()
 
-  const prepared = await server.prepareTransaction(deployTransaction)
-  prepared.sign(signer)
-  const submitted = await server.sendTransaction(prepared)
-  if (submitted.status === 'ERROR') {
-    throw new Error(
-      `Vault deployment was rejected: ${submitted.errorResult?.toXDR('base64') ?? 'unknown error'}`
-    )
-  }
-
-  const deployment = await waitForTransaction(server, submitted.hash)
+  const signed = signCall(await prepareCall(server, deployTransaction), signer)
+  const deployment = await server.getTransaction(await sendAndWait(server, signed, 'vault'))
   const contractId = extractContractId(deployment)
   const contract = new Contract(contractId)
   const tokenAddress = Asset.native().contractId(network.networkPassphrase)

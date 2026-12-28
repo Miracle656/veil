@@ -28,7 +28,7 @@ export const PASSKEY_SECURITY_MESSAGE =
   "The passkey can't be used on this page. Open Veil from the same address you created the wallet with, then try again."
 
 export const PASSKEY_NO_CREDENTIAL_MESSAGE =
-  'No passkey for this wallet is available on this device. Use a device that has it, or add a passkey in Settings → Security, then try again.'
+  'No passkey for this wallet is available on this device. Use a device that has it, or add a passkey in Settings, under Passkeys, then try again.'
 
 export class PasskeyCeremonyError extends Error {
   readonly outcome: PasskeyOutcome
@@ -111,6 +111,21 @@ export function isPasskeyCancellation(error: unknown): boolean {
   }
 
   return USER_DECISION_MARKERS.some((marker) => text.includes(marker))
+}
+
+/** The DOMException names of a refusal. */
+const REFUSAL_ERROR_NAMES = ['notsupportederror', 'securityerror', 'invalidstateerror'] as const
+
+/**
+ * Whether the browser itself refused, by the name on the error or at the start
+ * of its text. A screen catches errors of every kind, and a sentence of Veil's
+ * own can hold the same words ("does not support", "no passkey"): that one says
+ * what is wrong already, and must not be replaced.
+ */
+export function refusedByBrowser(error: unknown): boolean {
+  const name = errorName(error).toLowerCase()
+  const text = passkeyRawMessage(error).toLowerCase()
+  return REFUSAL_ERROR_NAMES.some((candidate) => name === candidate || text.startsWith(candidate))
 }
 
 export function classifyPasskeyError(error: unknown): PasskeyOutcome {

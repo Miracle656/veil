@@ -4,7 +4,11 @@
 import { BookOpen, Coffee, ShoppingBasket, Store, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import { explorer } from '@/components/defi/screen'
 import { Pill } from '@/components/ui/primitives'
+
+/** A link to the explorer. This screen is on testnet whatever network the wallet is on. */
+export const onTestnet = (kind: 'tx' | 'contract' | 'account', id: string) => explorer(kind, id, 'testnet')
 
 const ICONS: Record<string, LucideIcon> = { Cafe: Coffee, Bookshop: BookOpen, Market: ShoppingBasket }
 
@@ -39,5 +43,18 @@ export function Act({
     <Pill variant={variant} label={busy === id ? undefined : label} disabled={disabled || busy !== null} onClick={onClick} className={className}>
       {busy === id ? 'Working…' : children}
     </Pill>
+  )
+}
+
+/** What went wrong with the last button pressed: `id` is that button's. */
+export type Problem = { id: string; text: string; noPrf?: boolean }
+
+/** Beside the buttons whose id starts as `at` says, so nobody has to look for it in the log. */
+export function WentWrong({ problem, at }: { problem: Problem | null; at: string | readonly string[] }) {
+  if (!problem || ![at].flat().some((id) => problem.id.startsWith(id))) return null
+  return (
+    <p role="alert" className="veil-error">
+      {problem.text}
+    </p>
   )
 }

@@ -18,7 +18,7 @@
   outline: none;
 }
 .vw-dapps-search:focus { border-color: rgba(253,218,36,0.5); }
-.vw-dapps { display: grid; grid-template-columns: 1fr; gap: 16px; margin-top: 1.25rem; }
+.vw-dapps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 1.25rem; }
 @media (min-width: 640px) { .vw-dapps { grid-template-columns: 1fr 1fr; } }
 .vw-dapp {
   display: flex;

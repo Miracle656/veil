@@ -12,17 +12,21 @@ import type { TxRecord } from '@/components/TxDetailSheet'
 import { activityRows, appendActivityFeed, hydrateActivityFeed, initActivityFeed } from './activityFeed'
 import { loadBlendPositions } from './blend'
 import { readContractAssetBalances, readContractXlm } from './contractAssets'
+import { depositRows, withDeposits } from './depositActivity'
+import { depositAddresses, depositsAreOpen } from './depositAddresses'
 import { fetchPrices } from './fetchPrice'
 import { assetKey, assetOfContract, assetsToPrice, type AssetId } from './homePortfolio'
 import { homeOf, updateHome, type Home } from './homeSnapshot'
 import { isHorizonNotFound } from './horizonError'
 import { fetchHorizonLiquidityPool, filterPlainAssetBalances, parseLpShares, type HorizonBalanceEntry } from './lpPositions'
+import { standingOn, updateAllDeposits } from './muxedDeposits'
 import { getNetwork, getNetworkName, type VeilNetworkName } from './network'
 import { calculateAccountReserve, type HorizonAccountLike } from './reserves'
 import { within } from './timeLimit'
+import { withClosed } from './closedAccounts'
 import { HISTORY_MAX_ROWS, HISTORY_PAGE_SIZE, mapOperations, mergeHistory, type HorizonOperation } from './walletHistory'
 import { wraithBase, wraithReady } from './wraithBase'
-import { BLEND_LENDING_POOLS_TESTNET } from './yield/testnet'
+import { placesOn } from './yield/places'
 
 const horizon = () => new Horizon.Server(getNetwork().horizonUrl)
 
@@ -119,20 +123,19 @@ async function refreshPools(wallet: string): Promise<void> {
 
 /**
  * Whose Blend positions Home adds up, and which pools it reads besides the
- * configured ones. On testnet the yield screen lends from the spending
- * account to Blend's two testnet lending pools, so Home reads those pools for
- * the spending account as well as the wallet. Mainnet is read as before: the
- * wallet, in the configured pools.
+ * configured ones. Earn and the yield screen lend from the spending account, so
+ * Home reads the yield screen's pools for it as well as for the wallet: on
+ * testnet Blend's two lending pools, on mainnet Fixed v2.1 and Fixed V2, so
+ * the lending total counts both.
  */
 export function lendingReads(
   wallet: string,
   spending: string | null,
   network: VeilNetworkName = getNetworkName(),
 ): { holders: string[]; extraPools: string[] } {
-  if (network !== 'testnet') return { holders: [wallet], extraPools: [] }
   return {
     holders: [...new Set(spending ? [wallet, spending] : [wallet])],
-    extraPools: BLEND_LENDING_POOLS_TESTNET.map((pool) => pool.id),
+    extraPools: placesOn(network).places.filter((place) => place.kind === 'pool').map((place) => place.id),
   }
 }
 
@@ -191,7 +194,7 @@ async function readHorizonHistory(wallet: string, spending: string | null): Prom
   if (!spending) return null
   try {
     const page = await horizon().operations().forAccount(spending).limit(HISTORY_PAGE_SIZE).order('desc').call()
-    return mapOperations(page.records as unknown as HorizonOperation[], [spending, wallet])
+    return mapOperations(await withClosed(getNetworkName(), spending, page.records as unknown as HorizonOperation[]), [spending, wallet])
   } catch (err) {
     return isHorizonNotFound(err) ? [] : null
   }
@@ -243,10 +246,11 @@ async function readIndexerHistory(wallet: string, spending: string | null): Prom
 }
 
 /** Leave a note for the agent screen about money that came in since it was last open. */
-function tellAgent(rows: TxRecord[]): void {
+function tellAgent(rows: TxRecord[], spending: string | null): void {
   try {
     const lastVisit = parseInt(localStorage.getItem('veil_agent_last_visit') ?? '0', 10)
-    const latest = rows.find((row) => row.type === 'received' && row.timestamp * 1000 > lastVisit)
+    // Not what the person paid to themselves: nothing was gained.
+    const latest = rows.find((row) => row.type === 'received' && !row.toSelf && row.counterparty !== spending && row.timestamp * 1000 > lastVisit)
     if (!latest) return
     localStorage.setItem('veil_agent_notification', JSON.stringify({
       amount: parseFloat(latest.amount).toFixed(2),
@@ -259,11 +263,26 @@ function tellAgent(rows: TxRecord[]): void {
   }
 }
 
+/** Put what came in to the wallet's deposit addresses in the feed, under their names. */
+function showDeposits(wallet: string, spending: string | null): void {
+  const deposits = depositRows(wallet, spending)
+  if (deposits.length === 0) return
+  hydrateActivityFeed(withDeposits(activityRows(), deposits).slice(0, HISTORY_MAX_ROWS))
+  rememberActivity(wallet)
+}
+
 let historyRuns = 0
 
 export async function refreshActivity(wallet: string, known: string | null): Promise<void> {
   const spending = accountOf(wallet, known)
   const run = ++historyRuns
+  // What this device has seen is shown at once, by the names as they are now.
+  showDeposits(wallet, spending)
+  // Where they are closed the network is not asked, and what this device saw before keeps its names.
+  const list = depositsAreOpen() ? depositAddresses(wallet) : []
+  const fromAddresses = updateAllDeposits(standingOn(wallet, spending, list), list, AbortSignal.timeout(ANSWER_LIMIT_MS)).then(() => {
+    if (run === historyRuns) showDeposits(wallet, spending)
+  })
   const fromHorizon = answered(readHorizonHistory(wallet, spending))
   const fromIndexer = readIndexerHistory(wallet, spending)
 
@@ -272,6 +291,7 @@ export async function refreshActivity(wallet: string, known: string | null): Pro
   if (run !== historyRuns) return
   if (operations && operations.length > 0) {
     appendActivityFeed(operations)
+    showDeposits(wallet, spending)
     rememberActivity(wallet)
   }
 
@@ -279,10 +299,13 @@ export async function refreshActivity(wallet: string, known: string | null): Pro
   if (run !== historyRuns) return
   if (operations && transfers) hydrateActivityFeed(mergeHistory(operations, transfers).slice(0, HISTORY_MAX_ROWS))
   else if (transfers) appendActivityFeed(transfers)
+  // Again, since the rows above hold the same payments without their names.
+  showDeposits(wallet, spending)
 
   if (operations || activityRows().length > 0) rememberActivity(wallet)
-  tellAgent(activityRows())
+  tellAgent(activityRows(), spending)
   if (spending) initActivityFeed(spending)
+  await fromAddresses
 }
 
 // ── All of it ────────────────────────────────────────────────────────────────

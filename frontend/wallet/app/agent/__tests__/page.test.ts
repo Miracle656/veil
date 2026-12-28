@@ -87,6 +87,9 @@ describe('AgentPage approval flow (#1315)', () => {
       .spyOn(Horizon.Server.prototype, 'submitTransaction')
       .mockResolvedValue({ hash: 'deadbeef1315' } as Horizon.HorizonApi.SubmitTransactionResponse)
 
+    // Asked before it is sent (lib/submitClassic.ts).
+    jest.spyOn(Horizon.Server.prototype, 'checkMemoRequired').mockResolvedValue(undefined)
+
     originalFetch = global.fetch
 
     container = document.createElement('div')
@@ -207,6 +210,23 @@ describe('AgentPage approval flow (#1315)', () => {
     expect(container.textContent).toContain('deadbeef1315')
   })
 
+  // Breaks: a payment that may have gone through is called failed, and asked for again.
+  it('does not call it failed when Stellar did not answer, and gives its hash', async () => {
+    submitSpy.mockRejectedValue(new Error('Network Error'))
+    await sendChatAndReceive({
+      response: 'I prepared your payment.',
+      pendingTxXdr: buildUnsignedTx(feePayer, (b) =>
+        b.addOperation(Operation.payment({ destination: recipient.publicKey(), asset: Asset.native(), amount: '1' })),
+      ),
+    })
+    for (const id of ['review-confirmation-step-button', 'confirm-destination-amount-checkbox', 'confirm-and-sign-button']) {
+      await act(async () => { container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!.click() })
+    }
+    expect(container.textContent).toContain('Sent, not confirmed yet.')
+    expect(container.textContent).toContain((submitSpy.mock.calls[0][0] as Transaction).hash().toString('hex'))
+    expect(container.textContent).not.toContain('Transaction failed')
+  })
+
   it('refuses a transaction containing an unsupported operation and never prompts passkey or signs', async () => {
     const takeoverXdr = buildUnsignedTx(feePayer, (b) =>
       b
@@ -291,5 +311,35 @@ describe('AgentPage approval flow (#1315)', () => {
     expect(container.textContent).toContain('Cancelled — nothing was sent.')
     expect(mockRequirePasskey).not.toHaveBeenCalled()
     expect(submitSpy).not.toHaveBeenCalled()
+  })
+
+  describe('which network it reads', () => {
+    const NOTE = 'The assistant reads mainnet only for now'
+    const answers = (serves: string | undefined) => {
+      const asked = jest.fn(async (_url: string, init?: RequestInit) => ({
+        ok: true, status: 200, json: async () => (init?.method === 'POST' ? { response: 'Hello.' } : { ok: true, network: serves }),
+      }))
+      global.fetch = asked as unknown as typeof fetch
+      return asked
+    }
+    const open = async () => { await act(async () => { root.render(createElement(AgentPage)) }) }
+
+    // The wallet of these tests is on testnet.
+    it('says so when the server reads the other network, and asks for no sign-in there', async () => {
+      const asked = answers('mainnet')
+      await open()
+      expect(container.textContent).toContain(NOTE)
+      await act(async () => { setNativeInputValue(container.querySelector('input.agent-input')!, 'How much XLM do I have?') })
+      await act(async () => { container.querySelector<HTMLElement>('button[aria-label="Send message"]')!.click() })
+      const sent = asked.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(String(init!.body)))
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toMatchObject({ message: 'How much XLM do I have?', walletAddress: WALLET_CONTRACT })
+    })
+
+    it.each(['testnet', undefined])('says nothing when the server answers %s', async (serves) => {
+      answers(serves)
+      await open()
+      expect(container.textContent).not.toContain(NOTE)
+    })
   })
 })

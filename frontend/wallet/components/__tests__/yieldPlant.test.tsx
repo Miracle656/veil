@@ -8,9 +8,8 @@ Object.assign(globalThis, { React })
 import { render } from '@testing-library/react'
 
 // What ui.ts reads besides its own sums: the network's SDKs stay out of this test.
-jest.mock('@/lib/blendStatus', () => ({ poolStatusInfo: () => ({ canSupply: true }) }))
 jest.mock('@/lib/yield/venues', () => ({ betterRate: () => null }))
-jest.mock('@/lib/yield/testnet', () => ({ BLEND_TEST_USDC: { label: 'USDC (Blend test)' } }))
+jest.mock('@/lib/yield/places', () => ({ placesOn: () => ({ asset: { label: 'USDC (Blend test)' } }), depositRefusal: () => null }))
 
 import { Plant } from '@/components/yield/Plant'
 import { plantStage, rateOnHeld } from '@/components/yield/ui'

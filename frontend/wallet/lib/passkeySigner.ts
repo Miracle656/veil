@@ -21,6 +21,7 @@ import type { WebAuthnSignature } from '@veil/sdk'
 import { derToRawSignature, hexToUint8Array } from '@veil/utils'
 
 import { isPasskeyCancellation } from './passkeyOutcome'
+import { phraseSigner } from './phraseSigner'
 import { walletLocal, walletSession } from './walletStorage'
 
 /** Thrown when the wallet cannot sign, with text meant for a user to read. */
@@ -65,7 +66,9 @@ export function canSignAsWallet(): boolean {
 }
 
 /**
- * Build the function that signs a Soroban auth entry with the wallet's passkey.
+ * Build the function that signs a Soroban auth entry for the wallet: with its
+ * passkey, or, for a wallet that came back with its 12 words and has none here,
+ * with their key (./phraseSigner.ts, which says when that is).
  *
  * Returns null when the user dismisses the prompt — a cancellation is not an
  * error, and callers distinguish the two so a dismissed prompt does not read
@@ -76,6 +79,9 @@ export function canSignAsWallet(): boolean {
  */
 export function buildSignAuthEntry(): (payload: Uint8Array) => Promise<WebAuthnSignature | null> {
   return async (payload: Uint8Array): Promise<WebAuthnSignature | null> => {
+    const words = phraseSigner()
+    if (words) return words(payload)
+
     const keyId = walletLocal.getItem('invisible_wallet_key_id')
     const publicKeyHex = walletLocal.getItem('invisible_wallet_public_key')
     if (!keyId || !publicKeyHex) {

@@ -14,6 +14,8 @@
  */
 import { Account, Address, Contract, TransactionBuilder, rpc as SorobanRpc, scValToNative, xdr } from '@stellar/stellar-sdk'
 
+import { rpcOptions } from './rpcOptions'
+
 /** What a feed prices: an asset on Stellar, by its contract, or one that is not, by its symbol. */
 export type Sep40Asset = { stellar: string } | { symbol: string }
 
@@ -89,7 +91,7 @@ export async function simulateCall(
   args: xdr.ScVal[],
   network: Sep40Network,
 ): Promise<xdr.ScVal | null> {
-  const server = new SorobanRpc.Server(network.rpcUrl)
+  const server = new SorobanRpc.Server(network.rpcUrl, rpcOptions(network.rpcUrl))
   const tx = new TransactionBuilder(new Account(SIMULATION_SOURCE, '0'), { fee: '100', networkPassphrase: network.networkPassphrase })
     .addOperation(new Contract(contract).call(fn, ...args))
     .setTimeout(30)

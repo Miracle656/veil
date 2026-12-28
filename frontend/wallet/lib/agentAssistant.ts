@@ -234,7 +234,7 @@ function toolResult(call: Pending, result: BuyResult | undefined): Anthropic.Bet
         network_fee: result.feeXlm === null ? 'paid by Veil' : `${result.feeXlm} XLM, paid by Veil`,
       })
     case 'refused':
-      return answer({ bought: false, refused_by: 'the wallet, on chain', reason: REFUSED_BECAUSE[result.refusal], sent: 'nothing' })
+      return answer({ bought: false, refused_by: "the wallet's own contract, in a dry run", reason: REFUSED_BECAUSE[result.refusal], sent: 'nothing' })
     case 'failed':
       return answer({ bought: false, reason: `The purchase did not go through: ${result.error}` }, true)
   }

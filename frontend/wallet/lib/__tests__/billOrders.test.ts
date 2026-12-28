@@ -12,7 +12,9 @@ import {
   clearBillOrders,
   getBillOrder,
   getBillOrders,
-  isTerminalStatus,
+  forgetBillOrder,
+  isBillOrderAsked,
+  noteBillPaid,
   recheckPendingBillOrders,
   saveBillOrder,
   updateBillOrderStatus,
@@ -127,5 +129,32 @@ describe('bill order persistence & re-query readiness (wallet)', () => {
 
     expect(resolved?.status).toBe('completed')
     expect(resolved?.token).toBe('5555-6666-7777-8888-9999')
+  })
+
+  const airtime = (orderId: string, status: string, more = {}) => saveBillOrder({ orderId, customerRef: 'veil_ref', category: 'airtime', provider: 'MTN', identifier: '08035124471', amount: 100, status, ...more })
+  const asked = async (says: string) => {
+    const ask = jest.fn(async (_ref: string, _id: string) => ({ status: says }) as BillStatus)
+    await recheckPendingBillOrders({ getStatusFn: ask })
+    return ask.mock.calls.map(([, id]) => id)
+  }
+
+  it('asks about a paid order that failed, for two weeks, until the money is back', async () => {
+    airtime('paid', 'failed', { txHash: 'ab'.repeat(32) })
+    airtime('unpaid', 'failed')
+    airtime('long ago', 'failed', { txHash: 'cd'.repeat(32), time: Date.now() - 15 * 86_400_000 })
+    expect(await asked('refund_pending')).toEqual(['paid'])
+    expect(await asked('refunded (failed)')).toEqual(['paid'])
+    expect(getBillOrder('paid')).toMatchObject({ status: 'refunded (failed)', txHash: 'ab'.repeat(32) })
+    expect(await asked('completed')).toEqual([])
+  })
+
+  it('keeps the last word when an answer has none, and what was paid for an order', async () => {
+    airtime('one', 'processing')
+    noteBillPaid('one', 'ab'.repeat(32))
+    await asked('')
+    expect(getBillOrder('one')).toMatchObject({ status: 'processing', txHash: 'ab'.repeat(32) })
+    expect(isBillOrderAsked(getBillOrder('one')!)).toBe(true)
+    forgetBillOrder('one')
+    expect(getBillOrders()).toEqual([])
   })
 })

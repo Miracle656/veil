@@ -74,6 +74,8 @@ beforeEach(() => {
   resetFeePayer()
   localStorage.clear()
   sessionStorage.clear()
+  // Stellar knows none of the accounts these passkeys may have.
+  global.fetch = jest.fn(async () => ({ ok: false, status: 404 })) as unknown as typeof fetch
 })
 
 describe('SPP key-derivation convention', () => {

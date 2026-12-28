@@ -36,6 +36,8 @@ export interface RawHorizonOp {
   type: string
   from?: string
   to?: string
+  /** The address that was paid when it had a number in it (M…). `to` is then its plain account. */
+  to_muxed?: string
   funder?: string
   amount?: string
   starting_balance?: string
@@ -86,7 +88,7 @@ export function mapHorizonOpToEvent(op: RawHorizonOp, accountId: string): Activi
       type: isSent ? 'payment_sent' : 'payment_received',
       amount: op.amount ?? '0',
       asset,
-      counterparty: isSent ? (op.to ?? '') : (op.from ?? ''),
+      counterparty: isSent ? (op.to_muxed ?? op.to ?? '') : (op.from ?? ''),
       timestamp: Math.floor(new Date(op.created_at).getTime() / 1000),
       hash: op.transaction_hash,
       memo: op.transaction?.memo,

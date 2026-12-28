@@ -22,4 +22,12 @@ describe('recentlyPaid', () => {
   it('stops at three', () => {
     expect(recentlyPaid(['a', 'b', 'c', 'd'].map((who) => row('sent', who)))).toEqual(['a', 'b', 'c'])
   })
+
+  // Breaks: the wallet or the account behind an address with a number is paid again without it, and does not know by whom.
+  it('leaves out whom only the indexer named, until Horizon has named them with their number', () => {
+    const C = 'C'.repeat(56), W = 'W'.repeat(69), G = 'G'.repeat(56), M = 'M'.repeat(69)
+    const indexed = (counterparty: string) => ({ ...row('sent', counterparty, counterparty), id: `w-${at}` })
+    expect(recentlyPaid([indexed(C), indexed(G)])).toEqual([])
+    expect(recentlyPaid([row('sent', W, 'a'), row('sent', C, 'b'), row('sent', M, 'c')])).toEqual([W, C, M])
+  })
 })

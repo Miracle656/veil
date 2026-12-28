@@ -8,3 +8,8 @@ export function timeLabel(ms: number, now: number = Date.now()): string {
     ...(!today && { day: 'numeric', month: 'short' }),
   })
 }
+
+/** "16 Dec 2026, 14:02", whatever day it is: for what is looked at later, as a receipt is. */
+export function dateLabel(ms: number): string {
+  return new Date(ms).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+}

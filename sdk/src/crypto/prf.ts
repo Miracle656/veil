@@ -150,7 +150,9 @@ export function browserPrfEvaluator(credentialId: string, rpId?: string): PrfEva
         const first = results.prf?.results?.first;
         if (!first) return null;
 
-        return first instanceof ArrayBuffer ? new Uint8Array(first) : new Uint8Array(first.buffer);
+        return ArrayBuffer.isView(first)
+            ? new Uint8Array(first.buffer, first.byteOffset, first.byteLength)
+            : new Uint8Array(first);
     };
 }
 

@@ -341,7 +341,7 @@ describe('executeStealthSweep', () => {
     mockGetTransaction.mockResolvedValue(FAILED)
 
     await expect(executeStealthSweep(record.id, { metaKeys, force: true, ...fakeClock() })).rejects.toThrow(
-      'failed on chain',
+      'Nothing moved, and only the network fee was taken',
     )
     expect(getPendingStealthSweeps()[0]).toMatchObject({ status: 'failed', attempts: 1 })
 

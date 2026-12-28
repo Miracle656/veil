@@ -90,6 +90,12 @@ describe('open_screen', () => {
     }
   })
 
+  it('says Receive shows the spending address', () => {
+    expect(screenSentence({ screen: 'receive', title: 'Receive' })).toBe(
+      'Show the spending address (G...) and a QR code to be paid. Use the button below to open Receive.',
+    )
+  })
+
   it('refuses a screen that is not on the list, and returns no button', async () => {
     for (const bad of ['settings/danger', '/lock', '__proto__', 'toString', 42, null]) {
       const { llm, seen } = scripted('open_screen', { screen: bad })

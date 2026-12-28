@@ -288,9 +288,20 @@ describe('fetchWithPayment', () => {
     const beforePaying = jest.fn()
     const result = await fetchWithPayment({ ...base, url: 'https://api.example/free', beforePaying, fetchImpl })
     expect(result.paid).toBeNull()
-    expect(result.response.status).toBe(200)
+    expect(result.response?.status).toBe(200)
     expect(beforePaying).not.toHaveBeenCalled()
     expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  // Breaks: a payment that was handed over reads as an address that could not be reached.
+  it('says what may have been paid when no answer comes to the payment', async () => {
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(reply(402, { [HEADER_PAYMENT_REQUIRED]: required() }))
+      .mockRejectedValue(new TypeError('Failed to fetch'))
+    const takes = { simulateTransaction: async () => ({}) } as unknown as typeof server
+    const result = await fetchWithPayment({ ...base, server: takes, url: 'https://api.example/paid', fetchImpl: fetchImpl as unknown as typeof fetch })
+    expect(result).toMatchObject({ response: null, paid: { offer: { amount: '10000' }, settlement: null } })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
   })
 
   it('sends no cookies and refuses to follow a redirect', async () => {

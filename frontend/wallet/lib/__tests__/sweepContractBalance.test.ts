@@ -19,6 +19,7 @@ Object.defineProperty(global, 'crypto', {
 })
 
 import { sweepContractBalance } from '../sweepContractBalance'
+import { NOT_SENT_MESSAGE } from '../txFailed'
 import { TX_WAIT_POLLS } from '../walletInvoke'
 import { Keypair, Account, Networks } from '@stellar/stellar-sdk'
 
@@ -27,6 +28,16 @@ import { Keypair, Account, Networks } from '@stellar/stellar-sdk'
 // the factory — standard pattern for jest.mock with typed SDK modules.
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+// The simulations here name no fee. lib/__tests__/testnetFees.test.ts tries the real one.
+jest.mock('@veil/testnet-fees', () => ({
+  assembleCall: (tx: unknown, sim: unknown) => jest.requireMock('@stellar/stellar-sdk').rpc.assembleTransaction(tx, sim).build(),
+  signCall: (tx: { sign: (key: unknown) => void }, key: unknown) => (tx.sign(key), tx),
+  tooDearMessage: () => null,
+}))
+// No network here: a deadline goes by this machine's clock.
+jest.mock('../networkClock', () => ({ networkClock: () => undefined }))
+// Its entries here are not real ones. lib/__tests__/walletInvoke.test.ts has those.
+jest.mock('../askedFor', () => ({ onlyWhatWasAsked: () => {} }))
 jest.mock('@stellar/stellar-sdk', (): any => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   return {
@@ -112,7 +123,7 @@ function makeMockAuthEntry() {
   return entry
 }
 
-const mockAssembled = { sign: jest.fn() }
+const mockAssembled = { sign: jest.fn(), hash: () => Buffer.alloc(32, 7) }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -313,7 +324,7 @@ describe('sweepContractBalance', () => {
 
     await expect(
       sweepContractBalance(CONTRACT_ADDRESS, FEE_PAYER_KP, mockSignAuthEntry, RPC_URL, NETWORK_PASSPHRASE)
-    ).rejects.toThrow('Simulation failed')
+    ).rejects.toThrow(NOT_SENT_MESSAGE)
 
     expect(mockServer.sendTransaction).not.toHaveBeenCalled()
   })

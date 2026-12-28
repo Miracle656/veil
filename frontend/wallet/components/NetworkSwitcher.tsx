@@ -11,11 +11,14 @@
  * Soroban RPC. Rendering an enabled control that fails on first use would be
  * worse than rendering a disabled one that says why.
  */
+import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 
+import { useMainnetReady } from '@/hooks/useMainnetReady'
+import { isTestnetScreen } from '@/lib/defiPaths'
 import {
+  NETWORK_NOT_KEPT_MESSAGE,
   getNetworkName,
-  mainnetUsesProxy,
   setActiveNetwork,
   type VeilNetworkName,
 } from '@/lib/network'
@@ -29,36 +32,25 @@ export function NetworkSwitcher({ className = '' }: { className?: string }) {
   // The active network comes from localStorage, which the server cannot see.
   // Rendering it before mount would produce different server and client HTML.
   const [mounted, setMounted] = useState(false)
-  const [mainnetReady, setMainnetReady] = useState(!mainnetUsesProxy())
+  const mainnetReady = useMainnetReady()
   const [switching, setSwitching] = useState<VeilNetworkName | null>(null)
+  const [failed, setFailed] = useState(false)
+  const router = useRouter()
+  const pathname = usePathname()
 
-  useEffect(() => {
-    setMounted(true)
-    if (!mainnetUsesProxy()) return
-
-    let cancelled = false
-    fetch('/api/rpc/mainnet', { method: 'GET' })
-      .then((res) => (res.ok ? res.json() : { configured: false }))
-      .then((body: { configured?: boolean }) => {
-        if (!cancelled) setMainnetReady(Boolean(body?.configured))
-      })
-      .catch(() => {
-        if (!cancelled) setMainnetReady(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  useEffect(() => setMounted(true), [])
 
   if (!mounted) {
     // Reserve the same height so the sidebar does not jump on hydration.
     return <div className={`h-10 ${className}`} aria-hidden="true" />
   }
 
-  const active = getNetworkName()
+  // A screen that is on testnet by itself, with the wallet on mainnet: the switch names the screen's.
+  const onItsOwn = getNetworkName() === 'mainnet' && isTestnetScreen(pathname ?? '')
+  const active = onItsOwn ? 'testnet' : getNetworkName()
 
   return (
-    <div className={className}>
+    <div className={`veil-network ${className}`}>
       <div role="radiogroup" aria-label="Stellar network" className="veil-seg veil-seg--wide">
         {OPTIONS.map((option) => {
           const isActive = option.name === active
@@ -77,9 +69,13 @@ export function NetworkSwitcher({ className = '' }: { className?: string }) {
               }
               onClick={() => {
                 if (isActive) return
+                // The wallet is on mainnet already. Only this screen is not.
+                if (onItsOwn) return router.push('/dashboard')
                 setSwitching(option.name)
                 // Reloads the page on success; nothing after this runs.
-                if (!setActiveNetwork(option.name)) setSwitching(null)
+                if (setActiveNetwork(option.name)) return
+                setSwitching(null)
+                setFailed(true)
               }}
             >
               {switching === option.name ? 'Switching…' : option.label}
@@ -87,6 +83,8 @@ export function NetworkSwitcher({ className = '' }: { className?: string }) {
           )
         })}
       </div>
+      {onItsOwn && <p className="veil-hint">This page uses testnet.</p>}
+      {failed && <p role="alert" className="veil-error">{NETWORK_NOT_KEPT_MESSAGE}</p>}
     </div>
   )
 }

@@ -3,12 +3,14 @@ import {
   WALLET_MODE_STORAGE_KEY,
   getWalletMode,
   setWalletMode,
+  showDefi,
   subscribeWalletMode,
 } from '../walletMode'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { DEFI_FEATURES, workingScreen } from '../defiFeatures'
+import { DEFI_ONLY_SCREENS, TESTNET_SCREENS, isDefiOnly, isTestnetScreen } from '../defiPaths'
 
 beforeEach(() => {
   localStorage.clear()
@@ -74,6 +76,48 @@ describe('wallet mode', () => {
     new Function(WALLET_MODE_BOOT_SCRIPT)()
     expect(getWalletMode()).toBe('defi')
   })
+})
+
+// Breaks: somebody who opens /perps by a link sees "Basic", and a menu without the page they are on.
+describe('a DeFi screen opened by a link', () => {
+  afterEach(() => window.history.replaceState(null, '', '/'))
+
+  it.each(['/defi', '/defi/perps', '/perps', '/pools', '/yield', '/agent-limits'])('%s shows the wallet in DeFi from first paint, and keeps no choice', (path) => {
+    window.history.replaceState(null, '', path)
+    new Function(WALLET_MODE_BOOT_SCRIPT)()
+    expect(getWalletMode()).toBe('defi')
+    expect(localStorage.getItem(WALLET_MODE_STORAGE_KEY)).toBeNull()
+  })
+
+  // Bringing USDC in is under Receive in Basic's own menu.
+  it.each(['/', '/dashboard', '/receive/other-chain', '/perpsx'])('%s leaves it as it was', (path) => {
+    window.history.replaceState(null, '', path)
+    new Function(WALLET_MODE_BOOT_SCRIPT)()
+    expect(getWalletMode()).toBe('basic')
+    expect(isDefiOnly(path)).toBe(false)
+  })
+
+  it('does the same when it is reached without loading the page, and tells the switch', () => {
+    const onChange = jest.fn()
+    const unsubscribe = subscribeWalletMode(onChange)
+    showDefi()
+    showDefi()
+    unsubscribe()
+    expect(getWalletMode()).toBe('defi')
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem(WALLET_MODE_STORAGE_KEY)).toBeNull()
+  })
+})
+
+// Breaks: a DeFi screen added later opens in Basic, or names the wrong network.
+it('has every DeFi screen in its lists of paths', () => {
+  const screens = DEFI_FEATURES.flatMap(({ works }) => works ?? [])
+  expect(DEFI_ONLY_SCREENS).toEqual(['/defi', ...screens.map(({ href }) => href).filter((href) => !href.startsWith('/receive/'))])
+  expect(TESTNET_SCREENS).toEqual(screens.filter(({ v2Test }) => v2Test).map(({ href }) => href))
+})
+
+it('knows the screens that are on testnet whatever network the wallet is on', () => {
+  expect(['/agent-limits', '/agent-limits/x', '/perps', '/defi/agent-limits', '/dashboard'].map(isTestnetScreen)).toEqual([true, true, false, false, false])
 })
 
 describe('DeFi screens', () => {

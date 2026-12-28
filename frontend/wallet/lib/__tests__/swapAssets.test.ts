@@ -15,11 +15,11 @@ import {
   noRouteMessage,
   pathPaysOut,
   quoteMismatch,
-  swapAssetLabel,
   swapDestinations,
   swapRouteInput,
   NATIVE,
 } from '../swapAssets'
+import { shortIssuer } from '../lpPositions'
 
 const USDT0_ISSUER = 'GATISXX6BZ6NC7IKQBY37CJD4SOZL3CYZJWXEDG6JVIY4WBS6KXJHN6Q'
 const IMPOSTORS = [
@@ -52,7 +52,7 @@ describe('the picker offers USDT0 only as the registered asset', () => {
 
   it.each(IMPOSTORS)('refuses a held USDT0 issued by %s, naming the issuer', (issuer) => {
     const check = checkSwapAsset({ code: 'USDT0', issuer }, 'mainnet')
-    expect(check).toEqual({ ok: false, reason: expect.stringContaining(`Unregistered issuer ${issuer}`) })
+    expect(check).toEqual({ ok: false, reason: expect.stringContaining(`made by ${shortIssuer(issuer)}`) })
   })
 
   it('refuses a case-variant code and an "XLM" that has an issuer', () => {
@@ -63,7 +63,6 @@ describe('the picker offers USDT0 only as the registered asset', () => {
   it('still lets a held, unregistered code be paid out of — labelled unverified', () => {
     const foo = { code: 'FOO', issuer: IMPOSTORS[0]! }
     expect(checkSwapAsset(foo, 'mainnet')).toMatchObject({ ok: true, registered: null })
-    expect(swapAssetLabel(foo, 'mainnet')).toBe('FOO · unverified (GC35…BANK)')
   })
 })
 
@@ -94,7 +93,7 @@ describe('routing input', () => {
     expect(swapRouteInput(NATIVE, USDT0, 'testnet', Networks.TESTNET).ok).toBe(false)
     expect(swapRouteInput(USDT0, USDT0, 'mainnet', PUBLIC)).toEqual({
       ok: false,
-      reason: 'Pay and receive are the same asset.',
+      reason: 'You pay and get the same coin. Choose another one for one of the two.',
     })
   })
 })
@@ -129,16 +128,8 @@ describe('a quote is only accepted for the pair that was asked for', () => {
   })
 })
 
-describe('the route display names the issuer', () => {
-  it('labels USDT0 with Tether and its issuer', () => {
-    expect(swapAssetLabel(USDT0, 'mainnet')).toBe('USDT0 · Tether (GATI…HN6Q)')
-  })
-
-  it('says a pair is unroutable, naming both sides, instead of substituting one', () => {
-    expect(noRouteMessage(NATIVE, USDT0, 'mainnet')).toBe(
-      'No route from XLM to USDT0 · Tether (GATI…HN6Q). Try a different amount or asset — Veil will not substitute another asset.',
-    )
-  })
+it('says what nobody offers, and for how much', () => {
+  expect(noRouteMessage(NATIVE, USDT0, '1,250')).toBe('Nobody offers USDT0 for 1,250 XLM just now. Try another amount or another coin.')
 })
 
 describe('getSoroswapQuote', () => {

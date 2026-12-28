@@ -147,7 +147,7 @@ export async function readPrices(market: PerpsMarketInfo, intervalMs: number): P
   const { chart } = market
   if (chart.source === 'reflector') return (await readReflector()).points(chart.asset, intervalMs).slice(-MAX_CANDLES)
   const response = await fetch(candlesUrl(intervalMs))
-  if (!response.ok) throw new Error(`Prices from ${chart.venue} could not be read (${response.status}).`)
+  if (!response.ok) throw new Error(`Prices from ${chart.venue} could not be read just now.`)
   return parseCandles(await response.json())
 }
 

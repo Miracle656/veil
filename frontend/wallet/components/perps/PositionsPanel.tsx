@@ -82,7 +82,7 @@ export function PositionsPanel({
   ]
 
   return (
-    <section aria-label="Positions and trades" data-area={area}>
+    <section aria-label="Positions and trades" data-area={area} data-tour="perps-positions">
       <div role="tablist" aria-label="Positions and trades" className="veil-tabs">
         {tabs.map((t) => (
           <button

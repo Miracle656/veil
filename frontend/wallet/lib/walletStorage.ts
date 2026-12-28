@@ -1,4 +1,6 @@
 import { forgetBlendDeposits } from './blendDeposits'
+import { forgetDeposits } from './depositsKept'
+import { forgetDepositsPaid } from './depositsPaid'
 import { forgetHome } from './homeSnapshot'
 import { WALLET_KEYS, getNetworkName, namespaceKey, namespacedStorageAdapter } from './network'
 import { forgetAllUnfinished } from './unfinishedTransfers'
@@ -83,18 +85,49 @@ export const walletLocal = namespacedStorageAdapter
 export const walletSession = createNamespacedStorage('session')
 
 /**
+ * How the active network's spending key was made, kept next to the key in the
+ * same store and gone with it (lib/feePayer.ts). It has the key's own slot as
+ * its name, so each network has its own.
+ */
+export const spendingKeyKindSlot = () => `${namespaceKey('veil_signer_secret')}_mode`
+
+/** What lib/unconfirmed.ts keeps on this network. Its keys are named here again, so that this file stays without the Stellar SDK. */
+function forgetSent(): void {
+  try {
+    const ours = new RegExp(`^veil_(swap|airtime)_sent:${getNetworkName()}:`)
+    for (const key of Object.keys(localStorage)) if (ours.test(key)) localStorage.removeItem(key)
+  } catch {
+    // Blocked storage kept nothing.
+  }
+}
+
+/** The orders in naira that this browser made (lib/nairaOrders.ts). They are made on mainnet only. */
+export const NAIRA_ORDERS_KEY = 'veil_naira_orders'
+/** The airtime that it bought (lib/billOrders.ts). On mainnet only too. */
+export const BILL_ORDERS_KEY = 'veil_bill_orders'
+/** The purchase that Buy with naira shows (lib/ngn.ts). Its coins go to the account that made it. */
+export const BUY_ORDER_KEY = 'veil_ngn_active_order'
+
+/**
  * Remove the ACTIVE network's wallet identifiers only — the primitive behind
  * "Reset wallet". Because each key is namespaced, resetting one network cannot
- * touch the other's state. The numbers Home remembered for it go too.
+ * touch the other's state. The numbers Home remembered for it go too, and the
+ * names on its deposit addresses.
  */
 export function clearActiveNetworkWallet(): void {
   forgetHome()
   forgetBlendDeposits()
+  forgetDeposits()
+  forgetDepositsPaid()
   forgetAllUnfinished()
+  forgetSent()
+  if (getNetworkName() === 'mainnet') for (const key of [NAIRA_ORDERS_KEY, BILL_ORDERS_KEY, BUY_ORDER_KEY]) walletLocal.removeItem(key)
   for (const key of WALLET_KEYS) {
     walletLocal.removeItem(key)
     walletSession.removeItem(key)
   }
+  walletLocal.removeItem(spendingKeyKindSlot())
+  walletSession.removeItem(spendingKeyKindSlot())
 }
 
 /**
@@ -110,8 +143,54 @@ export function clearActiveNetworkWallet(): void {
 const PASSKEY_IDENTITY_KEYS = [
   'invisible_wallet_key_id',
   'invisible_wallet_public_key',
+  'invisible_wallet_user_id',
   'invisible_wallet_portable_signer',
 ] as const
+
+/**
+ * What stands in the passkey id's place for a wallet recovered from its paper
+ * phrase (PHRASE_KEY_ID in lib/feePayer.ts). It is no passkey, so it opens
+ * nothing on the other network: the words are saved on one wallet, and that
+ * wallet is on one network. Taken across, it made a new address there that no
+ * words were ever saved on, and Home then asked for them.
+ */
+const NO_PASSKEY_ID = 'recovery'
+
+/**
+ * Whether the active network has a wallet to unlock in this browser: its own,
+ * or one the other network's passkey opens. Changes nothing.
+ */
+export function hasWalletHere(): boolean {
+  if (walletLocal.getItem('invisible_wallet_key_id') !== null || walletLocal.getItem('invisible_wallet_address') !== null) return true
+  const keyId = onTheOther('invisible_wallet_key_id')
+  return keyId !== null && keyId !== NO_PASSKEY_ID
+}
+
+/** The other network's own slot for a key, read as it is. */
+const onTheOther = (key: string) =>
+  safeStorage('local')?.getItem(namespaceKey(key, getNetworkName() === 'mainnet' ? 'testnet' : 'mainnet')) ?? null
+
+/** Whether the other network has a wallet of its own in this browser. */
+export function hasWalletOnOther(): boolean {
+  return onTheOther('invisible_wallet_key_id') !== null || onTheOther('invisible_wallet_address') !== null
+}
+
+/** Whether the other network's wallet in this browser opens with the passkey of this one. */
+export function otherOnThisPasskey(): boolean {
+  const keyId = walletLocal.getItem('invisible_wallet_key_id')
+  return keyId !== null && keyId !== NO_PASSKEY_ID && keyId === onTheOther('invisible_wallet_key_id')
+}
+
+/**
+ * Whether opening this network's wallet makes it: there is none of its own
+ * yet, and the passkey is the other network's, brought across or still to be.
+ */
+export function openingMakesWallet(): boolean {
+  if (walletLocal.getItem('invisible_wallet_address') !== null) return false
+  const keyId = walletLocal.getItem('invisible_wallet_key_id')
+  const other = onTheOther('invisible_wallet_key_id')
+  return other !== null && other !== NO_PASSKEY_ID && (keyId === null || keyId === other)
+}
 
 /**
  * Bring the passkey across from the other network's slot when this one has
@@ -126,7 +205,7 @@ export function adoptPasskeyFromOtherNetwork(): boolean {
   try {
     if (local.getItem(namespaceKey('invisible_wallet_key_id', active)) !== null) return false
     const otherKeyId = local.getItem(namespaceKey('invisible_wallet_key_id', other))
-    if (otherKeyId === null) return false
+    if (otherKeyId === null || otherKeyId === NO_PASSKEY_ID) return false
     for (const key of PASSKEY_IDENTITY_KEYS) {
       const value = local.getItem(namespaceKey(key, other))
       if (value !== null && local.getItem(namespaceKey(key, active)) === null) {

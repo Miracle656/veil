@@ -1,9 +1,10 @@
 /**
- * The places the yield screen (/yield) compares, in one group: Blend's test
- * USDC, "USDC (Blend test)", in Blend's two testnet lending pools and in
- * DeFindex's official USDC vault, sorted by estimated yearly rate, highest
- * first. Spectra is shown greyed: it is on mainnet only. Testnet only: read
- * them when the active network is testnet.
+ * The places the yield screen (/yield) shows, in one group, sorted by
+ * estimated yearly rate, highest first, as lib/yield/places.ts lists them for
+ * the network. On testnet: Blend's test USDC, "USDC (Blend test)", in Blend's
+ * two testnet lending pools and in DeFindex's official USDC vault, with
+ * Spectra greyed. On mainnet: Circle's USDC in Blend's Fixed v2.1 pool, and in
+ * Fixed V2 for those who have money there.
  *
  * A pool's rate is blend-sdk's estimated supply APY for the reserve: Blend's
  * published formula for what suppliers earn now, after the pool's safety fund
@@ -20,6 +21,7 @@ import type { Pool, Reserve } from '@blend-capital/blend-sdk'
 
 import { loadPool } from '../blend'
 import { formatApy } from '../blendReserves'
+import type { VeilNetworkName } from '../network'
 import {
   readManagedFunds,
   readStrategyTarget,
@@ -31,9 +33,11 @@ import {
   type StrategyTarget,
   type VaultFees,
 } from '../defindex'
-import { getNetwork } from '../network'
+import { getNetwork, getNetworkName } from '../network'
+import { freeInPool, takeOutPlan, type TakeOutPlan } from './free'
+import { largeLenderShare } from './lender'
+import { placesOn } from './places'
 import {
-  BLEND_LENDING_POOLS_TESTNET,
   BLEND_TEST_USDC,
   DEFINDEX_USDC_VAULT_TESTNET,
   SPECTRA_ROUTER_MAINNET,
@@ -50,7 +54,8 @@ export interface VenueFigures {
   /** All of the asset the venue holds. */
   size: bigint
   /**
-   * What can be taken out now. A pool: what it has not lent out. The vault:
+   * What can be taken out now. A pool: what it has not lent out, and on
+   * mainnet exactly what its contract would pay (lib/yield/free.ts). The vault:
    * what sits idle in it, and what its strategies can take back from their
    * pools now (vaultPayable).
    */
@@ -63,6 +68,8 @@ export interface VenueFigures {
    * vault, what their shares are worth. Null when no holder was given.
    */
   held: bigint | null
+  /** On mainnet, the share of Fixed v2.1 its largest lender holds, when it could be read (lib/yield/lender.ts). */
+  topLender?: number | null
 }
 
 /** One strategy of the vault: its part, where it lends, what that earns, and what its pool could pay out now. */
@@ -90,7 +97,7 @@ export interface YieldVenue {
   kind: VenueKind
   /** The pool's or the vault's contract. */
   id: string
-  /** The asset put in and taken out: Blend's test USDC, by contract. */
+  /** The asset put in and taken out, by contract: Circle's USDC on mainnet, Blend's test USDC on testnet. */
   asset: string
   name: string
   /** Null when it could not be read: shown as unread, never as 0. */
@@ -101,6 +108,8 @@ export interface YieldVenue {
   status: number | null
   /** For the vault, what its figures are made from; null for a pool, or unread. */
   vault: VaultDetails | null
+  /** True for a place money may only be taken out of or moved from: Fixed V2 on mainnet. */
+  takeOutOnly?: boolean
 }
 
 /** A venue shown greyed, with why it holds no test USDC. */
@@ -122,8 +131,15 @@ export const RATE_NOTE =
   "Rates are estimates from Blend's published formula for what suppliers earn now. They leave out BLND rewards. " +
   "The vault's rate is what its strategy's pool pays, weighted by the share of its money there, less the vault's fee."
 
+/** The same for a network: mainnet has no vault. */
+export const rateNote = (network: VeilNetworkName = getNetworkName()): string =>
+  network === 'mainnet'
+    ? "The rate is an estimate from Blend's published formula, on what the pool has supplied and lent out when it was read. " +
+      'It is not a promise: it changes with every deposit, loan and repayment. It leaves out BLND rewards.'
+    : RATE_NOTE
+
 export interface YieldGroup {
-  /** "USDC (Blend test)". */
+  /** "USDC (Blend test)" on testnet, "USDC" on mainnet. */
   label: string
   /** The asset's contract. */
   asset: string
@@ -157,7 +173,7 @@ export function poolLoader(): PoolLoader {
 const unreadVenue = (kind: VenueKind, id: string, name: string, unread: string): YieldVenue => ({
   kind,
   id,
-  asset: BLEND_TEST_USDC.contract,
+  asset: placesOn().asset.contract,
   name,
   figures: null,
   unread,
@@ -165,16 +181,17 @@ const unreadVenue = (kind: VenueKind, id: string, name: string, unread: string):
   vault: null,
 })
 
-/** A pool's figures for Blend's test USDC, and the holder's supply in it. */
+/** A pool's figures for the network's USDC, and the holder's supply in it. */
 export async function readPoolVenue(
   listed: BlendLendingPool,
   holder: string | null,
   load: PoolLoader = poolLoader(),
 ): Promise<YieldVenue> {
+  const { asset } = placesOn()
   const pool = await load(listed.id)
   if (!pool) return unreadVenue('pool', listed.id, listed.name, `Blend's ${listed.name} pool did not answer.`)
-  const reserve: Reserve | undefined = pool.reserves.get(BLEND_TEST_USDC.contract)
-  if (!reserve) return unreadVenue('pool', listed.id, listed.name, `${listed.name} does not lend ${BLEND_TEST_USDC.label}.`)
+  const reserve: Reserve | undefined = pool.reserves.get(asset.contract)
+  if (!reserve) return unreadVenue('pool', listed.id, listed.name, `${listed.name} does not lend ${asset.label}.`)
   let held: bigint | null = null
   if (holder) {
     try {
@@ -187,17 +204,22 @@ export async function readPoolVenue(
   const size = reserve.totalSupply()
   const borrowed = reserve.totalLiabilities()
   const status = pool.metadata.status
+  const mainnet = getNetworkName() === 'mainnet'
+  const [free, topLender] = mainnet
+    ? await Promise.all([freeInPool(listed.id, asset.contract, reserve), largeLenderShare(pool, listed.id, reserve)])
+    : [size > borrowed ? size - borrowed : 0n, null]
   return {
     kind: 'pool',
     id: listed.id,
-    asset: BLEND_TEST_USDC.contract,
+    asset: asset.contract,
     name: listed.name,
     figures: {
       rate: reserve.estSupplyApy,
       size,
-      free: size > borrowed ? size - borrowed : 0n,
+      free,
       lentOut: reserve.getUtilizationFloat(),
       held,
+      ...(mainnet && { topLender }),
     },
     unread: null,
     status: typeof status === 'number' && Number.isInteger(status) ? status : null,
@@ -333,20 +355,37 @@ export function sortVenues(venues: readonly YieldVenue[]): YieldVenue[] {
  * account, which lends. Null reads the venues without anyone's money in them.
  */
 export async function readYieldGroup(holder: string | null, net: DefindexNetwork = getNetwork()): Promise<YieldGroup> {
+  const network = getNetworkName()
+  const { asset, places } = placesOn(network)
   const load = poolLoader()
-  const venues = await Promise.all([
-    ...BLEND_LENDING_POOLS_TESTNET.map((listed) => readPoolVenue(listed, holder, load)),
-    readVaultVenue(holder, load, net),
-  ])
+  const venues = await Promise.all(
+    places.map(async ({ kind, id, name, factory, takeOutOnly }): Promise<YieldVenue> => {
+      if (kind === 'vault') return readVaultVenue(holder, load, net)
+      const venue = await readPoolVenue({ id, name, factory: factory ?? '' }, holder, load)
+      return takeOutOnly ? { ...venue, takeOutOnly } : venue
+    }),
+  )
   return {
-    label: BLEND_TEST_USDC.label,
-    asset: BLEND_TEST_USDC.contract,
-    decimals: BLEND_TEST_USDC.decimals,
-    venues: sortVenues(venues),
-    greyed: [SPECTRA_GREYED],
+    label: asset.label,
+    asset: asset.contract,
+    decimals: asset.decimals,
+    venues: sortVenues(venues.filter((venue) => isShown(venue, holder))),
+    greyed: network === 'mainnet' ? [] : [SPECTRA_GREYED],
     readAt: Date.now(),
   }
 }
+
+/**
+ * A place only to take money out of is shown to those who have some there, and
+ * when it could not be read, since what they have there is then not known.
+ */
+function isShown(venue: YieldVenue, holder: string | null): boolean {
+  if (!venue.takeOutOnly) return true
+  return holder !== null && (venue.figures === null || (venue.figures.held ?? 0n) > 0n)
+}
+
+/** What of the holder's money in a place can come out now, from its last read: all of it, or what there is. */
+export const takeOutNow = (venue: YieldVenue): TakeOutPlan => takeOutPlan(venue.figures?.held ?? 0n, venue.figures?.free ?? 0n)
 
 /** A higher rate elsewhere, as facts: where the money is, the read venue paying most, and the gap. */
 export interface BetterRate {

@@ -8,7 +8,7 @@
  * Settling a real payment is shown on testnet through /agent-limits
  * (docs/X402_FACILITATOR.md).
  */
-import { Account, Address, Asset, Keypair, Networks, SorobanDataBuilder, StrKey, nativeToScVal, xdr, type rpc } from '@stellar/stellar-sdk'
+import { Account, Address, Asset, FeeBumpTransaction, Keypair, Networks, SorobanDataBuilder, StrKey, nativeToScVal, xdr, type rpc } from '@stellar/stellar-sdk'
 
 import { V2_TESTNET } from '../v2/config'
 import { MAX_FEE_STROOPS } from '../v2/feePayer'
@@ -279,6 +279,7 @@ function network(opts: { wasm?: string; events?: xdr.DiagnosticEvent[]; refused?
     getLatestLedger: jest.fn(async () => ({ id: 'latest', sequence: LATEST, protocolVersion: 23 })),
     getLedgerEntries: jest.fn(async () => ({ latestLedger: LATEST, entries: [{ val: walletInstance(opts.wasm ?? V2_TESTNET.accountWasmHash) }] })),
     getAccount: jest.fn(async (id: string) => new Account(id, '100')),
+    getAccountEntry: jest.fn(async () => ({ balance: () => 100_000_000_000n })),
     simulateTransaction: jest.fn(async () =>
       opts.refused !== undefined
         ? { _parsed: true, id: '1', latestLedger: LATEST, events: [errorEvent(opts.refused)], error: 'HostError: Error(Auth, InvalidAction)' }
@@ -295,9 +296,9 @@ function network(opts: { wasm?: string; events?: xdr.DiagnosticEvent[]; refused?
           },
     ),
     sendTransaction: jest.fn(async () => ({ status: 'PENDING', hash: 'ab'.repeat(32) })),
-    pollTransaction: jest.fn(async () => ({ status: 'SUCCESS', resultXdr: { feeCharged: () => ({ toString: () => '185000' }) } })),
+    pollTransaction: jest.fn(async () => ({ status: 'SUCCESS', resultXdr: { feeCharged: () => ({ toString: (): string => '185000' }) } })),
   }
-  return { fake, ctx: { key: facilitator, server: fake as unknown as rpc.Server } }
+  return { fake, ctx: { key: facilitator, server: fake as unknown as rpc.Server, caller: 'here' } }
 }
 
 describe('verifyPayment', () => {
@@ -325,7 +326,7 @@ describe('verifyPayment', () => {
   it("refuses when the token's events are not the payment, and a fee above what Veil pays", async () => {
     const { ctx: wrongEvents } = network({ events: [limitEvent] })
     expect(await verifyPayment(request(await payment()), wrongEvents)).toMatchObject({ invalidReason: REASONS.noTransferEvents })
-    const { ctx: dear } = network({ resourceFee: MAX_FEE_STROOPS.send })
+    const { ctx: dear } = network({ resourceFee: MAX_FEE_STROOPS })
     expect(await verifyPayment(request(await payment()), dear)).toMatchObject({ invalidReason: REASONS.feeTooHigh })
   })
 })
@@ -345,6 +346,43 @@ describe('settlePayment', () => {
     const original = xdr.TransactionEnvelope.fromXDR(tx, 'base64').v1().tx().operations()[0]
     expect(hostOf(op).hostFunction().toXDR('base64')).toBe(hostOf(original).hostFunction().toXDR('base64'))
     expect(hostOf(op).auth().map((a) => a.toXDR('base64'))).toEqual(hostOf(original).auth().map((a) => a.toXDR('base64')))
+  })
+
+  // Breaks: at ten times the rent of 22 December 2026 an agent's first purchase is refused or cannot be written.
+  it('settles a payment whose fee does not fit in one transaction, in a fee bump of its own', async () => {
+    const { fake, ctx: c } = network({ resourceFee: 9_800_000_000 })
+    expect((await settlePayment(request(await payment()), c)).response.success).toBe(true)
+    const [sent] = fake.sendTransaction.mock.calls[0] as unknown as [FeeBumpTransaction]
+    expect(sent).toBeInstanceOf(FeeBumpTransaction)
+    expect(sent.feeSource).toBe(facilitator.publicKey())
+    expect(sent.innerTransaction.source).toBe(facilitator.publicKey())
+  })
+
+  // Breaks: one caller spends the whole day's budget, and nobody else is paid for.
+  it("stops at one caller's share of the day's budget, and still pays for others", async () => {
+    const { fake, ctx: c } = network({ resourceFee: 17_200_000_000 })
+    // What was offered is what was charged, so nothing is given back.
+    fake.pollTransaction.mockResolvedValue({ status: 'SUCCESS', resultXdr: { feeCharged: () => ({ toString: () => '19020000200' }) } })
+    const tx = request(await payment())
+    const from = async (caller: string) => (await settlePayment(tx, { ...c, caller })).response
+    // 25,000 XLM: thirteen at 1,902.
+    for (let i = 0; i < 13; i++) expect((await from('greedy')).success).toBe(true)
+    expect(await from('greedy')).toMatchObject({ success: false, errorReason: 'facilitator_budget_spent' })
+    expect((await from('somebody else')).success).toBe(true)
+  })
+
+  // Breaks: /pay-per-use, paid from ordinary accounts, fails; or anybody's payment is paid for.
+  it("settles an ordinary account's payment for Veil's own demo, and for no other seller", async () => {
+    const payer = Keypair.random()
+    const paid = network({ events: [event(XLM, [sym('transfer'), at(payer.publicKey()), at(shop)], units(PRICE_UNITS))] })
+    const tx = request(await payment({ payer }))
+    expect((await settlePayment(tx, paid.ctx)).response).toMatchObject({ success: false, errorReason: REASONS.payerNotSupported })
+    expect((await settlePayment(tx, { ...paid.ctx, anyAccount: true })).response).toMatchObject({ success: true, payer: payer.publicKey() })
+    // Not from itself, and not from a contract that is no Veil wallet.
+    const own = request(await payment({ payer: facilitator }))
+    expect((await settlePayment(own, { ...paid.ctx, anyAccount: true })).response.errorReason).toBe(REASONS.facilitatorIsPayer)
+    const stranger = network({ wasm: 'ff'.repeat(32) })
+    expect((await settlePayment(request(await payment()), { ...stranger.ctx, anyAccount: true })).response.errorReason).toBe(REASONS.payerNotSupported)
   })
 
   it('sends nothing for a payment that does not verify', async () => {

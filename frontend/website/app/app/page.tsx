@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { banner, socialMetadata } from '@/lib/metadata'
 import { Download } from 'lucide-react'
-import { HomePhone, Shout, SiteShell } from '@/components/home/ProductPage'
+import { DefiSection, HomePhone, Shout, SiteShell } from '@/components/home/ProductPage'
 
 /**
  * The install page behind every "Download for Android" and the QR on the
@@ -104,8 +104,7 @@ export default async function AppPage() {
         <div className="vh-wrap vh-hero__in vh-enter">
           <Shout lines={['Veil for Android']} />
           <p className="vh-lead">
-            The whole wallet on your phone. Open it the way you unlock your phone, with your face, fingerprint or PIN, spend in naira, and keep earning on
-            the balance you have not spent yet.
+            The whole wallet on your phone. Open it the way you unlock your phone, with your face, fingerprint or PIN, and spend in naira.
           </p>
           <div className="vh-btns">
             <a href={LATEST_APK} className="vh-btn">
@@ -144,13 +143,15 @@ export default async function AppPage() {
           </div>
           <div className="vh-panel vh-gold">
             <h2>What you get</h2>
-            <p>Your balance, airtime, bills and bank cash-out, on one screen.</p>
+            <p>Your whole balance on one silver card. Airtime and cash-out to a Nigerian bank are under Services.</p>
             <div className="vh-panel__phone">
               <HomePhone />
             </div>
           </div>
         </div>
       </section>
+
+      <DefiSection />
     </SiteShell>
   )
 }

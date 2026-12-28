@@ -64,11 +64,12 @@ describe('signMessage()', () => {
         const hash = await computeDomainHash(message);
         const { sig, credentialId } = await generateSignedWebAuthnSig(hash);
 
-        const signed = await signMessage(message, jest.fn().mockResolvedValue(sig), credentialId);
+        const signed = await signMessage(message, jest.fn().mockResolvedValue(sig));
 
         expect(signed.version).toBe(1);
         expect(signed.domain).toBe('VEIL_SIGNED_MESSAGE_V1');
-        expect(signed.credentialId).toBe(credentialId);
+        // The public key says which passkey signed it. Its id stays in the wallet.
+        expect(JSON.stringify(signed)).not.toContain(credentialId);
         expect(signed.messageHash).toHaveLength(64);
 
         expect(await verifyMessage(message, signed)).toBe(true);
@@ -78,7 +79,7 @@ describe('signMessage()', () => {
         const message = new TextEncoder().encode('hello veil');
         const hash = await computeDomainHash(message);
         const { sig, credentialId } = await generateSignedWebAuthnSig(hash);
-        const signed = await signMessage(message, jest.fn().mockResolvedValue(sig), credentialId);
+        const signed = await signMessage(message, jest.fn().mockResolvedValue(sig));
 
         expect(await verifyMessage(new TextEncoder().encode('hello veil tampered'), signed)).toBe(false);
     });
@@ -87,7 +88,7 @@ describe('signMessage()', () => {
         const message = new TextEncoder().encode('hello veil');
         const hash = await computeDomainHash(message);
         const { sig, credentialId } = await generateSignedWebAuthnSig(hash);
-        const signed = await signMessage(message, jest.fn().mockResolvedValue(sig), credentialId);
+        const signed = await signMessage(message, jest.fn().mockResolvedValue(sig));
 
         const sigHex = signed.signature;
         const mutated = sigHex.slice(0, -2) + (sigHex.slice(-2) === 'ff' ? '00' : 'ff');
@@ -96,18 +97,25 @@ describe('signMessage()', () => {
         expect(await verifyMessage(message, tampered)).toBe(false);
     });
 
-    it('credentialId check — expectedCredentialId mismatch returns false', async () => {
+    it('is bound to one passkey by its public key', async () => {
         const message = new TextEncoder().encode('hello veil');
-        const hash = await computeDomainHash(message);
-        const { sig, credentialId } = await generateSignedWebAuthnSig(hash);
-        const signed = await signMessage(message, jest.fn().mockResolvedValue(sig), credentialId);
+        const { sig, credentialId } = await generateSignedWebAuthnSig(await computeDomainHash(message));
+        const signed = await signMessage(message, jest.fn().mockResolvedValue(sig));
 
-        // Without expectedCredentialId: passes (field is informational)
         expect(await verifyMessage(message, signed)).toBe(true);
-        // Wrong expectedCredentialId: fails
-        expect(await verifyMessage(message, signed, 'wrong-credential-id')).toBe(false);
-        // Correct expectedCredentialId: passes
-        expect(await verifyMessage(message, signed, credentialId)).toBe(true);
+        expect(await verifyMessage(message, signed, undefined, 'deadbeef')).toBe(false);
+        expect(await verifyMessage(message, signed, undefined, signed.publicKey)).toBe(true);
+        // It carries no id, so asking for one is not met.
+        expect(await verifyMessage(message, signed, credentialId)).toBe(false);
+    });
+
+    it('still verifies a message of an older build, which carries the id', async () => {
+        const message = new TextEncoder().encode('hello veil');
+        const { sig, credentialId } = await generateSignedWebAuthnSig(await computeDomainHash(message));
+        const older: SignedMessage = { ...(await signMessage(message, jest.fn().mockResolvedValue(sig))), credentialId };
+
+        expect(await verifyMessage(message, older, credentialId)).toBe(true);
+        expect(await verifyMessage(message, older, 'wrong-credential-id')).toBe(false);
     });
 
     it('domain separation — signing "hello" and "VEIL_SIGNED_MESSAGE_V1\\nhello" produce different hashes', async () => {
@@ -127,7 +135,7 @@ describe('signMessage()', () => {
     it('signAuthEntry returns null → throws', async () => {
         const message = new TextEncoder().encode('hi');
         await expect(
-            signMessage(message, jest.fn().mockResolvedValue(null), 'cred-id')
+            signMessage(message, jest.fn().mockResolvedValue(null))
         ).rejects.toThrow('signAuthEntry returned null');
     });
 
@@ -143,7 +151,7 @@ describe('signMessage()', () => {
         );
         const tamperedSig = { ...sig, clientDataJSON: tamperedCDJ };
 
-        const signed = await signMessage(message, jest.fn().mockResolvedValue(tamperedSig), credentialId);
+        const signed = await signMessage(message, jest.fn().mockResolvedValue(tamperedSig));
         expect(await verifyMessage(message, signed)).toBe(false);
     });
 });

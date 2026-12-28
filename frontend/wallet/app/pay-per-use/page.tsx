@@ -12,8 +12,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { Card, PageHeader, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
+import { TxLink } from '@/components/ui/Job'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { unitsToUsdc } from '@/lib/assistantAllowance'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
+import { EmptyTestWallet } from '@/components/defi/EmptyTestWallet'
+import { TryTestnet } from '@/components/defi/TryTestnet'
+import { useTestMoney } from '@/hooks/useTestMoney'
+import { peekFeePayerAddress } from '@/lib/feePayer'
 import { getNetwork } from '@/lib/network'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import {
@@ -38,6 +44,7 @@ import {
   type PayCurrency,
   type PriceCheck,
 } from '@/lib/payPerUse'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { describeAnswer } from '@/lib/payPerUseAnswer'
 
@@ -57,9 +64,12 @@ const message = (e: unknown) =>
       : String(e)
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-type Notice = { text: string; ok: boolean } | null
+type Notice = { text: string; ok: boolean; hash?: string } | null
 
-export default function PayPerUsePage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(PayPerUsePage, <PageHeader title="Pay per use" />)
+
+function PayPerUsePage() {
   const router = useRouter()
   useInactivityLock()
 
@@ -90,6 +100,8 @@ export default function PayPerUsePage() {
   }, [])
 
   useEffect(() => {
+    // Where it is not switched on there is only the way to testnet, which needs no wallet.
+    if (!available) return
     const address = walletSession.getItem('invisible_wallet_address')
     if (!address) { router.replace('/lock'); return }
     setWallet(address)
@@ -99,7 +111,9 @@ export default function PayPerUsePage() {
     const chosen = loadCurrency(walletLocal, network.name)
     setCurrency(chosen)
     void refreshHeld(chosen)
-  }, [router, isTestnet, network.name, refreshHeld])
+  }, [router, available, isTestnet, network.name, refreshHeld])
+
+  const testMoney = useTestMoney(isTestnet && wallet ? peekFeePayerAddress() : null, () => void refreshHeld(currency))
 
   const chooseCurrency = (c: PayCurrency) => {
     setCurrency(c)
@@ -116,7 +130,10 @@ export default function PayPerUsePage() {
     try {
       await work()
     } catch (e) {
-      setNotice({ text: message(e), ok: false })
+      // The draw from the allowance may have gone through, so the same payment is not offered again.
+      const unknown = e instanceof UnconfirmedTransactionError && !e.tooLate
+      if (unknown) setPrice(null)
+      setNotice({ text: message(e), ok: false, hash: unknown ? e.hash : undefined })
     } finally {
       setBusy(null)
     }
@@ -132,18 +149,23 @@ export default function PayPerUsePage() {
   const onPay = () =>
     run('pay', async () => {
       if (!wallet) return
+      setAnswer(null)
       await requirePasskey()
       const result = await payAndFetch(wallet, url.trim(), limit, currency)
       const entry = entryFor(url.trim(), result, Date.now())
       if (entry) setPaid(recordPaid(walletLocal, wallet, entry))
-      const text = await result.response.text()
-      setAnswer(text.slice(0, 4000))
+      // Paid or not is known from here on, whatever happens to the answer.
       setPrice(null)
       void refreshHeld(currency)
+      const text = result.response ? await result.response.text().catch(() => null) : null
+      if (text !== null) setAnswer(text.slice(0, 4000))
       if (!result.paid) {
         setNotice({ text: 'It did not ask for payment this time, so nothing was paid.', ok: true })
       } else if (entry?.confirmed) {
-        setNotice({ text: `Paid ${unitsToUsdc(BigInt(entry.amountUnits))} ${entry.currency ?? 'USDC'}.`, ok: true })
+        setNotice({
+          text: `Paid ${unitsToUsdc(BigInt(entry.amountUnits))} ${entry.currency ?? 'USDC'}.${text === null ? ' Its answer could not be read.' : ''}`,
+          ok: true,
+        })
       } else {
         setNotice({
           text: 'The payment was sent, but the server did not confirm it. Check the list below and your activity before paying again.',
@@ -182,11 +204,24 @@ export default function PayPerUsePage() {
 
   const shown = answer === null ? null : describeAnswer(answer)
 
+  if (!available) {
+    return (
+      <>
+        <PageHeader
+          title="Pay per use"
+          lead="Some web addresses ask for a small payment each time you use them. Veil shows you the price first, and pays it only inside a limit you choose. It runs on testnet only for now."
+        />
+        <TryTestnet />
+      </>
+    )
+  }
+
   return (
     <>
       <PageHeader title="Pay per use" />
 
       <div className="mt-[26px] max-w-[560px] flex flex-col gap-5">
+        <EmptyTestWallet money={testMoney} />
         <Card>
           <p className="text-[15px] font-semibold text-fg mb-2">Pay only for what you use</p>
           <p className="text-[13px] leading-relaxed text-muted">
@@ -195,15 +230,6 @@ export default function PayPerUsePage() {
             in USDC{currencies.length > 1 ? ' or EURC' : ''}. It pays once per request and never more than the price shown.
           </p>
         </Card>
-
-        {!available && (
-          <Card className="border-[rgba(220,38,38,0.35)]">
-            <p className="text-[13px] leading-relaxed text-muted">
-              Paying per use is not switched on for mainnet yet. You can try it with test money by switching the wallet
-              to testnet in Settings.
-            </p>
-          </Card>
-        )}
 
         {isTestnet && (
           <p className="text-[12px] text-up" role="status">
@@ -218,6 +244,7 @@ export default function PayPerUsePage() {
               role={notice.ok ? 'status' : 'alert'}
             >
               {notice.text}
+              {notice.hash && <> <TxLink hash={notice.hash} /></>}
             </p>
           </Card>
         )}
@@ -278,7 +305,7 @@ export default function PayPerUsePage() {
             </span>
           </div>
           {isTestnet && currency === 'USDC' && (
-            <button type="button" className={`${quietButton} mt-4`} disabled={busy !== null} onClick={onTestUsdc}>
+            <button type="button" className={`${quietButton} mt-4`} disabled={busy !== null || testMoney.empty} onClick={onTestUsdc}>
               {busy === 'faucet' ? 'Getting test USDC…' : 'Get 0.05 test USDC'}
             </button>
           )}
@@ -332,7 +359,7 @@ export default function PayPerUsePage() {
           <button
             type="button"
             className={`${quietButton} mt-4`}
-            disabled={busy !== null || !url.trim() || !available}
+            disabled={busy !== null || !url.trim()}
             onClick={onCheck}
           >
             {busy === 'check' ? 'Asking…' : 'Check the price'}

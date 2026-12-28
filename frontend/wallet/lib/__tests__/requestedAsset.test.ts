@@ -12,7 +12,7 @@ Object.assign(globalThis, { TextEncoder, TextDecoder })
  */
 
 import { Asset, Networks } from '@stellar/stellar-sdk'
-import { readPaymentRequest, resolveRequestedAsset } from '../requestedAsset'
+import { forOtherNetwork, readPaymentRequest, resolveRequestedAsset } from '../requestedAsset'
 import { createPaymentRequest } from '../paymentRequest'
 import { getAssetIssuer, USDT0_MAINNET_ISSUER, USDT0_MAINNET_SAC } from '../assets'
 
@@ -152,5 +152,28 @@ describe('round trip: request link → scan → review → submit', () => {
         : null
       expect(mt).toBe(expected)
     }
+  })
+})
+
+describe('a request says which network it is for', () => {
+  const on = (passphrase: string) => pay(`amount=3&network_passphrase=${encodeURIComponent(passphrase)}`)
+
+  it('is filled in on its own network, and when it names none', () => {
+    expect(readPaymentRequest(on(Networks.PUBLIC), 'mainnet')).toMatchObject({ ok: true, prefill: { amount: '3' } })
+    expect(readPaymentRequest(on(Networks.TESTNET), 'testnet')).toMatchObject({ ok: true })
+    expect(readPaymentRequest(pay('amount=3'), 'testnet')).toMatchObject({ ok: true })
+  })
+
+  it('is refused on another, in words that name both', () => {
+    expect(readPaymentRequest(on(Networks.TESTNET), 'mainnet')).toEqual({ ok: false, reason: 'This request is for the test network, and your wallet is on mainnet now.' })
+    expect(readPaymentRequest(on(Networks.PUBLIC), 'testnet')).toEqual({ ok: false, reason: 'This request is for mainnet, and your wallet is on the test network now.' })
+    expect(readPaymentRequest(on('Some Other Network'), 'mainnet')).toEqual({ ok: false, reason: 'This request is for another network, and your wallet is on mainnet now.' })
+  })
+
+  it('and so does a link to Send', () => {
+    for (const named of ['mainnet', 'PUBLIC']) expect(forOtherNetwork(named, 'mainnet')).toBeNull()
+    expect(forOtherNetwork(null, 'testnet')).toBeNull()
+    expect(forOtherNetwork('testnet', 'mainnet')).toContain('for the test network')
+    expect(forOtherNetwork('public', 'testnet')).toContain('for mainnet')
   })
 })

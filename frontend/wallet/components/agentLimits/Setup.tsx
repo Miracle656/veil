@@ -5,7 +5,7 @@
  */
 import { createTestPasskey, walletPasskey, type TestPasskey } from '@/lib/v2/passkey'
 
-import { Act } from './ui'
+import { Act, WentWrong, type Problem } from './ui'
 
 export type Testing = { passkey: TestPasskey['source']; veilPays: boolean }
 
@@ -16,8 +16,10 @@ export function Setup({
   testing,
   wallet,
   busy,
+  problem,
   onBegin,
   onCreate,
+  onAnotherPasskey,
 }: {
   /** Null until this browser has been looked at. */
   hasWalletPasskey: boolean | null
@@ -27,11 +29,15 @@ export function Setup({
   testing: Testing | null
   wallet: string | null
   busy: string | null
+  /** What went wrong with the last button pressed. */
+  problem: Problem | null
   onBegin: (pick: () => Promise<TestPasskey> | TestPasskey | null) => void
   onCreate: () => void
+  /** Makes a test passkey to go on with, in place of the one that cannot. */
+  onAnotherPasskey: () => void
 }) {
   return (
-    <section aria-label="Set up" data-area="stage" className={`veil-panel veil-agent-stage ${wallet ? 'bg-card' : 'on-lilac'}`}>
+    <section aria-label="Set up" data-area="stage" data-tour={wallet ? undefined : 'agent-setup'} className={`veil-panel veil-agent-stage ${wallet ? 'bg-card' : 'on-lilac'}`}>
       {!testing && (
         <>
           <h2 className="veil-agent-title">An agent that pays only the shops you approve</h2>
@@ -44,7 +50,7 @@ export function Setup({
             Try it on testnet, with a wallet made for this visit. Your Veil wallet and its money are not touched, and
             closing the page forgets the test one.
           </p>
-          <div className="veil-agent-stage__go">
+          <div className="veil-agent-stage__go" data-tour="agent-begin">
             {hasWalletPasskey === null ? (
               <span className="skeleton h-[52px] w-[204px] !rounded-pill" aria-hidden="true" />
             ) : (
@@ -98,11 +104,25 @@ export function Setup({
               ? 'Veil pays the network fees, so the wallet never spends XLM on them.'
               : 'This server does not pay fees, so a test account pays them.'}
           </p>
-          <div className="veil-agent-stage__go">
+          <div className="veil-agent-stage__go" data-tour="agent-begin">
             <Act id="wallet" busy={busy} variant="primary" onClick={onCreate}>
               Create the test wallet
             </Act>
-            <p className="veil-small">1 passkey prompt</p>
+            {problem?.noPrf ? (
+              <>
+                <p role="alert" className="veil-error">
+                  {problem.text} Use one kept in Google Password Manager, in Chrome, or in Apple’s Passwords app.
+                </p>
+                <Act id="another-passkey" busy={busy} onClick={onAnotherPasskey}>
+                  Make another passkey
+                </Act>
+              </>
+            ) : (
+              <>
+                <WentWrong problem={problem} at={['wallet', 'another-passkey']} />
+                <p className="veil-small">1 passkey prompt</p>
+              </>
+            )}
           </div>
         </>
       )}

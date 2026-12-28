@@ -91,6 +91,7 @@ type WalletConfig = {
   rpId?: string                           // WebAuthn relying party ID (default: window.location.hostname)
   origin?: string                         // WebAuthn origin (default: window.location.origin)
   storage?: StorageAdapter                // Optional custom persistence adapter
+  otherWallets?: Pick<StorageAdapter, 'getItem'>[]  // Where this device keeps its other wallets; register() names the passkeys that open them to the authenticator
   autoReplayOnReconnect?: boolean         // Auto-replay offline outbox on browser 'online' event (default: true)
   attestationPolicy?: AttestationPolicy   // Optional WebAuthn attestation verifier run during register()
   requireAttestation?: boolean            // Abort register() if attestationPolicy is set but raw attestation is unavailable (default: false)

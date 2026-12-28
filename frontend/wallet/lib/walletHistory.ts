@@ -13,6 +13,8 @@
  * phone read operations.
  */
 import type { TxRecord } from '@/components/TxDetailSheet'
+import { encodeMuxedContract } from '@veil/muxed-contract'
+import { encodeSpendingAddress, isSpendingAddress } from './spendingAddress'
 
 /** How many operations to ask Horizon for per page. Many yield no row. */
 export const HISTORY_PAGE_SIZE = 100
@@ -25,6 +27,8 @@ export interface BalanceChange {
   from?: string
   to?: string
   amount?: string
+  /** The number of the address (W… or M…) that was paid. `to` is then its plain contract or account. */
+  destination_muxed_id?: string
 }
 
 /** The fields of a Horizon operation record this file reads. */
@@ -37,6 +41,8 @@ export interface HorizonOperation {
   // payment, path payment
   from?: string
   to?: string
+  /** The address that was paid when it had a number in it (M…). `to` is then its plain account. */
+  to_muxed?: string
   amount?: string
   asset_type?: string
   asset_code?: string
@@ -47,6 +53,8 @@ export interface HorizonOperation {
   funder?: string
   account?: string
   starting_balance?: string
+  // account_merge: `account` was closed into this one, with `amount` (lib/closedAccounts.ts)
+  into?: string
   // invoke_host_function
   asset_balance_changes?: BalanceChange[]
 }
@@ -58,6 +66,18 @@ function assetOf(type: string | undefined, code: string | undefined): string {
 function seconds(createdAt: string): number {
   const ms = new Date(createdAt).getTime()
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0
+}
+
+/** Who a contract's transfer went to: the address it was sent to, where Horizon names its number, and not the wallet or account behind it. */
+function paidTo({ to, destination_muxed_id: id }: BalanceChange): string | undefined {
+  if (!to || !id || !/^\d{1,20}$/.test(id)) return to
+  try {
+    if (to.startsWith('G')) return encodeSpendingAddress(to, id)
+    // A wallet's number is never 0.
+    return id === '0' ? to : encodeMuxedContract(to, BigInt(id))
+  } catch {
+    return to
+  }
 }
 
 type Base = Pick<TxRecord, 'id' | 'timestamp' | 'hash'>
@@ -94,7 +114,7 @@ function invocationToRecord(changes: BalanceChange[], mine: Set<string>, base: B
       type: 'sent',
       amount: c.amount ?? '0',
       asset: assetOf(c.asset_type, c.asset_code),
-      counterparty: c.to ?? 'unknown',
+      counterparty: paidTo(c) ?? 'unknown',
     }
   }
   if (received.length > 0) {
@@ -121,6 +141,8 @@ function invocationToRecord(changes: BalanceChange[], mine: Set<string>, base: B
 export function mapOperations(operations: HorizonOperation[], mine: Iterable<string>): TxRecord[] {
   const ours = new Set([...mine].filter(Boolean))
   const rows: TxRecord[] = []
+  /** What was left in the accounts that were closed into this one, by the transaction and the account. */
+  const closed = new Map<string, string>()
 
   for (const op of operations) {
     const base: Base = { id: op.id, timestamp: seconds(op.created_at), hash: op.transaction_hash }
@@ -137,7 +159,7 @@ export function mapOperations(operations: HorizonOperation[], mine: Iterable<str
         type: sent ? 'sent' : 'received',
         amount: op.amount ?? '0',
         asset: assetOf(op.asset_type, op.asset_code),
-        counterparty: (sent ? op.to : op.from) ?? 'unknown',
+        counterparty: (sent ? (op.to_muxed && isSpendingAddress(op.to_muxed) ? op.to_muxed : op.to) : op.from) ?? 'unknown',
         memo: op.transaction?.memo,
       })
     } else if (op.type === 'create_account') {
@@ -149,6 +171,10 @@ export function mapOperations(operations: HorizonOperation[], mine: Iterable<str
         asset: 'XLM',
         counterparty: (sent ? op.account : op.funder) ?? 'unknown',
       })
+    } else if (op.type === 'account_merge') {
+      if (!op.amount || !op.into || !ours.has(op.into) || !op.account || ours.has(op.account)) continue
+      closed.set(`${op.transaction_hash} ${op.account}`, op.amount)
+      rows.push({ ...base, type: 'received', amount: op.amount, asset: 'XLM', counterparty: op.account })
     } else if (op.type.startsWith('path_payment')) {
       rows.push({
         ...base,
@@ -161,7 +187,22 @@ export function mapOperations(operations: HorizonOperation[], mine: Iterable<str
       })
     }
   }
-  return rows
+  return closed.size ? inOneRow(rows, closed) : rows
+}
+
+const units = (amount: string) => BigInt(Math.round(Number(amount) * 1e7))
+
+/** An account that closes into this one may have paid it XLM in the same transaction, as a money link does: that is one sum. */
+function inOneRow(rows: TxRecord[], closed: Map<string, string>): TxRecord[] {
+  const shown = new Map<string, TxRecord>()
+  return rows.filter((row) => {
+    const key = `${row.hash} ${row.counterparty}`
+    if (row.type !== 'received' || row.asset !== 'XLM' || !closed.has(key)) return true
+    const first = shown.get(key)
+    if (!first) shown.set(key, row)
+    else first.amount = (Number(units(first.amount) + units(row.amount)) / 1e7).toFixed(7)
+    return !first
+  })
 }
 
 /** The most rows the first load keeps. */

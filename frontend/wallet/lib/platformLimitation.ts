@@ -32,10 +32,46 @@ export const FIRST_SPEND_LIMITATION_MESSAGE =
   'This first spend permanently links your wallet to this website. You will not be able to sign transactions for this wallet from the mobile app.'
 
 /**
+ * Shown where the person agrees to Veil setting their wallet up on Stellar
+ * before a deposit (app/receive/other-chain), which links it in the same way.
+ */
+export const WALLET_SETUP_LIMITATION_MESSAGE =
+  'This permanently links your wallet to this website. You will not be able to sign transactions for this wallet from the mobile app.'
+
+/**
+ * Bringing USDC in from another chain (app/receive/other-chain) to a wallet
+ * made in the Android app: what is said before anything else, the question it
+ * asks, what a yes needs, the way out for a no, and what is said on arrival.
+ * It goes to that wallet only when its spending account cannot take it: what
+ * would let the account take the next one is offered before the question.
+ *
+ * The question is about the address, which the page shows under it as the app
+ * shows it, because the app may hold another wallet by now. "Contract address",
+ * "Receive" and "Enable USDC" are the app's own words (frontend/mobile/app/receive.tsx).
+ */
+export const APP_WALLET_DEPOSIT = {
+  notice:
+    'This wallet was set up by the Veil app on Android. The USDC will arrive in it, and you spend it from the app, not from this website.',
+  turnOn:
+    'To use it on this website, turn USDC on in Assets first. 0.5 XLM is set aside for it. Your next deposit then lands in your spending account.',
+  fundFirst:
+    'To use it on this website, send your spending account about 2 XLM and turn USDC on in Assets first. Your next deposit then lands in that account.',
+  noButAssets:
+    'Only the Android app that holds this wallet can spend USDC sent to that address. Turn USDC on in Assets instead, then press Send again.',
+  question: 'Open Receive in the Veil app on your Android phone, on Mainnet. Is this its Contract address?',
+  yes: 'Receiving it needs no XLM. Using it does: have about 2 XLM in the app. If USDC is not listed there, open Receive and tap Enable USDC.',
+  no: 'Only the Android app that holds this wallet can spend the USDC. The iPhone app cannot. Make a wallet on this website instead, and bring your USDC to that one.',
+  /** After the address of the web wallet, said by the page. */
+  how: 'This browser already has a wallet, so use another browser, or another browser profile, that has your EVM wallet. Open {address} there, press Create wallet, and check that it is on Mainnet.',
+  arrived: 'Open the Veil app on your Android phone to use it.',
+  notListed: 'If the app does not list USDC yet, open Receive there and tap Enable USDC. It takes a little XLM.',
+} as const
+
+/**
  * Shown when sign-in or signing fails because the wallet was created/deployed on the other platform.
  */
 export const WRONG_PLATFORM_ERROR_MESSAGE =
-  'This wallet was created in the mobile app and cannot be signed here. To move these funds, open the Veil mobile app.'
+  'This wallet was set up by the Veil mobile app, so it cannot be signed here. To move these funds, open the app on your phone.'
 
 /**
  * Returns true if an origin string corresponds to a native mobile app.

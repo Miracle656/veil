@@ -6,14 +6,19 @@
  * Each place has a label for how much of it is lent out, its size and free
  * cash, its safety fund, its oracle against Veil's price guard, who can change
  * it, its code against the hash its makers publish, where the money goes, and
- * its audits. They are read fresh on testnet, by simulation, ledger reads and
- * Horizon. What only GitHub has (Blend's release, the hashes Blend and DeFindex
+ * its audits. They are read fresh, by simulation, ledger reads and Horizon.
+ * What only GitHub has (Blend's release, the hashes Blend and DeFindex
  * publish, the contracts' function lists, the audit reports) Veil read on
  * 18 December 2026, and each label says so.
  *
+ * On mainnet a pool also has a label for who lists it, and its oracle is set
+ * beside RedStone's feed: Veil's price guard is not what Blend uses there, so
+ * no mainnet label names it. What mainnet's labels take from a published page
+ * was read on 22 December 2026.
+ *
  * Labels state facts. They never advise.
  */
-import { Address, rpc as SorobanRpc, scValToNative, xdr } from '@stellar/stellar-sdk'
+import { Address, Networks, rpc as SorobanRpc, scValToNative, xdr } from '@stellar/stellar-sdk'
 
 import {
   parseManagedFunds,
@@ -26,7 +31,8 @@ import {
   type VaultAsset,
   type VaultFees,
 } from '../defindex'
-import { getNetwork } from '../network'
+import { verifiedCodeForContract } from '../blendReserves'
+import { getNetwork, type VeilNetworkName } from '../network'
 import { TESTNET_PRICE_GUARD } from '../priceGuard'
 import { rpcOptions } from '../rpcOptions'
 import {
@@ -41,14 +47,10 @@ import {
   type Sep40Price,
 } from '../sep40'
 import { bytesToHex, readContractInstance, type ContractInstance } from '../sorobanRead'
-import {
-  BLEND_LENDING_POOLS_TESTNET,
-  BLEND_TEST_USDC,
-  BLEND_TESTNET_MOCK_ORACLE,
-  DEFINDEX_USDC_VAULT_TESTNET,
-  TESTNET_XLM_CONTRACT,
-  type BlendLendingPool,
-} from './testnet'
+import { payableFrom } from './free'
+import { BLEND_FIXED_V2, BLEND_FIXED_V21 } from './mainnet'
+import { placesOn, type YieldAsset } from './places'
+import { BLEND_TEST_USDC, BLEND_TESTNET_MOCK_ORACLE, DEFINDEX_USDC_VAULT_TESTNET, type BlendLendingPool } from './testnet'
 import { formatAmount } from './venues'
 
 /** Where labels are read: Soroban RPC for contracts, Horizon for accounts. */
@@ -68,6 +70,8 @@ export type LabelId =
   | 'lent-out'
   | 'size'
   | 'safety-fund'
+  /** On mainnet: who lists the pool. */
+  | 'listed'
   | 'oracle'
   | 'who-can-change'
   | 'code-hash'
@@ -121,6 +125,31 @@ export const BLEND_TESTNET_LIST = {
   lendingPoolV2: 'a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e',
   at: Date.UTC(2026, 11, 18, 9, 28, 8),
 } as const
+
+/** Blend's documentation of its mainnet contracts, which lists the v2.1 factory and backstop, and no pool. */
+export const BLEND_MAINNET_PAGE = {
+  url: 'https://docs.blend.capital/mainnet-deployments',
+  at: Date.UTC(2026, 11, 22, 6, 49, 20),
+} as const
+
+/** Blend's own list of its mainnet contracts (blend-utils), which names Fixed V2 and not Fixed v2.1. */
+export const BLEND_MAINNET_LIST = {
+  file: 'mainnet.contracts.json',
+  commit: 'd5bfbaf4fec4df66b35ff52b98b3b2db38a83c9d',
+  page: 'https://github.com/blend-capital/blend-utils/blob/d5bfbaf4fec4df66b35ff52b98b3b2db38a83c9d/mainnet.contracts.json',
+  at: Date.UTC(2026, 11, 22, 7, 6, 1),
+} as const
+
+/** Stellar's list of oracles, which names both feeds below on mainnet. */
+export const STELLAR_ORACLES_PAGE = {
+  url: 'https://developers.stellar.org/docs/data/oracles/oracle-providers',
+  at: Date.UTC(2026, 11, 22, 6, 54, 24),
+} as const
+
+/** Reflector's mainnet feed for prices from exchanges outside Stellar and on it. */
+export const REFLECTOR_MAINNET = 'CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN'
+/** RedStone's mainnet SEP-40 feed: what a mainnet pool's oracle is set beside. */
+export const REDSTONE_MAINNET = 'CBMGLKUQZVSAIL5CPDDAWSUY7MAKXISHMOZEVLMBUWBMFGHRJSR4WYRF'
 
 /** The code hashes DeFindex publishes for its testnet contracts. */
 export const DEFINDEX_PUBLISHED = {
@@ -277,26 +306,38 @@ interface CallArg {
 
 const addressArg = (name: string, address: string): CallArg => ({ name, shown: address, value: new Address(address).toScVal() })
 
-/** XLM, as a SEP-40 feed takes it. */
-const XLM_ASSET: CallArg = {
+/** XLM, as a SEP-40 feed takes it, by its contract on that network. */
+const xlmAsset = (contract: string): CallArg => ({
   name: 'asset',
-  shown: `'{"Stellar":"${TESTNET_XLM_CONTRACT}"}'`,
-  value: sep40AssetKey({ stellar: TESTNET_XLM_CONTRACT }),
+  shown: `'{"Stellar":"${contract}"}'`,
+  value: sep40AssetKey({ stellar: contract }),
+})
+
+/** The network, as the stellar CLI takes it. It knows testnet by name; for mainnet it wants an RPC, and this is a public one. */
+const CLI_NETWORK: Record<VeilNetworkName, string> = {
+  testnet: '--network testnet',
+  mainnet: `--rpc-url https://mainnet.sorobanrpc.com --network-passphrase "${Networks.PUBLIC}"`,
 }
 
 /** The CLI command that makes the same call Veil simulates: nothing is signed or sent. */
-export function invokeCommand(contract: string, fn: string, args: readonly Pick<CallArg, 'name' | 'shown'>[] = []): string {
+export function invokeCommand(
+  contract: string,
+  fn: string,
+  args: readonly Pick<CallArg, 'name' | 'shown'>[] = [],
+  network: VeilNetworkName = 'testnet',
+): string {
   return [
-    `stellar contract invoke --network testnet --source ${SIMULATION_SOURCE} --send=no --id ${contract} -- ${fn}`,
+    `stellar contract invoke ${CLI_NETWORK[network]} --source ${SIMULATION_SOURCE} --send=no --id ${contract} -- ${fn}`,
     ...args.map((arg) => `--${arg.name} ${arg.shown}`),
   ].join(' ')
 }
 
 /** The CLI command that fetches a contract's instance entry: its code hash and instance storage. */
-export const instanceCommand = (contract: string) =>
-  `stellar ledger entry fetch contract-data --network testnet --contract ${contract} --instance --output json`
+export const instanceCommand = (contract: string, network: VeilNetworkName = 'testnet') =>
+  `stellar ledger entry fetch contract-data ${CLI_NETWORK[network]} --contract ${contract} --instance --output json`
 
-const interfaceCommand = (contract: string) => `stellar contract info interface --network testnet --id ${contract}`
+const interfaceCommand = (contract: string, network: VeilNetworkName) =>
+  `stellar contract info interface ${CLI_NETWORK[network]} --id ${contract}`
 
 /** A value read, with how. `value` is null when the read gave no answer. */
 interface Got<T> {
@@ -337,11 +378,19 @@ function reader(net: LabelNetwork) {
   }
   const missing = <T>(command: string, why: string): Got<T> => ({ value: null, read: { command, returned: `No answer: ${why}`, at: Date.now() } })
   const rpc = new SorobanRpc.Server(net.rpcUrl, rpcOptions(net.rpcUrl))
+  // By the passphrase, which is what a contract id belongs to.
+  const network: VeilNetworkName = net.networkPassphrase === Networks.PUBLIC ? 'mainnet' : 'testnet'
+  const { asset, xlm } = placesOn(network)
 
   return {
+    network,
+    /** The USDC the places hold there. */
+    asset: asset as YieldAsset,
+    /** XLM, as that network's feeds take it. */
+    xlm: xlmAsset(xlm),
     /** A contract call, by simulation. */
     call(contract: string, fn: string, args: readonly CallArg[] = []): Promise<Got<xdr.ScVal>> {
-      const command = invokeCommand(contract, fn, args)
+      const command = invokeCommand(contract, fn, args, network)
       return once(command, async () => {
         try {
           const retval = await simulateCall(contract, fn, args.map((arg) => arg.value), net)
@@ -354,7 +403,7 @@ function reader(net: LabelNetwork) {
     },
     /** A contract's instance entry. */
     instance(contract: string): Promise<Got<ContractInstance>> {
-      const command = instanceCommand(contract)
+      const command = instanceCommand(contract, network)
       return once(command, async () => {
         const instance = await readContractInstance(rpc, contract)
         if (!instance) return missing<ContractInstance>(command, 'the entry could not be read.')
@@ -382,12 +431,12 @@ function reader(net: LabelNetwork) {
 type Reader = ReturnType<typeof reader>
 
 /** The read behind a function list, when Veil has one for this code. */
-function listingRead(contract: string, wasmHash: string | null): { listing: Listing; read: LabelRead } | null {
+function listingRead(contract: string, wasmHash: string | null, network: VeilNetworkName = 'testnet'): { listing: Listing; read: LabelRead } | null {
   const listing = wasmHash ? LISTED[wasmHash] : undefined
   if (!listing || !wasmHash) return null
   return {
     listing,
-    read: { command: interfaceCommand(contract), returned: `${listing.returned} (code ${wasmHash})`, at: listing.at },
+    read: { command: interfaceCommand(contract, network), returned: `${listing.returned} (code ${wasmHash})`, at: listing.at },
   }
 }
 
@@ -466,17 +515,20 @@ interface PoolInstanceFacts {
   backstopRate: number | null
   oracle: string | null
   name: string | null
+  /** The pool's status number: above 1, nobody can borrow. */
+  status: number | null
 }
 
 function poolInstanceFacts(instance: ContractInstance): PoolInstanceFacts {
   const { Admin: admin, Backstop: backstop, Config: config, Name: name } = instance.storage
-  const { bstop_rate: rate, oracle } = (config && typeof config === 'object' ? config : {}) as Record<string, unknown>
+  const { bstop_rate: rate, oracle, status } = (config && typeof config === 'object' ? config : {}) as Record<string, unknown>
   return {
     admin: typeof admin === 'string' ? admin : null,
     backstop: typeof backstop === 'string' ? backstop : null,
     backstopRate: typeof rate === 'number' ? fixed7(rate) : null,
     oracle: typeof oracle === 'string' ? oracle : null,
     name: typeof name === 'string' ? name : null,
+    status: typeof status === 'number' ? status : null,
   }
 }
 
@@ -502,12 +554,13 @@ function backstopFacts(value: unknown): BackstopFacts | null {
   return { tokens, spotPrice, queued: fixed7(queued) }
 }
 
-const nameOfAsset = (contract: string) =>
-  contract === TESTNET_XLM_CONTRACT ? 'XLM' : contract === BLEND_TEST_USDC.contract ? BLEND_TEST_USDC.label : short(contract)
+/** An asset by the name Veil has verified its contract to be, else by its id. */
+const nameOfAsset = (contract: string, network: VeilNetworkName = 'testnet') =>
+  verifiedCodeForContract(contract, network, network === 'mainnet' ? Networks.PUBLIC : Networks.TESTNET) ?? short(contract)
 
-/** A Blend pool, by name: the listed name, else the name in its storage, else its id. */
+/** A Blend pool on testnet, by name: the listed name, else the name in its storage, else its id. */
 function poolNameOf(pool: string, instance: ContractInstance | null): string {
-  const listed = BLEND_LENDING_POOLS_TESTNET.find((p) => p.id === pool)
+  const listed = placesOn('testnet').places.find((place) => place.id === pool)
   if (listed) return listed.name
   const stored = instance?.storage.Name
   return typeof stored === 'string' ? stored : short(pool)
@@ -522,26 +575,27 @@ function priceFrom(lastprice: Got<xdr.ScVal>, decimals: Got<xdr.ScVal>): Sep40Pr
 
 /**
  * How far a pool oracle's price is from the guard's, in words: "259.87% above
- * the guard's, 3.60 times it". The times are given from twice up.
+ * the guard's, 3.60 times it". The times are given from twice up. `whose` is
+ * the price it is set beside.
  */
-export function describeGap(price: Sep40Price, guard: Sep40Price): { bps: bigint; words: string; short: string } {
+export function describeGap(price: Sep40Price, guard: Sep40Price, whose = "the guard's"): { bps: bigint; words: string; short: string } {
   const bps = priceGapBps(price, guard)
-  if (bps === 0n) return { bps, words: "the same as the guard's, to 0.01%", short: 'matches' }
+  if (bps === 0n) return { bps, words: `the same as ${whose}, to 0.01%`, short: 'matches' }
   const side = bps > 0n ? 'above' : 'below'
   const size = percent(Number(bps < 0n ? -bps : bps) / 10_000)
   const decimals = Math.max(price.decimals, guard.decimals)
   const hundredths = (rescalePrice(price, decimals) * 100n + rescalePrice(guard, decimals) / 2n) / rescalePrice(guard, decimals)
   const times = hundredths >= 200n ? `, ${(Number(hundredths) / 100).toFixed(2)} times it` : ''
-  return { bps, words: `${size} ${side} the guard's${times}`, short: `${size} ${side}` }
+  return { bps, words: `${size} ${side} ${whose}${times}`, short: `${size} ${side}` }
 }
 
-/** The oracle reads for XLM: the pool oracle's and Veil's price guard's. */
-async function oracleReads(read: Reader, oracle: string) {
+/** The oracle reads for XLM: the pool oracle's and that of the feed it is set beside, on testnet Veil's price guard. */
+async function oracleReads(read: Reader, oracle: string, beside: string = TESTNET_PRICE_GUARD) {
   const [poolPrice, poolDecimals, guardPrice, guardDecimals] = await Promise.all([
-    read.call(oracle, 'lastprice', [XLM_ASSET]),
+    read.call(oracle, 'lastprice', [read.xlm]),
     read.call(oracle, 'decimals'),
-    read.call(TESTNET_PRICE_GUARD, 'lastprice', [XLM_ASSET]),
-    read.call(TESTNET_PRICE_GUARD, 'decimals'),
+    read.call(beside, 'lastprice', [read.xlm]),
+    read.call(beside, 'decimals'),
   ])
   const gots = [poolPrice, poolDecimals, guardPrice, guardDecimals]
   return {
@@ -567,17 +621,20 @@ function oracleSentences(subject: string, oracle: string, pool: Sep40Price | nul
 }
 
 async function poolLentOut(read: Reader, pool: BlendLendingPool): Promise<PlaceLabel> {
-  const reserve = await read.call(pool.id, 'get_reserve', [addressArg('asset', BLEND_TEST_USDC.contract)])
+  const reserve = await read.call(pool.id, 'get_reserve', [addressArg('asset', read.asset.contract)])
   const totals = reserveTotals(native(reserve))
   if (!totals) return unreadLabel('lent-out', 'Lent out: not read', [reserve.read], `how much of ${pool.name} is lent out`)
   const lent = totals.supply > 0n ? Number(totals.borrowed) / Number(totals.supply) : 0
+  // A mainnet pool can be on ice, and then its limit on borrowing says nothing of what happens now.
+  const instance = read.network === 'mainnet' ? await read.instance(pool.id) : null
+  const paused = ((instance?.value && poolInstanceFacts(instance.value).status) ?? 0) > 1
   return {
     id: 'lent-out',
     title: `${percent(lent)} lent out`,
     text:
-      `${percent(lent)} of the ${BLEND_TEST_USDC.label} in ${pool.name} is lent out. ` +
-      `Borrowers can take up to ${percent(totals.maxUtil)} of it.`,
-    reads: [reserve.read],
+      `${percent(lent)} of the ${read.asset.label} in ${pool.name} is lent out. ` +
+      (paused ? 'New borrowing is paused there now.' : `Borrowers can take up to ${percent(totals.maxUtil)} of it.`),
+    reads: instance ? [reserve.read, instance.read] : [reserve.read],
     working:
       `Lent: d_supply × d_rate ÷ 10^12 = ${formatAmount(totals.borrowed)}. Supplied: b_supply × b_rate ÷ 10^12 = ${formatAmount(totals.supply)}. ` +
       `${formatAmount(totals.borrowed)} ÷ ${formatAmount(totals.supply)} = ${percent(lent)}. max_util ${Math.round(totals.maxUtil * SCALAR_7)} ÷ 10^7 = ${percent(totals.maxUtil)}.`,
@@ -587,18 +644,24 @@ async function poolLentOut(read: Reader, pool: BlendLendingPool): Promise<PlaceL
 }
 
 async function poolSize(read: Reader, pool: BlendLendingPool): Promise<PlaceLabel> {
-  const reserve = await read.call(pool.id, 'get_reserve', [addressArg('asset', BLEND_TEST_USDC.contract)])
+  const reserve = await read.call(pool.id, 'get_reserve', [addressArg('asset', read.asset.contract)])
   const totals = reserveTotals(native(reserve))
   if (!totals) return unreadLabel('size', 'Size: not read', [reserve.read], `the size of ${pool.name}`)
-  const free = totals.supply > totals.borrowed ? totals.supply - totals.borrowed : 0n
+  const mainnet = read.network === 'mainnet'
+  const unlent = totals.supply > totals.borrowed ? totals.supply - totals.borrowed : 0n
+  const free = mainnet ? payableFrom(totals.supply, totals.borrowed) : unlent
   return {
     id: 'size',
     title: `${formatAmount(totals.supply)} in, ${formatAmount(free)} free`,
     text:
-      `${pool.name} holds ${formatAmount(totals.supply)} ${BLEND_TEST_USDC.label}, interest included. ` +
-      `${formatAmount(free)} of it is not lent out: that much can be withdrawn now.`,
+      `${pool.name} holds ${formatAmount(totals.supply)} ${read.asset.label}, interest included. ` +
+      (mainnet
+        ? `${formatAmount(free)} of it can be withdrawn now, by everyone in the pool together. A larger withdrawal waits until borrowers repay or others lend more.`
+        : `${formatAmount(free)} of it is not lent out: that much can be withdrawn now.`),
     reads: [reserve.read],
-    working: `Free: ${formatAmount(totals.supply)} supplied − ${formatAmount(totals.borrowed)} lent = ${formatAmount(free)}.`,
+    working:
+      `Free: ${formatAmount(totals.supply)} supplied − ${formatAmount(totals.borrowed)} lent = ${formatAmount(unlent)}` +
+      (mainnet ? `, less ${formatAmount(unlent - free)} that must stay, since the pool pays only while under 100% lent out.` : '.'),
     links: [],
     unread: false,
   }
@@ -615,20 +678,111 @@ async function poolSafetyFund(read: Reader, pool: BlendLendingPool): Promise<Pla
   const reads = [instance.read, data.read]
   if (!backstop) return unreadLabel('safety-fund', 'Safety fund: not read', reads, `${pool.name}'s safety fund`)
   const value = (backstop.tokens * backstop.spotPrice) / BigInt(SCALAR_7)
+  const worthless = value === 0n
   const queued = backstop.queued > 0 ? `${percent(backstop.queued)} of it is queued to leave.` : 'None of it is queued to leave.'
   return {
     id: 'safety-fund',
-    title: `Safety fund takes ${percent(facts.backstopRate)} of interest`,
+    title: worthless ? 'Its safety fund is worth nothing now' : `Safety fund takes ${percent(facts.backstopRate)} of interest`,
     text:
       `Its safety fund is Blend's backstop, ${short(facts.backstop)}: if borrowers do not repay, it pays first. ` +
       `For ${pool.name} it holds ${formatAmount(backstop.tokens)} backstop tokens, which it prices at ` +
       `${formatAmount(backstop.spotPrice, 7, 4)} USDC each: ${formatAmount(value)} USDC in all. ` +
+      (worthless ? 'So nothing stands before suppliers if borrowers do not repay. ' : '') +
       `It takes ${percent(facts.backstopRate)} of the interest borrowers pay. ${queued}`,
     reads,
     working:
       `${formatAmount(backstop.tokens)} tokens × ${formatAmount(backstop.spotPrice, 7, 4)} (token_spot_price ÷ 10^7) = ${formatAmount(value)}. ` +
       `bstop_rate ÷ 10^7 = ${percent(facts.backstopRate)}. q4w_pct ÷ 10^7 = ${percent(backstop.queued)}.`,
     links: [],
+    unread: false,
+  }
+}
+
+/** The oracles an oracle contract takes its prices from (`oracles`), by contract; null when it did not say. */
+function sourcesOf(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null
+  const ids = value.map((item: unknown) => (item as { address?: unknown } | null)?.address)
+  return ids.every((id): id is string => typeof id === 'string') ? ids : null
+}
+
+/** A mainnet pool's oracle: which it is, whose prices it passes on, and how XLM's stands beside RedStone's. */
+async function mainnetOracle(read: Reader, pool: BlendLendingPool): Promise<PlaceLabel> {
+  const instance = await read.instance(pool.id)
+  const oracle = instance.value ? poolInstanceFacts(instance.value).oracle : null
+  if (!oracle) return unreadLabel('oracle', 'Oracle: not read', [instance.read], `${pool.name}'s oracle`)
+  const [prices, sources] = await Promise.all([oracleReads(read, oracle, REDSTONE_MAINNET), read.call(oracle, 'oracles')])
+  const reads = [instance.read, sources.read, ...prices.reads]
+  const from = sourcesOf(native(sources))
+  if (!prices.pool || !from || from.length === 0) return unreadLabel('oracle', 'Oracle: not read', reads, `${pool.name}'s oracle`)
+  reads.push({
+    command: STELLAR_ORACLES_PAGE.url,
+    returned: `Mainnet: Reflector ${REFLECTOR_MAINNET}; RedStone SEP-40 ${REDSTONE_MAINNET}.`,
+    at: STELLAR_ORACLES_PAGE.at,
+  })
+  const named = from.map((id) => (id === REFLECTOR_MAINNET ? `Reflector's feed, ${short(id)}` : short(id)))
+  const gap = prices.guard ? describeGap(prices.pool, prices.guard, "RedStone's") : null
+  return {
+    id: 'oracle',
+    title: gap ? (gap.bps === 0n ? "Oracle matches RedStone's price" : `Oracle ${gap.short} RedStone's price`) : 'Oracle: no price to compare',
+    text:
+      `${pool.name} prices XLM at $${formatSep40Price(prices.pool)}, from its oracle ${short(oracle)}. ` +
+      `That oracle takes its prices from ${from.length === 1 ? `one source, ${named[0]}` : joinWords(named)}. ` +
+      (prices.guard && gap
+        ? `RedStone, which the pool does not use, has $${formatSep40Price(prices.guard)}. The pool's price is ${gap.words}. `
+        : 'RedStone gave no price for XLM, so there is nothing to compare. ') +
+      "The pool prices borrowers' collateral and debts at its oracle's prices, to decide who can be liquidated. " +
+      'A wrong price can leave debts unpaid: the safety fund covers them first, and suppliers bear what it cannot.',
+    reads,
+    working: prices.guard
+      ? `(${prices.pool.price} ÷ 10^${prices.pool.decimals}) against (${prices.guard.price} ÷ 10^${prices.guard.decimals}): ` +
+        `${priceGapBps(prices.pool, prices.guard)} basis points of RedStone's price.`
+      : null,
+    links: [{ title: "Stellar's list of oracles", url: STELLAR_ORACLES_PAGE.url }],
+    unread: false,
+  }
+}
+
+/** Who lists a mainnet pool: Blend's published pages, the factory they name, and whether Blend's backstop rewards it. */
+async function mainnetListed(read: Reader, pool: BlendLendingPool): Promise<PlaceLabel> {
+  const known = [BLEND_FIXED_V21, BLEND_FIXED_V2].find(({ id }) => id === pool.id)
+  if (!known) return unreadLabel('listed', 'Who lists it: not read', [], `who lists ${pool.name}`)
+  const [deployed, zone] = await Promise.all([
+    read.call(known.factory, 'is_pool', [addressArg('pool', pool.id)]),
+    read.call(known.backstop, 'reward_zone'),
+  ])
+  const inBlendList = known.id === BLEND_FIXED_V2.id
+  const published: LabelRead = inBlendList
+    ? {
+        command: `gh api "repos/blend-capital/blend-utils/contents/${BLEND_MAINNET_LIST.file}?ref=${BLEND_MAINNET_LIST.commit}" -H "Accept: application/vnd.github.raw"`,
+        returned: `ids.FixedV2: ${known.id}; ids.poolFactoryV2: ${known.factory}; ids.backstopV2: ${known.backstop}`,
+        at: BLEND_MAINNET_LIST.at,
+      }
+    : {
+        command: BLEND_MAINNET_PAGE.url,
+        returned: `v2.1 Mainnet: Pool Factory ${known.factory}; Backstop ${known.backstop}. No pool is listed.`,
+        at: BLEND_MAINNET_PAGE.at,
+      }
+  const reads = [published, deployed.read, zone.read]
+  const isPool = native(deployed)
+  if (typeof isPool !== 'boolean') return unreadLabel('listed', 'Who lists it: not read', reads, `whether Blend's factory deployed ${pool.name}`)
+  const zonePools = native(zone)
+  const rewarded = Array.isArray(zonePools)
+    ? zonePools.includes(pool.id)
+      ? " It is in its backstop's reward zone, the pools that can earn BLND."
+      : " It is not in its backstop's reward zone, the pools that can earn BLND."
+    : ' Whether it can earn BLND could not be read.'
+  return {
+    id: 'listed',
+    title: isPool ? (inBlendList ? "On Blend's own list" : "Deployed by Blend's factory") : "Not from Blend's factory",
+    text:
+      (inBlendList
+        ? `Blend's list of its mainnet contracts names this pool, as FixedV2, and its factory, ${short(known.factory)}. `
+        : `Blend's documentation names ${short(known.factory)} as its v2.1 pool factory on mainnet. It lists Blend's contracts, not pools, so it does not name ${pool.name}. `) +
+      (isPool ? 'That factory says it deployed this pool.' : 'That factory says it did not deploy this pool.') +
+      rewarded,
+    reads,
+    working: null,
+    links: [inBlendList ? { title: "Blend's mainnet contracts (blend-utils)", url: BLEND_MAINNET_LIST.page } : { title: 'Blend: mainnet deployments', url: BLEND_MAINNET_PAGE.url }],
     unread: false,
   }
 }
@@ -668,7 +822,7 @@ async function poolChangers(read: Reader, pool: BlendLendingPool): Promise<Place
   const instance = await read.instance(pool.id)
   const admin = instance.value ? poolInstanceFacts(instance.value).admin : null
   if (!instance.value || !admin) return unreadLabel('who-can-change', 'Who can change it: not read', [instance.read], `${pool.name}'s admin`)
-  const listed = listingRead(pool.id, instance.value.wasmHash)
+  const listed = listingRead(pool.id, instance.value.wasmHash, read.network)
   const codeSentence = listed
     ? listed.listing.upgrade
       ? 'Its code has an upgrade function.'
@@ -680,7 +834,21 @@ async function poolChangers(read: Reader, pool: BlendLendingPool): Promise<Place
     const account = await read.account(admin)
     const reads = [instance.read, account.read, ...codeReads]
     if (!account.value) return unreadLabel('who-can-change', 'Who can change it: not read', reads, `the signers of ${pool.name}'s admin`)
-    const issuer = admin === BLEND_TEST_USDC.issuer ? ` The same key issues ${BLEND_TEST_USDC.label}.` : ''
+    const issuer = admin === read.asset.issuer ? ` The same key issues ${read.asset.label}.` : ''
+    const working = `Soroban asks an account for its medium threshold, and at least one signature: ${showSigners(account.value)}.`
+    if (keysNeeded(account.value) === null) {
+      return {
+        id: 'who-can-change',
+        title: 'Its admin cannot act',
+        text:
+          `Only its admin, ${short(admin)}, could change the pool's settings, its reserves and its status, or hand the pool to a new admin. ` +
+          `That admin ${signersText(account.value)}. ${codeSentence}`,
+        reads,
+        working,
+        links: [],
+        unread: false,
+      }
+    }
     const single = keysNeeded(account.value) === 1
     return {
       id: 'who-can-change',
@@ -689,7 +857,7 @@ async function poolChangers(read: Reader, pool: BlendLendingPool): Promise<Place
         `Its admin, ${short(admin)}, can change the pool's settings, its reserves and its status, and hand the pool to a new admin. ` +
         `That admin ${signersText(account.value)}.${issuer} ${codeSentence}`,
       reads,
-      working: `Soroban asks an account for its medium threshold, and at least one signature: ${showSigners(account.value)}.`,
+      working,
       links: [],
       unread: false,
     }
@@ -697,7 +865,7 @@ async function poolChangers(read: Reader, pool: BlendLendingPool): Promise<Place
 
   // A contract is the admin: what it can do to the pool is what its own functions do.
   const [owner, adminInstance] = await Promise.all([read.call(admin, 'get_owner'), read.instance(admin)])
-  const adminCode = listingRead(admin, adminInstance.value?.wasmHash ?? null)
+  const adminCode = listingRead(admin, adminInstance.value?.wasmHash ?? null, read.network)
   const ownerAddress = native(owner)
   const reads = [instance.read, adminInstance.read, ...(adminCode ? [adminCode.read] : []), owner.read]
   if (typeof ownerAddress !== 'string') {
@@ -738,17 +906,19 @@ async function poolCode(read: Reader, pool: BlendLendingPool): Promise<PlaceLabe
     returned: `${BLEND_POOL_RELEASE.file}; ${BLEND_POOL_RELEASE.sha256}`,
     at: BLEND_POOL_RELEASE.at,
   }
-  const reads = [instance.read, factory.read, release, blendListRead()]
+  // blend-utils lists the v2 pool hash for testnet only.
+  const testnet = read.network === 'testnet'
+  const reads = [instance.read, factory.read, release, ...(testnet ? [blendListRead()] : [])]
   const running = instance.value?.wasmHash ?? null
   if (!running) return unreadLabel('code-hash', 'Code: not read', reads, `the code ${pool.name} runs`)
   const deployed = factory.value ? factoryPoolHash(factory.value) : null
   const matchesRelease = running === BLEND_POOL_RELEASE.sha256
   const sources = [
     `the SHA-256 of ${BLEND_POOL_RELEASE.file} in Blend's GitHub release ${BLEND_POOL_RELEASE.tag}, which Veil hashed on 18 December 2026`,
-    `the lendingPoolV2 hash Blend lists in blend-utils`,
+    testnet ? 'the lendingPoolV2 hash Blend lists in blend-utils' : null,
     deployed === null ? null : `the pool hash its factory, ${short(pool.factory)}, deploys`,
   ]
-  const matches = [matchesRelease, running === BLEND_TESTNET_LIST.lendingPoolV2, deployed === null ? null : running === deployed]
+  const matches = [matchesRelease, testnet ? running === BLEND_TESTNET_LIST.lendingPoolV2 : null, deployed === null ? null : running === deployed]
   const agreed = sources.filter((_source, i) => matches[i] === true)
   const differed = sources.filter((_source, i) => matches[i] === false)
   const factoryUnread = deployed === null ? ` Its factory, ${short(pool.factory)}, could not be read.` : ''
@@ -764,7 +934,7 @@ async function poolCode(read: Reader, pool: BlendLendingPool): Promise<PlaceLabe
     working: `Running: ${running}. Release: ${BLEND_POOL_RELEASE.sha256}. Factory: ${deployed ?? 'not read'}.`,
     links: [
       { title: `Blend release ${BLEND_POOL_RELEASE.tag}`, url: BLEND_POOL_RELEASE.page },
-      { title: "Blend's testnet contracts (blend-utils)", url: BLEND_TESTNET_LIST.page },
+      ...(testnet ? [{ title: "Blend's testnet contracts (blend-utils)", url: BLEND_TESTNET_LIST.page }] : []),
     ],
     unread: false,
   }
@@ -787,7 +957,7 @@ async function poolMoney(read: Reader, pool: BlendLendingPool): Promise<PlaceLab
     title: 'Lent to its borrowers',
     text:
       `It is lent to people who borrow it from ${pool.name}, against collateral they keep in the pool. ` +
-      `The pool lends ${reserves.length} assets: ${joinWords(reserves.map(nameOfAsset))}.`,
+      `The pool lends ${reserves.length} assets: ${joinWords(reserves.map((contract) => nameOfAsset(contract, read.network)))}.`,
     reads: [list.read],
     working: null,
     links: [],
@@ -809,14 +979,15 @@ function poolAudits(pool: BlendLendingPool): PlaceLabel {
   }
 }
 
-/** Every label for one of Blend's testnet lending pools, read now. */
+/** Every label for one of Blend's lending pools on `net`, read now. */
 export async function readPoolLabels(pool: BlendLendingPool, net: LabelNetwork = getNetwork()): Promise<PlaceLabel[]> {
   const read = reader(net)
+  const mainnet = read.network === 'mainnet'
   return Promise.all([
     poolLentOut(read, pool),
     poolSize(read, pool),
     poolSafetyFund(read, pool),
-    poolOracle(read, pool),
+    ...(mainnet ? [mainnetListed(read, pool), mainnetOracle(read, pool)] : [poolOracle(read, pool)]),
     poolChangers(read, pool),
     poolCode(read, pool),
     poolMoney(read, pool),
@@ -1191,14 +1362,17 @@ export async function readVaultLabels(net: LabelNetwork = getNetwork()): Promise
 }
 
 /**
- * Every label for a venue of the yield screen: one of Blend's testnet lending
- * pools, or DeFindex's USDC vault. Null for anything else.
+ * Every label for a venue of the yield screen, when it is a place on `net`'s
+ * own list: a Blend pool there, or DeFindex's vault on testnet. Null for
+ * anything else.
  */
 export async function readVenueLabels(
   venue: { kind: 'pool' | 'vault'; id: string },
   net: LabelNetwork = getNetwork(),
 ): Promise<PlaceLabel[] | null> {
-  if (venue.kind === 'vault') return venue.id === DEFINDEX_USDC_VAULT_TESTNET.id ? readVaultLabels(net) : null
-  const pool = BLEND_LENDING_POOLS_TESTNET.find((listed) => listed.id === venue.id)
-  return pool ? readPoolLabels(pool, net) : null
+  const network: VeilNetworkName = net.networkPassphrase === Networks.PUBLIC ? 'mainnet' : 'testnet'
+  const listed = placesOn(network).places.find(({ kind, id }) => kind === venue.kind && id === venue.id)
+  if (!listed) return null
+  if (listed.kind === 'vault') return readVaultLabels(net)
+  return readPoolLabels({ id: listed.id, name: listed.name, factory: listed.factory ?? '' }, net)
 }

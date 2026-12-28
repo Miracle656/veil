@@ -5,7 +5,7 @@ const BALANCE_USDC = 412.98
 // What the mock wallet holds, in dollars. They add up to BALANCE_USDC so the
 // asset rows and the balance card can never disagree.
 const HOLDINGS_USD = { xlm: 13.32, usdc: 380, usdt0: 19.66 }
-const TRANSFER_USDC = 16.08
+const TRANSFER_USDC = 20
 const YIELD_USDC = 0.07  // approximate daily yield shown on home/balance screens
 const LARGE_USDC = 32.15 // agent "swap" example (approx. 2x transfer)
 const SMALL_USDC = 3.22  // agent "airtime" example (approx. 0.2x transfer)
@@ -96,6 +96,8 @@ export type RegionalAmounts = {
   balance: string
   /** Value of each mock holding, in the visitor's currency. */
   holdings: { xlm: string; usdc: string; usdt0: string }
+  /** What one of each is worth, in the visitor's currency. */
+  prices: { xlm: string; usdc: string; usdt0: string }
   dailyYield: string
   transfer: string
   chips: [string, string, string, string]
@@ -125,6 +127,8 @@ function buildAmounts(code: string, liveRates: Record<string, number>): Regional
     symbol: info.symbol,
     balance: fmt(balanceVal, info),
     holdings: { xlm: held(HOLDINGS_USD.xlm), usdc: held(HOLDINGS_USD.usdc), usdt0: held(HOLDINGS_USD.usdt0) },
+    // The mock wallet holds 120 XLM. The other two are dollars.
+    prices: { xlm: held(HOLDINGS_USD.xlm / 120), usdc: held(1), usdt0: held(1) },
     dailyYield: fmt(yieldVal, info),
     transfer: fmt(transferVal, info),
     chips: [chip(0.2), chip(0.4), chip(1), chip(2)],

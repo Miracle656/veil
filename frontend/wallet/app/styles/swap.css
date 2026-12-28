@@ -1,85 +1,127 @@
-/* ── Swap pair (app/swap/page.tsx) ───────────────────────────────────────
-   Pay over receive with the direction toggle on the seam, as the mobile app
-   draws it: the two cards meet with small inner corners, each names its token
-   with a logo chip, and the amount is the largest thing on the card. */
-.vw-swappair { position: relative; display: flex; flex-direction: column; gap: 4px; }
-.vw-swapleg { padding: 20px 22px 22px; background: var(--card); border: 1px solid var(--line); }
-.vw-swapleg--top { border-radius: 22px 22px 8px 8px; }
-.vw-swapleg--bottom { border-radius: 8px 8px 22px 22px; }
-.vw-swapleg__head { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 22px; }
-.vw-swapleg__label { font-size: 13px; font-weight: 500; color: var(--muted); }
-.vw-swapleg__bal { display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.vw-swapleg__max { background: none; border: 0; padding: 0; font-size: 12.5px; font-weight: 600; color: var(--accent); cursor: pointer; }
-.vw-swapleg__max:hover { text-decoration: underline; }
-.vw-swapleg__row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
-.vw-swapleg__amount {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  outline: none;
-  background: none;
-  color: var(--fg);
-  font-family: var(--font-inter), 'Inter', system-ui, sans-serif;
-  font-size: 34px;
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* ── Swap (app/swap/page.tsx) ─────────────────────────────────────────────
+   One block of colour: what is paid, the turn on the line under it, what comes
+   back, and the terms. Beside it the pair's price (components/swap/PairPrice.tsx)
+   and the coins in the account (components/swap/YouHave.tsx). */
+/* The title keeps to its two lines, as large as what the form leaves of the page. */
+.veil-swap .veil-job .veil-shout > span { display: block; }
+/* The form stands beside it from 850 on, a little sooner than on other pages: that is
+   what a window of 1190 leaves beside the menu and the page's own scrollbar. */
+@container (min-width: 850px) {
+  .veil-swap .veil-job { grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); grid-template-rows: auto 1fr; grid-template-areas: 'words form' 'side form'; gap: 40px 56px; padding-top: 20px; }
+  .veil-swap .veil-job > [data-area='words'] { gap: 20px; }
+  .veil-swap .veil-job .veil-shout { font-size: clamp(4rem, calc((100cqi - 516px) / 4.9), 8.25rem); }
 }
-.vw-swapleg__amount::placeholder { color: var(--faint); }
-.vw-swapleg__amount::-webkit-outer-spin-button,
-.vw-swapleg__amount::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-.vw-swapleg__amount[type=number] { -moz-appearance: textfield; appearance: textfield; }
-.vw-swapleg__amount--out { color: var(--up); }
-.vw-swapleg__amount--empty { color: var(--faint); }
-.vw-tokenchip-wrap { position: relative; flex-shrink: 0; }
-.vw-tokenchip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px 6px 6px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--field);
-  color: var(--fg);
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: border-color 150ms ease;
+/* In a phone's browser, whose own bars take the room, the title is one line, so that the
+   form's button is on the first screen. By the height of the phone, which stays as it is
+   while those bars come and go. */
+@media (max-width: 699px) and (max-device-height: 960px) and (display-mode: browser) {
+  .veil-swap .veil-job { gap: 14px; }
+  .veil-swap .veil-job .veil-lead { display: none; }
+  .veil-swap .veil-job .veil-shout { font-size: 10cqi; white-space: nowrap; }
+  .veil-swap .veil-job .veil-shout > span { display: inline; }
 }
-.vw-tokenchip:hover { border-color: var(--line); }
-.vw-tokenchip:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.vw-tokenchip svg { color: var(--muted); transition: transform 200ms var(--ease-in-out); }
-.vw-tokenchip[aria-expanded="true"] svg { transform: rotate(180deg); }
-.vw-swapflip {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  z-index: 2;
+/* The next step's buttons come up where the last one's stood. They take no press
+   for a moment, so that two quick presses are not one on each. Nor does what fills
+   in an amount, after the list of coins to pay with, which lies over it. */
+.veil-swap .veil-form__go { animation: veil-wake 500ms steps(1, end); }
+.veil-swap form > div:first-of-type:not(:has(.vw-assetmenu)) > .veil-form__picks,
+.veil-swap form > div:first-of-type:not(:has(.vw-assetmenu)) ~ .veil-swap__turn { animation: veil-wake 500ms steps(1, end); }
+@keyframes veil-wake { from { pointer-events: none; } to { pointer-events: auto; } }
+.veil-swap__turn { position: relative; display: grid; place-items: center; margin: -4px 0 -10px; }
+.veil-swap__turn::before { content: ''; position: absolute; top: 50%; right: 0; left: 0; border-top: 1px solid var(--line); }
+.veil-swap__turn > button {
+  position: relative;
+  display: grid;
+  place-items: center;
   width: 44px;
   height: 44px;
-  margin: -22px 0 0 -22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  border: 1.5px solid var(--edge);
   border-radius: 50%;
-  border: 5px solid var(--near-black);
-  background: var(--gold);
-  color: #0F0F0F;
+  background: var(--sand);
+  color: var(--fg);
   cursor: pointer;
-  transition: transform 200ms var(--ease-out);
+  transition: border-color 160ms var(--ease);
 }
-.vw-swapflip:hover:not(:disabled) { transform: rotate(180deg); }
-.vw-swapflip:disabled { opacity: 0.4; cursor: not-allowed; }
-.vw-swapflip:focus-visible { outline: 2px solid var(--off-white); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) {
-  .vw-swapflip, .vw-tokenchip svg { transition: none; }
+.veil-swap__turn svg { transition: transform 320ms var(--ease); }
+.veil-swap__turn > button:hover:not(:disabled) { border-color: currentColor; }
+.veil-swap__turn > button:hover:not(:disabled) svg { transform: rotate(180deg); }
+.veil-swap__turn > button:disabled { border-color: var(--line); color: var(--faint); cursor: not-allowed; }
+/* What comes back is said, not typed. */
+.veil-swap__gets { display: block; white-space: nowrap; }
+.veil-swap__gets[data-none] { color: var(--faint); }
+.veil-swap__from { margin-top: 2px; font-size: 0.9375rem; line-height: 1.5; color: var(--muted); }
+.veil-swap .veil-form[data-long='very'] .veil-amount { font-size: 1.9rem; line-height: 2.3; }
+/* The button of each step is on the first screen: a phone and a low window start
+   the page higher and set it closer. */
+@media (max-width: 1023px), (max-height: 820px) {
+  .veil-swap :is(.veil-page, .veil-job) { padding-top: 0; }
+  .veil-swap .veil-form { gap: 14px; padding-top: 14px; }
+  .veil-swap .veil-job h2 { scroll-margin-top: 18px; }
+  .veil-swap .veil-form .veil-form__amount .veil-amount { line-height: 3.85rem; }
+  .veil-swap .veil-form .veil-form__under { margin-top: 6px; }
+  .veil-swap .veil-form .veil-form__picks { margin-top: 10px; }
+  .veil-swap .veil-form .veil-rows > div { padding-block: 4px; }
+  .veil-swap .veil-form .veil-text { font-size: 0.9375rem; line-height: 1.5; }
+  .veil-swap .veil-form .veil-error { font-size: 0.875rem; }
 }
+/* In one column the terms come after the button. The check's heading is seen with
+   all that is under it, as far as its button, or the page goes up to it. The steps
+   after it come where it stood: what is under them moves, and not the page. */
+@container (max-width: 849px) {
+  .veil-swap form > .veil-swap__terms { order: 1; }
+  .veil-swap section.on-sand:has(dl) h2 { scroll-margin-bottom: 630px; }
+  .veil-swap [data-area='side'] { overflow-anchor: none; }
+}
+/* A sum has the same height while it is read, and whether it is short or long. In
+   one column it is as large as leaves room for its coin in the same line. */
+.veil-swap .veil-form .veil-form__said { line-height: 3.85rem; }
+.veil-swap .veil-form__said > span { line-height: 1; }
+@container (max-width: 849px) {
+  .veil-swap .veil-form .veil-form__said { font-size: min(3.5rem, calc((100cqi - 102px) / (var(--chars, 1) * 0.5))); }
+}
+.veil-swap :is(.veil-swap__gets, .veil-form__said) .veil-pending { height: 0.62em; font-size: inherit; vertical-align: 0; }
+/* On a narrow phone a row keeps to one line where it can, and the button stays higher. */
+@media (max-width: 389px) { .veil-swap .veil-form .veil-rows > div { column-gap: 8px; } }
+@media (max-width: 359px) {
+  .veil-swap .veil-form .veil-form__said { font-size: min(2.5rem, calc((100cqi - 102px) / (var(--chars, 1) * 0.5))); line-height: 2.75rem; }
+  .veil-swap .veil-form__line { gap: 8px; }
+  .veil-swap .veil-form__line .veil-chip { gap: 5px; padding-inline: 10px; }
+}
+.veil-swap__later { font-weight: 400; color: var(--muted); }
+.veil-swap__terms dd.veil-form__aside { flex: 1 0 100%; font-weight: 400; }
+/* As tall as a finger, in a line of small words. */
+.veil-swap__change { margin: -12px -12px -12px -4px; padding: 12px; }
+.veil-swap__change:focus-visible { outline-offset: -10px; border-radius: 18px; }
+.veil-swap__terms > .veil-swap__room { display: grid; gap: 10px; }
+.veil-swap__room dt { font-weight: 600; color: var(--fg); }
+.veil-swap__room dd { font-weight: 400; text-align: left; }
+.veil-swap__room .veil-seg > * { padding-inline: 16px; }
 
-.vw-swapcol { width: 560px; flex-shrink: 0; display: flex; flex-direction: column; gap: 1rem; }
-.vw-swapside { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
-@media (max-width: 1180px) { .vw-swapcol { width: 100%; } }
+/* A week of what one coin bought of another, drawn from left to right. The highest
+   and the lowest price stand at their own hours, over and under the line. */
+.veil-pairprice { display: grid; gap: 16px; container-type: inline-size; }
+.veil-pairprice > .veil-h3 { text-wrap: balance; }
+/* Two lines from the start, where it may take them. */
+@container (max-width: 435px) { .veil-pairprice > .veil-h3 { min-height: 2.6em; } }
+.veil-pairprice__box { position: relative; height: 176px; }
+.veil-pairprice__box.skeleton { border-radius: 18px; }
+.veil-pairprice__line { position: absolute; inset: 26px 6px 26px 0; }
+.veil-pairprice__line svg { display: block; width: 100%; height: 100%; overflow: visible; animation: veil-reveal 1100ms var(--ease) backwards; }
+.veil-pairprice__line path { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.veil-pairprice__line i { position: absolute; right: -6px; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: var(--accent); }
+.veil-pairprice__at { position: absolute; font-size: 0.875rem; line-height: 18px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.veil-pairprice__line > :is(i, span) { animation: veil-land 300ms 900ms var(--ease) backwards; }
+.veil-pairprice__days { display: flex; justify-content: space-between; gap: 16px; font-size: 0.875rem; line-height: 1.45; text-align: center; text-wrap: balance; color: var(--muted); }
+.veil-pairprice__days > :is(:first-child, :last-child) { flex-shrink: 0; }
+@keyframes veil-reveal { from { clip-path: inset(-6px 100% -6px -6px); } to { clip-path: inset(-6px); } }
+
+.veil-youhave__sum { flex-shrink: 0; font-size: 1.0625rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.veil-youhave button.veil-row { transition: padding 200ms var(--ease); }
+.veil-youhave button.veil-row:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+/* The coin that is paid with. */
+.veil-youhave .veil-list > li:has([aria-pressed='true']) { border-bottom: 1px solid var(--accent); box-shadow: inset 0 -2px var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .veil-swap__turn svg, .veil-youhave button.veil-row { transition: none; }
+  .veil-pairprice__line > :is(svg, i, span) { animation: none; }
+}

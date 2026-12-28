@@ -15,18 +15,22 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { PageHeader, PendingRows } from '@/components/ui/primitives'
+import { NairaOrders, nairaRows, useNairaOrders } from '@/components/NairaOrders'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
-import { openActivityFeed, useActivityFeed } from '@/lib/activityFeed'
+import { LIVE_PAUSE_MS, onLiveActivity, openActivityFeed, useActivityFeed } from '@/lib/activityFeed'
 import { peekFeePayerAddress } from '@/lib/feePayer'
+import { isNairaNetwork } from '@/lib/ngn'
+import { knownDepositAddresses } from '@/lib/offramp'
 import { walletSession } from '@/lib/walletStorage'
 import { refreshActivity } from '@/lib/homeRefresh'
 import { homeOf } from '@/lib/homeSnapshot'
+import { decodeMuxedContract } from '@veil/muxed-contract'
 import { StellarIdenticon } from '@/components/StellarIdenticon'
 import { useReverseName } from '@/hooks/useReverseName'
 import { formatTxAmount } from '@/lib/formatTxAmount'
 
-type Filter = 'all' | 'sent' | 'received' | 'swapped'
+type Filter = 'all' | 'sent' | 'received' | 'swapped' | 'naira'
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -54,7 +58,7 @@ function short(value: string): string {
   return value.length > 14 ? `${value.slice(0, 6)}…${value.slice(-6)}` : value
 }
 
-function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
+function ActivityRow({ tx, toCashOut, onSelect }: { tx: TxRecord; toCashOut: boolean; onSelect: () => void }) {
   const { name } = useReverseName(tx.counterparty)
   const displayParty = name ?? short(tx.counterparty)
 
@@ -65,10 +69,11 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
       onClick={onSelect}
     >
       <span style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
-        <StellarIdenticon address={tx.counterparty} />
+        {/* A deposit address (W…) has the picture of the wallet it pays. */}
+        <StellarIdenticon address={decodeMuxedContract(tx.counterparty)?.contract ?? tx.counterparty} />
         <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
-          <span style={{ fontSize: '14px', fontWeight: 500 }}>{label(tx)}</span>
-          <span className="vw-meta">{displayParty}</span>
+          <span style={{ fontSize: '14px', fontWeight: 500, overflowWrap: 'anywhere' }}>{tx.deposit ?? (toCashOut ? 'Sent to cash out' : label(tx))}</span>
+          <span className="vw-meta">{tx.deposit && 'From '}{tx.toSelf ? 'yourself' : displayParty}</span>
         </span>
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', flexShrink: 0 }}>
@@ -84,9 +89,9 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
         ) : (
           <span
             className="font-mono"
-            style={{ fontSize: '14px', color: tx.type === 'received' ? 'var(--up)' : 'var(--fg)' }}
+            style={{ fontSize: '14px', color: tx.type === 'received' && !tx.toSelf ? 'var(--up)' : 'var(--fg)' }}
           >
-            {tx.type === 'sent' ? '-' : '+'}{formatTxAmount(tx.amount)} {tx.asset}
+            {tx.toSelf ? '' : tx.type === 'sent' ? '-' : '+'}{formatTxAmount(tx.amount)} {tx.asset}
           </span>
         )}
         <span className="vw-meta">{when(tx.timestamp)}</span>
@@ -110,8 +115,24 @@ export default function ActivityPage() {
   useEffect(() => {
     if (!wallet) return
     openActivityFeed(wallet, homeOf(wallet).activity ?? [])
-    void refreshActivity(wallet, peekFeePayerAddress()).then(() => setReading(false))
+    const read = () => refreshActivity(wallet, peekFeePayerAddress()).then(() => setReading(false))
+    void read()
+    // What the live stream tells of has no name: a payment to a deposit address gets its own when it is read again.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = onLiveActivity(() => { timer ??= setTimeout(() => { timer = undefined; void read() }, LIVE_PAUSE_MS) })
+    return () => {
+      stop()
+      clearTimeout(timer)
+    }
   }, [wallet])
+
+  // What was bought and paid out in naira is real money, so it is here on mainnet only.
+  const [naira, setNaira] = useState<{ account: string | null; paidTo: string[] } | null>(null)
+  useEffect(() => {
+    if (wallet && isNairaNetwork()) setNaira({ account: peekFeePayerAddress(), paidTo: knownDepositAddresses() })
+  }, [wallet])
+  const kept = useNairaOrders(naira?.account ?? null, naira !== null)
+  const inNaira = kept ? nairaRows(kept.orders, kept.bills) : []
 
   const rows = filter === 'all' ? transactions : transactions.filter((t) => t.type === filter)
 
@@ -131,10 +152,17 @@ export default function ActivityPage() {
             {f.label}
           </button>
         ))}
+        {inNaira.length > 0 && (
+          <button type="button" className={filter === 'naira' ? 'vw-chip vw-chip--active' : 'vw-chip'} aria-pressed={filter === 'naira'} onClick={() => setFilter('naira')}>
+            In naira
+          </button>
+        )}
       </div>
 
       <div className="vw-panel" style={{ marginTop: '20px', padding: '8px 28px 18px' }}>
-        {reading && transactions.length === 0 ? (
+        {filter === 'naira' ? (
+          <NairaOrders rows={inNaira} />
+        ) : reading && transactions.length === 0 ? (
           <PendingRows count={6} className="vw-listrow" icon={32} />
         ) : rows.length === 0 ? (
           <p style={{ fontSize: '13px', color: 'var(--muted)', padding: '20px 0' }}>
@@ -149,6 +177,7 @@ export default function ActivityPage() {
             <ActivityRow
               key={tx.id}
               tx={tx}
+              toCashOut={tx.type === 'sent' && (naira?.paidTo.includes(tx.counterparty) ?? false)}
               onSelect={() => setSelected(tx)}
             />
           ))

@@ -167,4 +167,22 @@ describe('online asset verification', () => {
     assert.equal(result.ok, false);
     assert.equal(result.networkError, true);
   });
+
+  test('treats a stellar.toml 404 as a network error, not a verification failure', async () => {
+    // The issuer's CDN can return 404 for the toml file without the registry
+    // being wrong. This is what filed issue #983: circle.com returned HTTP 404
+    // for stellar.toml and the verifier counted it as a registry mismatch and
+    // created an alert issue. The issuer identity check on Horizon is the real
+    // security gate; a missing toml is an infrastructure hiccup at a third
+    // party.
+    const issuer = USDT0_ISSUER;
+    const result = await checkAssetOnline(usdt0(), {
+      fetchImpl: stubFetch({
+        account: { account_id: issuer, home_domain: 'example.org' },
+        tomlStatus: 404,
+      }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.networkError, true, 'a stellar.toml 404 must be a network error, not a registry alert');
+  });
 });
