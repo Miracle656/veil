@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, Bytes, BytesN, Env, Map};
+use soroban_sdk::{contracttype, Address, Bytes, BytesN, Env, Map, Vec};
 
 
 /// Stores details of a pending guardian recovery request.
@@ -19,9 +19,10 @@ pub enum DataKey {
     /// SHA-256 preimage of the expected rpIdHash (e.g. "localhost" or "veil.app").
     /// Stored at init time; compared against auth_data[0..32] in __check_auth.
     RpId,
-    /// The expected WebAuthn origin (e.g. "https://veil.app").
-    /// Stored at init time; extracted from clientDataJSON and compared in __check_auth.
-    Origin,
+    /// The accepted WebAuthn origins (e.g. "https://veil.app" and the Android
+    /// app's "android:apk-key-hash:..."). Stored at init time; the origin in
+    /// clientDataJSON must equal one of them in __check_auth.
+    Origins,
     /// Stores a PendingRecovery struct while a guardian recovery is in progress.
     RecoveryPending,
     /// Strictly monotonic u64 nonce to prevent signature replay attacks.
@@ -176,14 +177,14 @@ pub fn get_rp_id(env: &Env) -> Option<Bytes> {
 
 // â”€â”€ Origin â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-/// Persist the expected WebAuthn origin (e.g. "https://veil.app").
-pub fn set_origin(env: &Env, origin: &Bytes) {
-    env.storage().instance().set(&DataKey::Origin, origin);
+/// Persist the accepted WebAuthn origins.
+pub fn set_origins(env: &Env, origins: &Vec<Bytes>) {
+    env.storage().instance().set(&DataKey::Origins, origins);
 }
 
-/// Retrieve the stored origin.
-pub fn get_origin(env: &Env) -> Option<Bytes> {
-    env.storage().instance().get(&DataKey::Origin)
+/// Retrieve the accepted origins.
+pub fn get_origins(env: &Env) -> Option<Vec<Bytes>> {
+    env.storage().instance().get(&DataKey::Origins)
 }
 
 // ── Nonce ───────────────────────────────────────────────────────────────────

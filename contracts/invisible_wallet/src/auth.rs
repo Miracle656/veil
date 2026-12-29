@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Bytes, BytesN, Env};
+use soroban_sdk::{contracttype, Bytes, BytesN, Env, Vec};
 use crate::WalletError;
 
 pub(crate) mod expiration;
@@ -184,6 +184,24 @@ pub fn verify_origin(
     }
 
     Ok(())
+}
+
+/// Assert that the `origin` in `clientDataJSON` equals one of `origins`.
+///
+/// Each comparison is the exact, whole-value match of [`verify_origin`]; there is
+/// no prefix or wildcard matching.
+pub fn verify_origin_in(
+    client_data_json: &Bytes,
+    origins: &Vec<Bytes>,
+) -> Result<(), WalletError> {
+    if origins
+        .iter()
+        .any(|origin| verify_origin(client_data_json, &origin).is_ok())
+    {
+        Ok(())
+    } else {
+        Err(WalletError::OriginMismatch)
+    }
 }
 
 // ── Signature verification ────────────────────────────────────────────────────

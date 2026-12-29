@@ -202,7 +202,7 @@ pub fn setup(env: &Env) -> (InvisibleWalletClient, [u8; 65], SigningKey) {
     client.init(
         &BytesN::from_array(env, &pub_bytes),
         &str_to_bytes(env, RP_ID),
-        &str_to_bytes(env, ORIGIN),
+        &soroban_sdk::vec![&env, str_to_bytes(env, ORIGIN)],
     );
     (client, pub_bytes, sk)
 }

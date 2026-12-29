@@ -42,7 +42,7 @@ fn setup_wallet_with_guardian(env: &Env) -> (Address, Address) {
     client.init(
         &mock_public_key(env, 0x01),
         &Bytes::from_slice(env, b"localhost"),
-        &Bytes::from_slice(env, b"http://localhost:3000"),
+        &soroban_sdk::vec![&env, Bytes::from_slice(env, b"http://localhost:3000")],
     );
     let guardian = Address::generate(env);
     client.set_guardian(&guardian);
