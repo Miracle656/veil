@@ -156,7 +156,19 @@ describe('snapshotFromHorizon', () => {
         ],
         subentry_count: 3,
       }),
-    ).toEqual({ xlm: 6.865085, subentryCount: 3 });
+    ).toEqual({ xlm: 6.865085, subentryCount: 3, hasOtherAssets: false });
+  });
+
+  it('notices a balance in another asset', () => {
+    expect(
+      snapshotFromHorizon({
+        balances: [
+          { asset_type: 'credit_alphanum4', balance: '31.0700000' },
+          { asset_type: 'native', balance: '7.8776763' },
+        ],
+        subentry_count: 3,
+      }),
+    ).toEqual({ xlm: 7.8776763, subentryCount: 3, hasOtherAssets: true });
   });
 
   it('reports zero rather than null for an account with no XLM line', () => {
@@ -165,6 +177,7 @@ describe('snapshotFromHorizon', () => {
     expect(snapshotFromHorizon({ balances: [], subentry_count: 0 })).toEqual({
       xlm: 0,
       subentryCount: 0,
+      hasOtherAssets: false,
     });
   });
 });
