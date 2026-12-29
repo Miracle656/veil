@@ -136,6 +136,7 @@
     "test": "jest",
     "test:network": "jest --config jest.network.config.cjs --runInBand",
     "test:vitest": "vitest run --coverage",
+    "test:e2e:local": "jest --config jest.e2e.config.cjs",
     "size": "npm run build && size-limit",
     "test:surface": "jest api-surface.test.ts",
     "verify:exports": "npm run build && node scripts/verify-exports.js",
