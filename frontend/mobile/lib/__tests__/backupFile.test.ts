@@ -36,6 +36,7 @@ const OVERRIDES = {
 describe('collectWalletMetadata network stamping', () => {
   afterEach(() => {
     delete process.env['EXPO_PUBLIC_NETWORK_PASSPHRASE'];
+    delete process.env['EXPO_PUBLIC_FACTORY_CONTRACT_ID'];
     mockGetNetwork.mockReset();
     mockGetNetwork.mockImplementation(() => ({
       name: 'mainnet',
@@ -96,6 +97,45 @@ describe('collectWalletMetadata network stamping', () => {
 
     await expect(collectWalletMetadata({ ...OVERRIDES })).rejects.toThrow(
       'No network passphrase is configured for Stellar Mainnet.',
+    );
+  });
+
+  it('falls back to the active network factory when no override is supplied', async () => {
+    const metadata = await collectWalletMetadata({ ...OVERRIDES });
+
+    expect(metadata.factoryAddress).toBe('CMAINNETFACTORY');
+  });
+
+  it('does not let the bare factory env var stamp a mainnet backup', async () => {
+    process.env['EXPO_PUBLIC_FACTORY_CONTRACT_ID'] = 'CBAREFACTORY';
+
+    const metadata = await collectWalletMetadata({ ...OVERRIDES });
+
+    expect(metadata.factoryAddress).toBe('CMAINNETFACTORY');
+  });
+
+  it('keeps an explicit factory override', async () => {
+    const metadata = await collectWalletMetadata({
+      ...OVERRIDES,
+      factoryAddress: ' COVERRIDEFACTORY ',
+    });
+
+    expect(metadata.factoryAddress).toBe('COVERRIDEFACTORY');
+  });
+
+  it('fails clearly when the active network has no factory contract ID', async () => {
+    mockGetNetwork.mockReturnValue({
+      name: 'mainnet',
+      displayName: 'Stellar Mainnet',
+      networkPassphrase: 'Public Global Network',
+      horizonUrl: 'https://horizon.stellar.org',
+      rpcUrl: 'https://example.test/rpc',
+      factoryContractId: '',
+      friendbotUrl: null,
+    });
+
+    await expect(collectWalletMetadata({ ...OVERRIDES })).rejects.toThrow(
+      'No factory contract ID is configured for Stellar Mainnet.',
     );
   });
 });

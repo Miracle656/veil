@@ -88,13 +88,24 @@ export async function collectWalletMetadata(
     );
   }
 
+  // A backup without a factory address cannot be restored, because the wallet
+  // address is derived from the factory that deployed it. Fall back to the
+  // active network's resolved factory (network-scoped env wins in lib/network.ts)
+  // instead of the bare env var, which is testnet-scoped in practice.
+  const factoryAddress =
+    overrides.factoryAddress?.trim() || getNetwork().factoryContractId;
+  if (!factoryAddress) {
+    throw new BackupError(
+      `No factory contract ID is configured for ${getNetwork().displayName}.`
+    );
+  }
+
   return {
     version: 1,
     address,
     signers,
     settings: overrides.settings ?? (await readSettings()),
-    factoryAddress:
-      overrides.factoryAddress || process.env['EXPO_PUBLIC_FACTORY_CONTRACT_ID']?.trim() || undefined,
+    factoryAddress,
     networkPassphrase,
     rpId: overrides.rpId || process.env['EXPO_PUBLIC_RP_ID']?.trim() || undefined,
     createdAt: overrides.createdAt ?? Date.now(),
