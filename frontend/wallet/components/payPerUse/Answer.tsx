@@ -11,7 +11,7 @@ export function Answer({ text }: { text: string }) {
   const { message, rows, raw } = describeAnswer(text)
   return (
     <>
-      {message && <p className="font-lora text-[1.375rem] leading-snug">{message}</p>}
+      {message && <p className="font-lora text-[1.375rem] leading-snug [overflow-wrap:anywhere]">{message}</p>}
       {rows.length > 0 && (
         <dl className="veil-rows">
           {rows.map((row) => (

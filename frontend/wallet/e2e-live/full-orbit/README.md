@@ -33,4 +33,5 @@ A page that stops leaves a picture of itself in `results/`. GitHub runs it every
 [Live demo](https://github.com/Miracle656/veil/actions/workflows/live-demo.yml).
 
 **What it does not show.** The passkey is Chrome's own test authenticator, not a phone's or a laptop's. Deposits
-from another chain need a browser wallet with test USDC, and are not in it. Nor is the Android app.
+from another chain need a browser wallet with test USDC, and are not in it. Nor is the Android app. On Pay per use it
+pays in USDC; paying in EURC needs test EURC from Circle's faucet.

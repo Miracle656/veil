@@ -19,7 +19,7 @@ jest.mock('../../lib/payPerUse', () => ({
   ...jest.requireActual('../../lib/payPerUse'),
   spendingUnits: (of: string) => mockSpendingUnits(of),
   checkPrice: (...asked: unknown[]) => mockCheckPrice(...asked),
-  payAndFetch: () => mockPayAndFetch(),
+  payAndFetch: (...paid: unknown[]) => mockPayAndFetch(...paid),
 }))
 
 import PayPerUsePage from '../../app/pay-per-use/page'
@@ -86,4 +86,33 @@ it('offers test money when the payment finds too little of it', async () => {
   expect(screen.getByRole('alert').textContent).toBe('Your spending account needs 0.01 test USDC. Get some first.')
   expect(button('Get 0.05 test USDC').disabled).toBe(false)
   expect(button('Pay 0.01 USDC and get it').disabled).toBe(true)
+})
+
+// Breaks: more is paid than the button said.
+it('pays with the price it showed, and shows no old price once it went up', async () => {
+  mockPayAndFetch.mockRejectedValue(new X402Refused('Its price has gone up.', 'price_went_up'))
+  await open()
+  await press(button('Check the price'))
+  await press(button(/^Pay 0\.01 USDC/))
+  expect(mockPayAndFetch.mock.calls[0][4]).toBe(100_000n)
+  expect(screen.getByRole('alert').textContent).toBe('Its price has gone up.')
+  expect(screen.queryByText('It costs')).toBeNull()
+  button('Check the price')
+})
+
+// Breaks: after "Back" a keyboard starts again at the top of the page.
+it('takes the keyboard back to the form', async () => {
+  await open()
+  await press(button('Check the price'))
+  await press(button('Back'))
+  expect(document.activeElement?.textContent).toBe('What to ask for')
+})
+
+// Breaks: "Look for it again" seems to do nothing.
+it('says that the euros are not there yet', async () => {
+  mockSpendingUnits.mockResolvedValue(0n)
+  await open()
+  await press(screen.getByRole('radio', { name: /EURC/ }))
+  await press(button('Look for it again'))
+  expect(screen.getByRole('status').textContent).toContain('0 EURC in your spending account')
 })

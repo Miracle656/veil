@@ -81,8 +81,10 @@ it.each([
   await press('Create the wallet')
   if (id === 'use') await press('Pay 1 XLM')
   for (const name of buttons) await press(name)
-  expect(heading()).toBe('It did not finish')
+  expect(heading()).toBe('That should not have happened')
+  expect(screen.getByRole('alert').textContent).toContain('Please report it')
   expect(step(id).dataset.status).toBe('failed')
+  expect(step(id).textContent).toContain('It did not work.')
   screen.getByText(said)
 })
 

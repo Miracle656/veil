@@ -48,6 +48,7 @@ export function StepList({ steps, at, locked, isReady, onLook }: {
                 ) : (
                   <strong>{step.title}</strong>
                 )}
+                {status === 'failed' && <p className="veil-small">It did not work.</p>}
                 {done && (
                   <p className="veil-small">
                     {done.said}

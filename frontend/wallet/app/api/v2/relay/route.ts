@@ -44,7 +44,7 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 const CALLS_PER_HOUR = 60
-const WALLETS_PER_HOUR = 5
+const WALLETS_PER_HOUR = 12
 const HOUR_MS = 3_600_000
 /** Base64 XDR, generous for a passkey plus an ML-DSA-65 signature. */
 const MAX_XDR_CHARS = 64_000

@@ -431,6 +431,7 @@ body {
 .veil-way { --stop: 56px; list-style: none; }
 .veil-way li { position: relative; display: grid; grid-template-columns: var(--stop) minmax(0, 1fr); align-items: center; gap: 18px; padding-bottom: 26px; }
 .veil-way li:last-child { padding-bottom: 0; }
+.veil-way li > div { overflow-wrap: anywhere; }
 .veil-way li:not(:last-child)::after { content: ''; position: absolute; top: var(--stop); bottom: 0; left: calc(var(--stop) / 2 - 1px); width: 2px; background: var(--edge); }
 .veil-way__stop { display: grid; place-items: center; width: var(--stop); height: var(--stop); border: 1.5px solid var(--edge); border-radius: 50%; transition: border-color 300ms var(--ease), box-shadow 300ms var(--ease); }
 .veil-way strong { font-size: 1.1875rem; font-weight: 600; letter-spacing: -0.01em; }

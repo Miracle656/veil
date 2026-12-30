@@ -125,7 +125,9 @@ async function payPerUse(visitor) {
 async function noSeedPhrase(visitor) {
   await visitor.open('/v2-test')
   await visitor.press('Make a test passkey')
+  await visitor.reads(/You use a test passkey/)
   await visitor.press('Check it')
+  await visitor.reads(/This passkey can do it/)
   await visitor.press('Create the wallet')
   await visitor.reads(/The wallet is there/)
   await visitor.did('made a wallet whose keys come from the passkey')
@@ -146,4 +148,4 @@ export const PAGES = {
 }
 
 /** Every page that a visit opens. The last stands for the one behind Kemi's link. */
-export const PATHS = ['/perps', '/yield', '/agent-limits', '/receive/addresses', '/pay/kemi?n=testnet', '/v2-test', '/pay-per-use']
+export const PATHS = ['/perps', '/yield', '/agent-limits', '/receive/addresses', '/v2-test', '/pay-per-use', '/pay/kemi?n=testnet']

@@ -4,3 +4,7 @@
 .veil-v2-steps > section { display: grid; gap: 16px; }
 /* Its first line is long, so its size goes by the room beside the form. */
 @container (min-width: 860px) { .veil-job:has(.veil-v2-steps) .veil-shout { font-size: clamp(3.75rem, calc((100cqi - 516px) / 6.6), 7rem); } }
+@container (max-width: 859px) { .veil-job:has(.veil-v2-steps) .veil-shout > span { display: block; } }
+/* Where it is narrow the long names of what came of a step wrap, and the short words beside them stay whole. */
+.veil-job:has(.veil-v2-steps) .veil-rows dt { flex-shrink: 1; }
+.veil-job:has(.veil-v2-steps) .veil-rows dd { min-width: min-content; overflow-wrap: break-word; }

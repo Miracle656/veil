@@ -129,7 +129,7 @@ export function V2Test() {
       </p>
       <p className="veil-hint">
         A test passkey is called “Veil v2 testnet test”, and you can delete it afterwards. Keep it in Google Password
-        Manager, in Chrome, or in Apple’s Passwords app: not every passkey can make this wallet’s keys.
+        Manager or in Apple’s Passwords app: not every passkey can make this wallet’s keys.
       </p>
     </Stage>
   )
@@ -152,19 +152,19 @@ export function V2Test() {
   const came =
     state?.status === 'running' ? (
       <Stage is="wait" title={step.doing}>
-        <p className="veil-text">{step.noPrompt ? 'It signs with its own key, so you are not asked for anything.' : 'Approve it with your passkey.'}</p>
+        <p className="veil-text">{step.noPrompt ? 'It signs with its own key, so you are not asked for anything.' : 'Approve it with your passkey. Stellar then takes a few seconds.'}</p>
       </Stage>
     ) : state?.status === 'failed' ? (
       noPrf ? (
         <Stage is="failed" title="This passkey can’t do it" go={startOverButton('Choose another passkey', true)}>
           <p role="alert" className="veil-text">
-            Where it is kept, it can’t make keys yet. Use one kept in Google Password Manager, in Chrome, or in Apple’s
-            Passwords app.
+            Where it is kept, it can’t make keys yet. Use one kept in Google Password Manager or in Apple’s Passwords
+            app.
           </p>
         </Stage>
       ) : (
-        <Stage is="failed" title="It did not finish" go={<>{goButton(step, 'Try again')}{startOverButton('Start over')}</>}>
-          {state.error && <p role="alert" className="veil-text">{state.error}</p>}
+        <Stage is="failed" title={state.result ? 'That should not have happened' : 'It did not finish'} go={<>{goButton(step, 'Try again')}{startOverButton('Start over')}</>}>
+          <p role="alert" className="veil-text">{state.error ?? 'The wallet must not allow this. Please report it.'}</p>
           {lines}
         </Stage>
       )
@@ -208,7 +208,7 @@ export function V2Test() {
             <Shout lines={['No seed phrase,', 'no fees *']} thing="card" />
             <p className="veil-lead">
               This is the second version of Veil’s wallet. Your passkey makes its keys each time you use it, so there is
-              nothing to write down. Veil pays the network’s fees.
+              nothing to write down, and it pays no network fees.
             </p>
             <ul className="veil-facts">
               <li>On testnet</li>

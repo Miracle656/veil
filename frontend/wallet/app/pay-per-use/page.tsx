@@ -124,6 +124,7 @@ function PayPerUsePage() {
     // Unknown, not zero.
     const units = await spendingUnits(of).catch(() => 'unread' as const)
     if (read === lastRead.current) setHeld(units)
+    return units
   }, [])
 
   useEffect(() => {
@@ -176,6 +177,8 @@ function PayPerUsePage() {
         setNotice({ text: message(e), ok: false })
         // It said what is missing, so the button that gets it has to be there.
         if (e instanceof X402Refused && e.code === 'no_funds') void refreshHeld(currency)
+        // The price on the screen is no longer its price.
+        if (e instanceof X402Refused && e.code === 'price_went_up') setPrice(null)
       }
     } finally {
       setBusy(null)
@@ -190,11 +193,11 @@ function PayPerUsePage() {
 
   const onPay = () =>
     run('pay', async () => {
-      if (!wallet) return
+      if (!wallet || price?.kind !== 'priced') return
       setApproved(false)
       await requirePasskey()
       setApproved(true)
-      const result = await payAndFetch(wallet, url.trim(), limit, currency)
+      const result = await payAndFetch(wallet, url.trim(), limit, currency, BigInt(price.offer.amount))
       const entry = entryFor(url.trim(), result, Date.now())
       if (entry) setPaid(recordPaid(walletLocal, wallet, entry))
       // Paid or not is known from here on, whatever happens to the answer.
@@ -224,6 +227,13 @@ function PayPerUsePage() {
       })
     })
 
+  const onLookForEurc = () =>
+    run('look', async () => {
+      const units = await refreshHeld('EURC')
+      if (units === 'unread') setNotice({ text: 'Your balance could not be read. Try again.', ok: false })
+      else if ((units ?? 0n) < needs) setNotice({ text: `There is ${sum(units ?? 0n)} EURC in your spending account so far.`, ok: true })
+    })
+
   const onCopyAddress = async () => {
     try {
       await navigator.clipboard.writeText(spendingAccountAddress())
@@ -240,7 +250,8 @@ function PayPerUsePage() {
 
   // What there is to spend, against what one request may cost: the price once it is known, and the limit until then.
   const known = typeof held === 'bigint' || held === null
-  const short = isTestnet && known && (held ?? 0n) < (priced ? BigInt(priced.offer.amount) : limitUnits(limit) ?? 0n)
+  const needs = priced ? BigInt(priced.offer.amount) : limitUnits(limit) ?? 0n
+  const short = isTestnet && known && (held ?? 0n) < needs
 
   const asked: Asked = outcome
     ? outcome.is === 'unknown'
@@ -291,13 +302,15 @@ function PayPerUsePage() {
       {busy === 'trustline' ? 'Adding EURC…' : 'Let my spending account hold EURC'}
     </button>
   ) : (
-    <button type="button" className="btn-gold" disabled={busy !== null} onClick={() => void refreshHeld('EURC')}>
-      Look for it again
+    <button type="button" className="btn-gold" disabled={busy !== null} onClick={onLookForEurc}>
+      {busy === 'look' ? 'Looking…' : 'Look for it again'}
     </button>
   )
 
   const form = (
     <div className="veil-form on-sand">
+      {/* Where the keyboard goes on the way back to the form. */}
+      <h2 className="sr-only">What to ask for</h2>
       <div>
         <label htmlFor="x402-url" className="veil-label">Web address</label>
         <input
@@ -310,7 +323,7 @@ function PayPerUsePage() {
           placeholder="https://…"
           value={url}
           readOnly={busy !== null}
-          onChange={(e) => { setUrl(e.target.value); setPrice(null) }}
+          onChange={(e) => { setUrl(e.target.value); setPrice(null); setNotice(null) }}
           className="input-field"
         />
         {isTestnet && url.endsWith(DEMO_PATH) && (
@@ -345,7 +358,7 @@ function PayPerUsePage() {
               role="radio"
               aria-checked={limit === c}
               disabled={busy !== null}
-              onClick={() => { setLimit(c); saveLimit(walletLocal, c); setPrice(null) }}
+              onClick={() => { setLimit(c); saveLimit(walletLocal, c); setPrice(null); setNotice(null) }}
             >
               {c}
             </button>
@@ -422,9 +435,12 @@ function PayPerUsePage() {
         {outcome.answer !== null && <Answer text={outcome.answer} />}
       </Stage>
     ) : outcome.is === 'unsure' ? (
-      <Stage is="check" title="Sent, not confirmed" go={onceMore('Back')}>
+      <Stage is="check" title={outcome.status === 402 ? 'It did not take the payment' : 'Sent, not confirmed'} go={onceMore('Back')}>
         <p role="alert" className="veil-text">
-          The payment was sent, but the server did not confirm it. Look at what you have paid, and at your activity, before paying again.
+          {outcome.status === 402
+            ? 'The payment was sent, and the server says it did not accept it.'
+            : 'The payment was sent, but the server did not confirm it.'}{' '}
+          Look at what you have paid, and at your activity, before paying again.
         </p>
         {outcome.answer !== null && <Answer text={outcome.answer} />}
       </Stage>
