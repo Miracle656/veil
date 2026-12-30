@@ -3,9 +3,9 @@
  * out, and moving it from one place to another.
  *
  * A place is one on the list of the network it is on (lib/yield/places.ts): on
- * testnet Blend's two lending pools and DeFindex's USDC vault, for Blend's test
- * USDC; on mainnet Blend's Fixed v2.1 pool, and Fixed V2 to take out of, for
- * Circle's USDC. Anything else is refused. Every transaction comes from the spending
+ * testnet Blend's Testnet v2.1 pool and DeFindex's USDC vault, and TestnetV2 to
+ * take out of, for Blend's test USDC; on mainnet Blend's Fixed v2.1 pool, and
+ * Fixed V2 to take out of, for Circle's USDC. Anything else is refused. Every transaction comes from the spending
  * account, as Earn's do: the passkey approves on this device, then the
  * spending account's key signs and pays (lib/sorobanTx.ts).
  *

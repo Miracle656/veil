@@ -90,6 +90,17 @@ const loaderOf =
 
 const bothPools = () => ({ [v2.id]: poolFrom(recordedPool(v2.id)), [v21.id]: poolFrom(recordedPool(v21.id)) })
 
+/** Someone with 100.00 in TestnetV2, from when Veil still put money into it, and no shares of the vault. */
+const OLD_LENDER = Keypair.random().publicKey()
+const holdsNoShares = () =>
+  answerSimulations((call) =>
+    call.contract === vault.id && call.fn === 'balance' ? nativeToScVal(0n, { type: 'i128' }) : undefined,
+  )
+function withOldMoney() {
+  mockPools.set(v2.id, poolFrom(recordedPool(v2.id), { supplied: { [OLD_LENDER]: 1_000_000_000n } }))
+  holdsNoShares()
+}
+
 /**
  * The vault's recorded fetch_total_managed_funds answer, with `idle` idle and
  * `invested` in its one strategy, which lends to TestnetV2.
@@ -143,7 +154,7 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks())
 
 describe('the group', () => {
-  it('is USDC (Blend test), in TestnetV2, Testnet v2.1 and the vault, with Spectra greyed', async () => {
+  it('is USDC (Blend test), in Testnet v2.1 and the vault, with Spectra greyed', async () => {
     expect([v2.name, v21.name]).toEqual(['TestnetV2', 'Testnet v2.1'])
     const group = await readYieldGroup(null, net)
     expect(group.label).toBe('USDC (Blend test)')
@@ -153,19 +164,33 @@ describe('the group', () => {
     expect(SPECTRA_GREYED.note).toBe('Mainnet only. Its router is not on testnet.')
   })
 
-  it('sorts the places by rate: Testnet v2.1, then TestnetV2, then the vault, which earns nothing', async () => {
-    const group = await readYieldGroup(null, net)
-    expect(group.venues.map((venue) => [venue.kind, venue.id, venue.figures?.rate])).toEqual([
+  // Breaks: TestnetV2 is offered to people who have nothing in it.
+  it('leaves TestnetV2 out for someone with nothing in it, and for no one in particular', async () => {
+    const forNobody = await readYieldGroup(null, net)
+    expect(forNobody.venues.map((venue) => [venue.kind, venue.id, venue.figures?.rate])).toEqual([
       ['pool', v21.id, 0.1832927847514647],
-      ['pool', v2.id, 0.1819835771327507],
       ['vault', vault.id, 0],
+    ])
+    holdsNoShares()
+    const newcomer = await readYieldGroup(Keypair.random().publicKey(), net)
+    expect(newcomer.venues.map((venue) => venue.id)).toEqual([v21.id, vault.id])
+  })
+
+  it('shows it, by rate, to someone who has money there, only to take it out', async () => {
+    withOldMoney()
+    const group = await readYieldGroup(OLD_LENDER, net)
+    expect(group.venues.map((venue) => [venue.id, venue.figures?.rate, venue.figures?.held, venue.takeOutOnly])).toEqual([
+      [v21.id, 0.1832927847514647, 0n, undefined],
+      [v2.id, 0.1819835771327507, 1_000_000_000n, true],
+      [vault.id, 0, 0n, undefined],
     ])
     expect(group.venues.every((venue) => venue.asset === BLEND_TEST_USDC.contract && venue.unread === null)).toBe(true)
   })
 
-  it('puts a place it could not read after every place it could, and never shows it as 0', async () => {
+  it('shows it when it could not be read, after every place it could, and never as 0', async () => {
     mockPools.delete(v2.id)
-    const group = await readYieldGroup(null, net)
+    holdsNoShares()
+    const group = await readYieldGroup(OLD_LENDER, net)
     expect(group.venues.map((venue) => venue.id)).toEqual([v21.id, vault.id, v2.id])
     const [, , unread] = group.venues
     expect(unread.figures).toBeNull()
@@ -409,7 +434,8 @@ describe('order', () => {
 
 describe('a better rate', () => {
   it('states the higher rate elsewhere, the gap, and that moving is two transactions', async () => {
-    const { venues } = await readYieldGroup(null, net)
+    withOldMoney()
+    const { venues } = await readYieldGroup(OLD_LENDER, net)
     const better = betterRate(venues, v2.id)
     expect(better?.to.id).toBe(v21.id)
     // 18.33% less 18.20%, as shown.

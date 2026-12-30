@@ -1,6 +1,6 @@
 # Veil Wallet
 
-The Veil Wallet is a Progressive Web App (PWA) built with Next.js 14. It is the primary user-facing application for the Veil ecosystem — a passkey-powered smart wallet on Stellar Soroban where users authenticate with biometrics (Face ID, fingerprint, Windows Hello) instead of seed phrases or private keys.
+The Veil Wallet is a Progressive Web App (PWA) built with Next.js 16. It is the primary user-facing application for the Veil ecosystem — a passkey-powered smart wallet on Stellar Soroban where users authenticate with biometrics (Face ID, fingerprint, Windows Hello) instead of seed phrases or private keys.
 
 **Live:** https://app.useveilapp.xyz
 
@@ -158,7 +158,7 @@ If the browser cache is cleared (wiping `localStorage`):
 
 | | |
 |---|---|
-| Framework | Next.js 14 (App Router) |
+| Framework | Next.js 16 (App Router) |
 | Language | TypeScript |
 | Styling | CSS custom properties + utility classes (no Tailwind in production styles) |
 | Stellar SDK | `@stellar/stellar-sdk` v14 |
@@ -213,6 +213,9 @@ npm run typecheck
 npm run build
 npm start
 ```
+
+A production build has no `/v2-test` and no `/agent-limits` page, unless it is made with
+`NEXT_PUBLIC_V2_TEST=1` in `.env.local`. `npm run dev` always has both.
 
 ---
 

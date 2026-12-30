@@ -31,14 +31,22 @@ export type BlendLendingPool = {
   name: string
   /** The Blend factory that deployed it; its `is_pool` answers true for `id`. */
   factory: string
+  /** Veil puts no money into it; what is in it can be taken out or moved. */
+  takeOutOnly?: boolean
 }
 
-/** Blend's two public testnet lending pools. Earn leaves them out; Yield and Home read them. */
+/**
+ * Blend's two public testnet lending pools. New money goes into Testnet v2.1,
+ * on Blend's newer factory and backstop, as it goes into Fixed v2.1 on
+ * mainnet. TestnetV2, on the older ones, is only to take money out of, as Fixed
+ * V2 is there. Earn leaves both out; Yield and Home read them.
+ */
 export const BLEND_LENDING_POOLS_TESTNET: readonly BlendLendingPool[] = [
   {
     id: 'CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF',
     name: 'TestnetV2',
     factory: 'CDV6RX4CGPCOKGTBFS52V3LMWQGZN3LCQTXF5RVPOOCG4XVMHXQ4NTF6',
+    takeOutOnly: true,
   },
   {
     id: 'CB3447A446DY3USGWPIDXTNQHF5EX24XDQA2EN6TAZP62JTPBTNOA52Q',

@@ -73,12 +73,13 @@ describe('what Yield says', () => {
     expect(yieldFeature.meanwhile).toBeUndefined()
   })
 
-  it('says what is true today: one group of test USDC across two Blend pools and a DeFindex vault', () => {
+  it('says what is true today: one group of test USDC across Blend’s v2.1 pool and a DeFindex vault', () => {
     // The home screen and the menu show it on both networks.
     expect(yieldFeature.summary).toBe('Lend USDC and earn the interest borrowers pay.')
-    expect(yieldFeature.works?.now).toMatch(/^On testnet, one group: Blend’s test USDC in two Blend lending pools and a DeFindex vault/)
+    expect(yieldFeature.works?.now).toMatch(/^On testnet, one group: Blend’s test USDC in Blend’s v2\.1 lending pool and a DeFindex vault/)
+    expect(yieldFeature.works?.now).toContain('Money in Blend’s older test pool can be taken out or moved.')
     expect(yieldFeature.points.map((p) => p.title)).toEqual([
-      'Three places, by rate',
+      'Two places, by rate',
       'Labels with their reads',
       'A move is two transactions',
     ])

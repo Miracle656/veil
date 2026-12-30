@@ -2,9 +2,9 @@
  * The places the yield screen (/yield) shows, in one group, sorted by
  * estimated yearly rate, highest first, as lib/yield/places.ts lists them for
  * the network. On testnet: Blend's test USDC, "USDC (Blend test)", in Blend's
- * two testnet lending pools and in DeFindex's official USDC vault, with
- * Spectra greyed. On mainnet: Circle's USDC in Blend's Fixed v2.1 pool, and in
- * Fixed V2 for those who have money there.
+ * Testnet v2.1 pool and in DeFindex's official USDC vault, with Spectra greyed,
+ * and in TestnetV2 for those who have money there. On mainnet: Circle's USDC in
+ * Blend's Fixed v2.1 pool, and in Fixed V2 for those who have money there.
  *
  * A pool's rate is blend-sdk's estimated supply APY for the reserve: Blend's
  * published formula for what suppliers earn now, after the pool's safety fund
@@ -108,7 +108,7 @@ export interface YieldVenue {
   status: number | null
   /** For the vault, what its figures are made from; null for a pool, or unread. */
   vault: VaultDetails | null
-  /** True for a place money may only be taken out of or moved from: Fixed V2 on mainnet. */
+  /** True for a place money may only be taken out of or moved from: Fixed V2 on mainnet, TestnetV2 on testnet. */
   takeOutOnly?: boolean
 }
 

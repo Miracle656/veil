@@ -20,6 +20,7 @@ const splash = () => document.querySelector<HTMLElement>('[data-testid="mode-spl
 function reducedMotion(on: boolean) {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
+    writable: true,
     value: (query: string) => ({ matches: on && query.includes('reduce'), media: query }),
   })
 }

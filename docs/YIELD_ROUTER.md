@@ -8,15 +8,23 @@ Why it is built this way: [ADR 0012](adr/0012-yield-router.md).
 
 The screen shows one group, **USDC (Blend test)**: Blend's own test USDC, the
 Stellar Asset Contract `CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU`.
-It is not the Circle test USDC the rest of the wallet uses. The group has three
-places, sorted by estimated rate, highest first:
+It is not the Circle test USDC the rest of the wallet uses. The group has two
+places to put money into, sorted by estimated rate, highest first, and one only
+to take it out of:
 
 | Place | Contract | What it is |
 |---|---|---|
-| TestnetV2 | `CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF` | Blend lending pool, reserve 3 |
-| Testnet v2.1 | `CB3447A446DY3USGWPIDXTNQHF5EX24XDQA2EN6TAZP62JTPBTNOA52Q` | Blend lending pool, reserve 3 |
-| DeFindex USDC vault | `CBMVK2JK6NTOT2O4HNQAIQFJY232BHKGLIMXDVQVHIIZKDACXDFZDWHN` | DeFindex's official testnet vault. Its one strategy, `CALLOM5I7XLQPPOPQMYAHUWW4N7O3JKT42KQ4ASEEVBXDJQNJOALFSUY`, lends to TestnetV2 |
+| Testnet v2.1 | `CB3447A446DY3USGWPIDXTNQHF5EX24XDQA2EN6TAZP62JTPBTNOA52Q` | Blend lending pool, reserve 3, on Blend's v2.1 factory and backstop |
+| DeFindex USDC vault | `CBMVK2JK6NTOT2O4HNQAIQFJY232BHKGLIMXDVQVHIIZKDACXDFZDWHN` | DeFindex's official testnet vault. Its one strategy, `CALLOM5I7XLQPPOPQMYAHUWW4N7O3JKT42KQ4ASEEVBXDJQNJOALFSUY`, lends to TestnetV2, and the screen says so under the vault's name |
+| TestnetV2 (only to take out of) | `CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF` | Blend lending pool, reserve 3, on Blend's older v2 factory and backstop. Since 30 December 2026 the web wallet puts nothing into it. The Android app, build 40, is from before that and still offers it for test money |
 | Spectra (greyed) | `CB56R3NGNN7KNBGEH3CWK7SQIAR7SFAS3PKDQEJX7Y3U6TEFDJBVPY7F` | Mainnet only: Spectra's own list of its deployed contracts names this router under Stellar mainnet and lists nothing for testnet, and on testnet the id answers "Contract not found" |
+
+**Of Blend's pools, only v2.1 takes new money, on testnet as on mainnet.** TestnetV2
+is shown only to a spending account with money in it, as "An older Blend lending
+pool", and when it could not be read, since what is in it is then not known. That
+money can be taken out, or moved to one of the other two places. Nothing can be
+put or moved into it: the ticket does not offer it, and `lib/yield/move.ts`
+refuses it before the passkey.
 
 The screen states facts and never gives advice. Every rate is an estimate and
 leaves out BLND rewards.
@@ -154,8 +162,9 @@ It appears only when both of these are true:
   Blend pool pays out only what it has not lent out. A move takes everything out,
   so if it cannot all come out, the move would fail.
 
-The line has no button and never says "should". On 18 December the two pools
-were 0.16 points apart, so the line did not show for money in either pool.
+The line has no button and never says "should". On 18 December, when both pools
+took deposits, they were 0.16 points apart, so the line did not show for money in
+either.
 
 ## The rate formula
 
@@ -275,15 +284,15 @@ the screen's numbers, with every id in full:
 ```bash
 S=GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
 USDC=CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU
-V2=CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF
 V21=CB3447A446DY3USGWPIDXTNQHF5EX24XDQA2EN6TAZP62JTPBTNOA52Q
+V2=CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF
 VAULT=CBMVK2JK6NTOT2O4HNQAIQFJY232BHKGLIMXDVQVHIIZKDACXDFZDWHN
 
 # Each pool's reserve and config: the inputs of the rate formula above.
-stellar contract invoke --network testnet --source $S --send=no --id $V2  -- get_reserve --asset $USDC
-stellar contract invoke --network testnet --source $S --send=no --id $V2  -- get_config
 stellar contract invoke --network testnet --source $S --send=no --id $V21 -- get_reserve --asset $USDC
 stellar contract invoke --network testnet --source $S --send=no --id $V21 -- get_config
+stellar contract invoke --network testnet --source $S --send=no --id $V2  -- get_reserve --asset $USDC
+stellar contract invoke --network testnet --source $S --send=no --id $V2  -- get_config
 
 # The vault: its money, its fee, the asset it holds, and its manager.
 stellar contract invoke --network testnet --source $S --send=no --id $VAULT -- fetch_total_managed_funds
@@ -318,11 +327,37 @@ id not found.
 
 To check an action, open its transaction on
 `https://stellar.expert/explorer/testnet/tx/<hash>`, or run
-`stellar tx fetch --network testnet --hash <hash>`.
+`curl -s https://horizon-testnet.stellar.org/transactions/<hash>`. (`stellar tx fetch`
+finds only the last 7 days or so.)
 
-## Live run
+## Live runs
 
-On 18 December 2026, on testnet, the screen's own code (`lib/yield/testUsdc.ts`
+### 30 December 2026, into Blend v2.1
+
+A person's own steps through the screen, on the wallet's production build in Chrome,
+with a new wallet and a software passkey. Its spending account is
+[`GCK6QKATNI2NTGTLP6TRO6Z75ZBYWP73OIGJLXKY7ZVTFDHL4ZAHZ2OZ`](https://stellar.expert/explorer/testnet/account/GCK6QKATNI2NTGTLP6TRO6Z75ZBYWP73OIGJLXKY7ZVTFDHL4ZAHZ2OZ).
+
+| Step | What | Transaction | Result |
+|---|---|---|---|
+| 1 | Get test USDC: trustline to USDC (Blend test) | [`cb2f98bd289737a521f7504543937dc7d1c5f9bcbc23b0dae08d22c0ee959f86`](https://stellar.expert/explorer/testnet/tx/cb2f98bd289737a521f7504543937dc7d1c5f9bcbc23b0dae08d22c0ee959f86) | Ledger 6518927 |
+| 2 | Get test USDC: swap 5,000 test XLM on Soroswap | [`1dee3911df7cfc3bb2df65ddc612a4d8c09dab91dd260cceabd8a51623a70e83`](https://stellar.expert/explorer/testnet/tx/1dee3911df7cfc3bb2df65ddc612a4d8c09dab91dd260cceabd8a51623a70e83) | 53.7573018 USDC (Blend test) received |
+| 3 | Put in: 20 into the DeFindex vault | [`89e54a5bf8d119a828fe166404605aaf34d3acb781ca84c56af95208c453690c`](https://stellar.expert/explorer/testnet/tx/89e54a5bf8d119a828fe166404605aaf34d3acb781ca84c56af95208c453690c) | 20.0000000 in; the vault kept it idle |
+| 4 | Move, transaction 1: all of it out of the vault | [`a2a860103810ea1f3d81531b0832eb373901f81a9c2d9546f67aefc93b8e93a9`](https://stellar.expert/explorer/testnet/tx/a2a860103810ea1f3d81531b0832eb373901f81a9c2d9546f67aefc93b8e93a9) | 19.9999999 arrived in the spending account |
+| 5 | Move, transaction 2: into Testnet v2.1 | [`ffdc26be312b543f176b8e81286ca0079c00c164f5f2a698c118f00c3ce37092`](https://stellar.expert/explorer/testnet/tx/ffdc26be312b543f176b8e81286ca0079c00c164f5f2a698c118f00c3ce37092) | 19.9999999 in Testnet v2.1; nothing left in the vault |
+| 6 | Put in: 20 straight into Testnet v2.1 | [`cb120daeef06ab73ead1808f145f0b73d41cb2e3239c80201cd73bf29d3cf010`](https://stellar.expert/explorer/testnet/tx/cb120daeef06ab73ead1808f145f0b73d41cb2e3239c80201cd73bf29d3cf010) | The screen shows 40.00 there, at an estimated 3.13% a year |
+| 7 | Withdraw all from Testnet v2.1, back to the spending account | [`d93b238dc78e7cd59e05b0c1d44d09f81370daff6114ec2bf875592f883cf4e2`](https://stellar.expert/explorer/testnet/tx/d93b238dc78e7cd59e05b0c1d44d09f81370daff6114ec2bf875592f883cf4e2) | 40.0000076 came back, three minutes of interest included; nothing left in the pool |
+
+Steps 1 to 6 ran between 08:11:37 and 08:12:17 UTC (ledgers 6518927 to 6518935), step 7
+at 08:15:32 UTC (ledger 6518974). The screen asks for the passkey five times: once for
+steps 1 and 2 together, once for step 3, once for steps 4 and 5 together, once for step 6
+and once for step 7.
+
+The screen, with live testnet reads, at 390 and 1280 px wide: no sideways scroll.
+
+### 18 December 2026, when TestnetV2 still took deposits
+
+On testnet, the screen's own code (`lib/yield/testUsdc.ts`
 and `lib/yield/move.ts`) ran with the testnet deployer account
 `GCUDJVB7XYPYOX6QUJVQSVWFX35FUTBKDCFEOJVJ6AI2DMGGDFXMPGMK` as the spending
 account. Only the passkey prompt and where the key is kept were stood in for:
@@ -342,8 +377,8 @@ Steps 1 to 5 ran between 12:03:35 and 12:04:00 UTC (ledgers 6314352 to
 
 - Passkey approvals: not counted here, since the prompt was stood in for. The
   screen asks for four: one for steps 1 and 2 together, one for step 3, one for
-  steps 4 and 5 together, and one for step 6. A run on the screen with a new
-  passkey wallet is still to come.
+  steps 4 and 5 together, and one for step 6. The run of 30 December, above, went
+  through the screen itself.
 - The screen, with live testnet reads, at 320, 375, 390, 820, 1024 and 1440 px
   wide on 18 December 2026: no sideways scroll at any of them. After the plant
   and the folds were added, the same again at 320, 390 and 1440 px.

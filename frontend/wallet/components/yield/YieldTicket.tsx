@@ -161,10 +161,14 @@ export function YieldTicket({
   const free = (venue: YieldVenue) => formatAmount(venue.figures?.free ?? 0n)
   const none = pending ? <Pending /> : '—'
 
+  // Where money can go: a place only to take it out of is no choice here, so it is not shown as one.
+  const targets = venues.filter((venue) => !venue.takeOutOnly)
   // Places that did not answer are never taken as empty, or as closed to deposits.
-  const unread = venues.filter((venue) => venue.figures === null)
+  const isUnread = (venue: YieldVenue) => venue.figures === null
+  const unread = venues.filter(isUnread)
+  const unreadTargets = targets.filter(isUnread)
   const noneRead = !pending && (failed || (venues.length > 0 && unread.length === venues.length))
-  const unreadWords = `${listOf(unread.map((venue) => venue.name))} could not be read just now`
+  const couldNotRead = (missed: readonly YieldVenue[]) => `${listOf(missed.map((venue) => venue.name))} could not be read just now`
 
   // ── Get test USDC ──
   const xlmIn = parseUnits(xlmText)
@@ -178,13 +182,13 @@ export function YieldTicket({
   }
 
   // ── Put in ──
-  const putPlace = pick(putTo, venues, takesDeposits)
+  const putPlace = pick(putTo, targets, takesDeposits)
   const amount = parseUnits(usdcText)
   let putProblem: string | null = null
   if (noneRead) putProblem = 'The places could not be read just now, so none can be chosen. Read them again in a moment.'
   else if (!pending && !putPlace) {
-    putProblem = unread.length > 0
-      ? `None of the places read takes deposits right now. ${unreadWords}.`
+    putProblem = unreadTargets.length > 0
+      ? `None of the places read takes deposits right now. ${couldNotRead(unreadTargets)}.`
       : 'None of these places takes deposits right now.'
   } else if (usdcText.trim() !== '' && amount === null) putProblem = 'Enter an amount, with up to 7 decimals.'
   else if (usdc !== undefined && amount !== null && amount > usdc) {
@@ -200,14 +204,14 @@ export function YieldTicket({
   // ── Move, and withdraw ──
   const held = venues.filter(holds)
   const from = pick(fromId, venues, holds)
-  const to = from ? pick(toId, venues, (venue) => venue.id !== from.id && takesDeposits(venue)) : null
+  const to = from ? pick(toId, targets, (venue) => venue.id !== from.id && takesDeposits(venue)) : null
   const fromHeld = from ? heldIn(from) : 0n
   const shortOf = (venue: YieldVenue) =>
     `${venue.name} has ${free(venue)} free to pay out now, less than your ${formatAmount(heldIn(venue))}.`
   let moveProblem: string | null = null
   if (from && !to) {
-    moveProblem = unread.length > 0
-      ? `No other place read takes deposits right now. ${unreadWords}.`
+    moveProblem = unreadTargets.length > 0
+      ? `No other place read takes deposits right now. ${couldNotRead(unreadTargets)}.`
       : 'No other place takes deposits right now.'
   } else if (from && !canPayOut(from)) moveProblem = `${shortOf(from)} A move takes all of it out, so it would fail now.`
   const outProblem = from && !canPayOut(from) ? `${shortOf(from)} All of it cannot come out now.` : null
@@ -216,7 +220,7 @@ export function YieldTicket({
   if (noneRead) heldWords = 'The places could not be read just now, so what you have in them is not known. Read them again in a moment.'
   else if (!pending && held.length === 0) {
     heldWords = unread.length > 0
-      ? `Nothing of yours is in the places read. ${unreadWords}, so what you have there is not known.`
+      ? `Nothing of yours is in the places read. ${couldNotRead(unread)}, so what you have there is not known.`
       : 'Nothing of yours is in any of these places yet. Put some in first.'
   }
   const nothingHeld = heldWords !== null
@@ -309,7 +313,7 @@ export function YieldTicket({
           <PlacePick
             title="Put it into"
             name="yield-put"
-            places={venues}
+            places={targets}
             chosen={putPlace}
             onChoose={onPutTo}
             detail={rateWords}
@@ -394,7 +398,7 @@ export function YieldTicket({
           <PlacePick
             title="To"
             name="yield-to"
-            places={venues.filter((venue) => venue.id !== from?.id)}
+            places={targets.filter((venue) => venue.id !== from?.id)}
             chosen={to}
             onChoose={setToId}
             detail={rateWords}

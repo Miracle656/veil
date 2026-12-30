@@ -501,7 +501,9 @@ The same day, with other new wallets:
 
 On testnet, 23 December 2026, on the wallet's production build in Chromium, with two
 virtual passkeys. Wallet 1, which was paid, was new:
-[`CCQ77H6I55N23M7SR2JLQK6LI2NDEPUBORXXYPS6EYTOC4IPGXJSMGBV`](https://stellar.expert/explorer/testnet/contract/CCQ77H6I55N23M7SR2JLQK6LI2NDEPUBORXXYPS6EYTOC4IPGXJSMGBV).
+`CCQ77H6I55N23M7SR2JLQK6LI2NDEPUBORXXYPS6EYTOC4IPGXJSMGBV`. Its contract was not set up
+on chain yet, so the explorer has no page for it. The payments below are held at that
+address.
 
 | What | Came in | Transaction |
 |---|---|---|

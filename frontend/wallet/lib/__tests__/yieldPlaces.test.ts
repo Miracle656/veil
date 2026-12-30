@@ -29,13 +29,16 @@ describe('the places on each network', () => {
     expect(MAINNET_XLM_CONTRACT).toBe(Asset.native().contractId(Networks.PUBLIC))
   })
 
-  it('on testnet are the two Blend pools and the vault, as before', () => {
+  // Breaks: new test money goes into the pool on Blend's older backstop, or what is in it can no longer be reached.
+  it('on testnet are Blend’s Testnet v2.1 and the vault, to put money into, and TestnetV2, only to take it out of', () => {
     const { asset, places } = placesOn('testnet')
     expect(asset).toEqual(BLEND_TEST_USDC)
     expect(places.map(({ kind, id, name, takeOutOnly }) => [kind, id, name, takeOutOnly])).toEqual([
-      ...BLEND_LENDING_POOLS_TESTNET.map((pool) => ['pool', pool.id, pool.name, false]),
+      ['pool', 'CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF', 'TestnetV2', true],
+      ['pool', 'CB3447A446DY3USGWPIDXTNQHF5EX24XDQA2EN6TAZP62JTPBTNOA52Q', 'Testnet v2.1', false],
       ['vault', DEFINDEX_USDC_VAULT_TESTNET.id, DEFINDEX_USDC_VAULT_TESTNET.name, false],
     ])
+    expect(places.slice(0, 2).map(({ id }) => id)).toEqual(BLEND_LENDING_POOLS_TESTNET.map(({ id }) => id))
   })
 
   it('share no id between the two networks, and every id is a contract', () => {

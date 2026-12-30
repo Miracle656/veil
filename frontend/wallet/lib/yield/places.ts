@@ -41,7 +41,7 @@ const LISTS: Record<VeilNetworkName, () => PlaceList> = {
     asset: BLEND_TEST_USDC,
     xlm: TESTNET_XLM_CONTRACT,
     places: [
-      ...BLEND_LENDING_POOLS_TESTNET.map(({ id, name, factory }) => ({ kind: 'pool' as const, id, name, factory, takeOutOnly: false })),
+      ...BLEND_LENDING_POOLS_TESTNET.map(({ id, name, factory, takeOutOnly = false }) => ({ kind: 'pool' as const, id, name, factory, takeOutOnly })),
       { kind: 'vault', id: DEFINDEX_USDC_VAULT_TESTNET.id, name: DEFINDEX_USDC_VAULT_TESTNET.name, factory: null, takeOutOnly: false },
     ],
   }),

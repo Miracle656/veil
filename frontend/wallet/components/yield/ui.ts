@@ -20,6 +20,12 @@ export function kindOf(venue: Pick<YieldVenue, 'kind'>): string {
   return venue.kind === 'pool' ? 'Blend lending pool' : 'DeFindex vault'
 }
 
+/** The pool a vault's strategy lends in, by name, when it is one Veil itself puts no money into; null for any other, or unread. */
+export function olderPoolBehind(venue: Pick<YieldVenue, 'vault'>): string | null {
+  const lendsIn = (venue.vault?.strategies ?? []).map(({ target }) => target?.pool)
+  return placesOn().places.find(({ id, takeOutOnly }) => takeOutOnly && lendsIn.includes(id))?.name ?? null
+}
+
 /** The spending account's money in a place, in smallest units: 0 when there is none, or it was not read. */
 export const heldIn = (venue: YieldVenue): bigint => venue.figures?.held ?? 0n
 

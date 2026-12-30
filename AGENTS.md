@@ -69,12 +69,17 @@ before you assess or change any of that work.
   transaction hashes. The owner keeps the hashes of what was tried with real
   money: never write them here, nor the owner's addresses. Design records are in
   `docs/adr/`.
-- `frontend/mobile/`: the Expo app. Its newest work lands on the
-  `integration/release-next` branch, not `main`.
+- `frontend/mobile/`: the Expo app. Its newest work, the public Android app, is on
+  the `feat/android-app` branch, not `main`.
 
 The repository has no npm workspaces: run npm inside each package's folder.
 
 ## Run the web wallet on testnet
+
+Needs Node.js 22 (20.9 or later runs it too, with warnings during the install), and
+Chrome or another browser with passkeys. The contract checks further down also need the
+Stellar CLI (30.0.1 or later) and Rust with the target from
+`rustup target add wasm32v1-none`.
 
 ```bash
 cd frontend/wallet
@@ -110,7 +115,7 @@ CI tests the web wallet, the v1 contracts and the DeFi contracts. Run the
 ## Rules
 
 - v2 and all hackathon work stay on testnet. `lib/v2/config.ts` has no mainnet
-  entry, by design. There are three exceptions. The first is the price guard,
+  entry, by design. There are six exceptions. The first is the price guard,
   which the owner deployed on mainnet on 19 December 2026 with their own key
   (recorded under `mainnet` in `contracts-defi/deployments.json`). The perps
   markets stay on testnet and read the testnet guards. The second is deposits
@@ -129,6 +134,10 @@ CI tests the web wallet, the v1 contracts and the DeFi contracts. Run the
   `lib/yield/openToAll.ts` is the one line that opens and closes putting in and
   moving. The owner decides it. Taking money out is always open: never make it
   depend on that line, or on the limits.
+  The fourth is deposit addresses (`docs/DEPOSIT_ADDRESSES.md`), open on mainnet
+  since 26 December 2026 with M… alone, as above. The fifth is money links: `app/m`
+  opens the ones with real money. The Android app makes them, never the website.
+  The sixth is Pools and Swap (`app/pools`, `app/swap`), which work with real money too.
   `scripts/setup-testnet.mjs` stays testnet only.
 - Secrets stay on the server. Read `V2_RELAYER_SECRET_KEY`,
   `CCTP_RELAYER_SECRET_KEY`, `CCTP_MAINNET_RELAYER_SECRET_KEY` and

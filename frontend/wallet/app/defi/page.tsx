@@ -117,7 +117,7 @@ export default function DefiPage() {
         title="Lend your dollars, earn interest"
         text={
           <OnNetwork
-            testnet="Two Blend lending pools and a DeFindex vault, by estimated rate, each label with the read behind it. A move is two transactions, approved with your passkey once."
+            testnet="Blend’s v2.1 lending pool and a DeFindex vault, by estimated rate, each label with the read behind it. A move is two transactions, approved with your passkey once."
             mainnet="Your USDC is lent out through one Blend pool, another team’s contracts, and it can be lost. The rate changes all the time."
           />
         }

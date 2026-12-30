@@ -60,9 +60,9 @@ function PoolSteps() {
   )
 }
 
-/** The places the yield screen compares on testnet, as lib/yield/testnet.ts lists them, and Spectra, on mainnet only. */
+/** The places the yield screen puts money into on testnet, as lib/yield/testnet.ts lists them, and Spectra, on mainnet only. */
 const PLACES = [
-  ...BLEND_LENDING_POOLS_TESTNET.map((pool) => ({ name: pool.name, kind: 'Blend lending pool', on: 'Testnet' })),
+  ...BLEND_LENDING_POOLS_TESTNET.filter((pool) => !pool.takeOutOnly).map((pool) => ({ name: pool.name, kind: 'Blend lending pool', on: 'Testnet' })),
   { name: DEFINDEX_USDC_VAULT_TESTNET.name, kind: 'DeFindex vault', on: 'Testnet' },
   { name: 'Spectra', kind: 'Not on testnet', on: 'Mainnet only' },
 ]

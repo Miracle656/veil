@@ -51,7 +51,7 @@ Every rounding goes against the trader, by at most one unit (0.0000001 USDC). Fe
 - **Perps already exist on Stellar.** Zenex runs an XLM/USD market on mainnet, priced by Chainlink Data Streams. Polaris, Hermes and Noether are testnet or hackathon projects. So this is not a market Stellar lacks.
 - **What is new is where it sits and what prices it:**
   - It trades from a passkey wallet: no seed phrase, and one passkey confirmation per trade.
-  - Its price comes from three independent oracles that must agree. A single stale, broken or manipulated feed cannot move a trade.
+  - Its price comes from the price guard, which reads three independent oracles and answers only when at least two of them agree. A single stale, broken or manipulated feed cannot move a trade.
 - **Peer to pool over an order book or a virtual AMM.** Peer to pool needs no matching engine and no market makers, and settles at the guard's price. GMX v1 and Gains Network work this way, so the risks are known: the pool is the counterparty, and oracle latency (below).
 
 ## What it does not do

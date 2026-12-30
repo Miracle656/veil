@@ -39,6 +39,9 @@ const KNOWN_NAMES: Record<string, string> = Object.fromEntries([BLEND_FIXED_V21,
 const poolsElsewhere = (mainnet: boolean): readonly string[] =>
   mainnet ? BLEND_LENDING_POOLS_TESTNET.map((pool) => pool.id) : BLEND_POOLS_MAINNET
 
+/** The testnet pool with this id, when it is one Veil only takes money out of (lib/yield/testnet.ts). */
+const olderTestnetPool = (poolId: string) => BLEND_LENDING_POOLS_TESTNET.find((pool) => pool.id === poolId && pool.takeOutOnly)
+
 /**
  * The Blend pools Earn and Home read on this network.
  *
@@ -86,7 +89,7 @@ export interface BlendPool {
    * Read it through `poolStatusInfo` (lib/blendStatus.ts).
    */
   status: number | null
-  /** Money may only be taken out of it: on mainnet, every pool but Fixed v2.1. Not a deposit choice. */
+  /** Money may only be taken out of it: on mainnet, every pool but Fixed v2.1; on testnet, TestnetV2. Not a deposit choice. */
   takeOutOnly: boolean
   /** On mainnet, what is lent out and free of the pool's USDC, and its largest lender's share, for the words before a deposit. */
   usdc?: PoolFacts
@@ -131,7 +134,7 @@ type LoadedPool = PoolV1 | PoolV2
 async function shownPool(poolId: string, pool: LoadedPool): Promise<BlendPool> {
   const net = getNetwork()
   const mainnet = net.name === 'mainnet'
-  const takeOutOnly = mainnet && !DEPOSIT_POOLS_MAINNET.includes(poolId)
+  const takeOutOnly = mainnet ? !DEPOSIT_POOLS_MAINNET.includes(poolId) : olderTestnetPool(poolId) !== undefined
   const usdc = mainnet && !takeOutOnly ? pool.reserves.get(MAINNET_USDC.contract) : undefined
   const facts = usdc && (await Promise.all([freeInPool(poolId, MAINNET_USDC.contract, usdc), largeLenderShare(pool, poolId, usdc)]))
   return {
@@ -263,12 +266,15 @@ interface SupplyParams {
 }
 
 /**
- * Build a Blend supply (deposit) transaction XDR, on testnet. On mainnet every
- * deposit goes through putIn (lib/yield/move.ts), which checks that it is open,
- * the amount, the pool and the transaction itself, so this throws there.
+ * Build a Blend supply (deposit) transaction XDR, on testnet, for any pool but
+ * TestnetV2, which is only to take money out of. On mainnet every deposit goes
+ * through putIn (lib/yield/move.ts), which checks that it is open, the amount,
+ * the pool and the transaction itself, so this throws there.
  */
 export async function buildBlendSupplyXdr(params: SupplyParams): Promise<string | null> {
   if (getNetwork().name === 'mainnet') throw new Error('On mainnet, Veil puts money in through one checked path only. Nothing was built.')
+  const older = olderTestnetPool(params.poolId)
+  if (older) throw new Error(`Veil no longer puts money into ${older.name}. You can take money out of it, or move it. Nothing was built.`)
   return buildBlendSubmitXdr({
     poolId: params.poolId,
     sourceAddress: params.sourceAddress,

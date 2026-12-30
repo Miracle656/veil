@@ -885,13 +885,18 @@ Contracts, from Circle's Stellar reference:
 What was checked, on 16 December:
 
 - **Reading messages.** A real Base Sepolia to Stellar message, delivered in
-  Stellar transaction `9e796ecf…cb03`, is the test fixture
+  Stellar transaction
+  [`9e796ecfe85ed3e609e148a19c41c6040da71c177249699245197b0bfb17cb03`](https://stellar.expert/explorer/testnet/tx/9e796ecfe85ed3e609e148a19c41c6040da71c177249699245197b0bfb17cb03),
+  is the test fixture
   (`lib/__tests__/fixtures/cctp-base-sepolia-to-stellar.json`). Every field
   reads as expected, and the hook the page builds for that address is
   byte-for-byte the one the real transfer carried.
-- **The amount.** For the delivered Base Sepolia burn `0x7349296e…fe27`, the
+- **The amount.** For the delivered Base Sepolia burn
+  [`0x7349296eb332d0f83d78ddf58978609ec8659690c9e495d13263290be402fe27`](https://sepolia.basescan.org/tx/0x7349296eb332d0f83d78ddf58978609ec8659690c9e495d13263290be402fe27), the
   route answered `already-delivered` with 15.000001 USDC. The recipient's USDC
-  transfer in the delivery transaction (`d5183b16…7542`) was 150,000,010 units:
+  transfer in the delivery transaction
+  ([`d5183b1664c2c5e57ecc9e83175140396e0410668ff562dac63f7893d8d57542`](https://stellar.expert/explorer/testnet/tx/d5183b1664c2c5e57ecc9e83175140396e0410668ff562dac63f7893d8d57542))
+  was 150,000,010 units:
   the same.
 - **The burn's encoding.** `depositForBurnWithHook` built by the page, called
   on Base Sepolia from an unfunded address, reverts with
@@ -909,10 +914,10 @@ wallet, and the delivery route runs in-process, as the page calls it.
 
 | Step | Result |
 |---|---|
-| Allow Circle's token messenger to take 1 USDC, on Base Sepolia | `0x09ea3169…2807`, block 72840388 |
-| Burn 1 USDC with the forwarder's hook, Fast, at most 131 units of fee | `0x9d8df608…664f`, block 72840392 |
+| Allow Circle's token messenger to take 1 USDC, on Base Sepolia | [`0x09ea3169e565ed1e7e588b3757c248b3f425f77dcca888874f7957b7bc6c2807`](https://sepolia.basescan.org/tx/0x09ea3169e565ed1e7e588b3757c248b3f425f77dcca888874f7957b7bc6c2807), block 72840388 |
+| Burn 1 USDC with the forwarder's hook, Fast, at most 131 units of fee | [`0x9d8df60884413127594a03d981758e86e287a89217f39f88ea4d1d428d47664f`](https://sepolia.basescan.org/tx/0x9d8df60884413127594a03d981758e86e287a89217f39f88ea4d1d428d47664f), block 72840392 |
 | Circle attests it | `complete`, Fast (finality 1000), with a fee of 130 units (0.00013 USDC) |
-| Veil delivers it on Stellar, 15 seconds after the burn was sent | `2ff4f699…f595`, ledger 6293261. Veil's delivery account `GBUJ3VEV…5OLH` paid the fee, 0.0564025 XLM |
+| Veil delivers it on Stellar, 15 seconds after the burn was sent | [`2ff4f699cc6a089cf0f44a45123976a1801162bf152c127b6a1a880986abf595`](https://stellar.expert/explorer/testnet/tx/2ff4f699cc6a089cf0f44a45123976a1801162bf152c127b6a1a880986abf595), ledger 6293261. Veil's delivery account [`GBUJ3VEVGKXFRZ6RXKFMU3D2EJHJ7YE4XXUEIWBXDEHPC7P2XEOO5OLH`](https://stellar.expert/explorer/testnet/account/GBUJ3VEVGKXFRZ6RXKFMU3D2EJHJ7YE4XXUEIWBXDEHPC7P2XEOO5OLH) paid the fee, 0.0564025 XLM |
 | What the wallet received | 0.99987 USDC. The forwarder paid `CDS2E2O3…Q4I5` in the same transaction, and its balance went from 0 to 9,998,700 units |
 | The same transfer, asked again | `already-delivered`: nothing sent, nothing paid |
 
@@ -920,18 +925,26 @@ The two Base Sepolia transactions cost about 0.000001 ETH in gas.
 
 Then through the page itself: `/receive/other-chain` on a phone-sized screen,
 with a stand-in EVM wallet signing with the same test key, where MetaMask
-would. The page allowed and burned 1 USDC (`0xa9abd466…3f2f`,
-`0x494e9918…c457`). 25 seconds after Send it said "Delivered 0.99987 USDC to
+would. The page allowed 1 USDC in
+[`0xa9abd4666a2f6ebd6a2c9f50e166abaf42391b63ecc3b92946a69ebd676b3f2f`](https://sepolia.basescan.org/tx/0xa9abd4666a2f6ebd6a2c9f50e166abaf42391b63ecc3b92946a69ebd676b3f2f)
+and burned it in
+[`0x494e991861a1da6f91ca29f00bacc17bc284a0a7691002a3b202730b2ec9c457`](https://sepolia.basescan.org/tx/0x494e991861a1da6f91ca29f00bacc17bc284a0a7691002a3b202730b2ec9c457).
+25 seconds after Send, and 13 after the burn, it said "Delivered 0.99987 USDC to
 your wallet address. Veil paid the Stellar fee of 0.0092853 XLM." The delivery
-is `27026a79…3261` (ledger 6293304), and the wallet then held 1.99974 USDC.
+is
+[`27026a792f0573c50569055cc81939eb4d8ce4618c4948b237add2f88ce03261`](https://stellar.expert/explorer/testnet/tx/27026a792f0573c50569055cc81939eb4d8ce4618c4948b237add2f88ce03261)
+(ledger 6293304), and the wallet then held 1.99974 USDC.
 
 The first delivery cost 0.0564025 XLM and the second 0.0092853 XLM. The first
 also created the wallet's USDC balance on Stellar, a new persistent entry.
 Every delivery creates one entry, which marks Circle's nonce as used.
 
 Once more on 17 December, through the page as it is now, with the same
-stand-in wallet: burn `0xb7c1a155…b2f4` (block 73000263), delivered 20 seconds
-after Send in `9e019668…3c05` (ledger 6299656) for 0.0099451 XLM. The wallet
+stand-in wallet: burned in
+[`0xb7c1a15550fe626b2a463623240b58399170b1e8d3419e600369afb7af0cb2f4`](https://sepolia.basescan.org/tx/0xb7c1a15550fe626b2a463623240b58399170b1e8d3419e600369afb7af0cb2f4)
+(block 73000263), and delivered 20 seconds after Send in
+[`9e01966804b6184f79e19aca80c03d8617126ab091fc22efedf3afb7527f3c05`](https://stellar.expert/explorer/testnet/tx/9e01966804b6184f79e19aca80c03d8617126ab091fc22efedf3afb7527f3c05)
+(ledger 6299656) for 0.0099451 XLM. The wallet
 then held 2.99961 USDC.
 
 ## Not built

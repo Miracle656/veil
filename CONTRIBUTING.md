@@ -5,8 +5,8 @@ Thanks for your interest in Veil — a passkey-powered smart wallet on Stellar S
 ## Ways to contribute
 
 - **Good first issues** — look for the [`good first issue`](https://github.com/Miracle656/veil/labels/good%20first%20issue) label for scoped, beginner-friendly tasks
-- **Bug reports** — use the [bug report template](.github/ISSUE_TEMPLATE/bug_report.md)
-- **Feature requests** — use the [feature request template](.github/ISSUE_TEMPLATE/feature_request.md)
+- **Bug reports** — use the [bug report template](.github/ISSUE_TEMPLATE/bug_report.yml)
+- **Feature requests** — use the [feature request template](.github/ISSUE_TEMPLATE/feature_request.yml)
 - **Docs improvements** — typos, clarifications, examples are all welcome
 - **Tests** — we're actively growing coverage; see [`area:tests`](https://github.com/Miracle656/veil/labels/area%3Atests)
 
@@ -30,9 +30,10 @@ invisible_wallet/
 ## Development setup
 
 ### Prerequisites
-- **Rust** with `wasm32-unknown-unknown` target (contracts)
-- **Node.js 20+** (SDK, wallet, agent)
-- **Stellar CLI** (`stellar`) for deploying contracts
+- **Rust**, with the `wasm32v1-none` target for `contracts-defi/` and `contracts-v2/`, and
+  `wasm32-unknown-unknown` for the v1 contracts in `contracts/`
+- **Node.js 22** (SDK, wallet, agent). CI runs 20, which works too, with warnings from npm
+- **Stellar CLI** (`stellar`) 30.0.1 or later, for building and deploying contracts
 - A browser that supports WebAuthn (Chrome, Safari, Edge, Firefox)
 
 ### How installation works — one npm project per directory
@@ -136,7 +137,7 @@ cd contracts && cargo fmt --all -- --check && cargo clippy --all-targets -- -D w
 cd sdk && npx tsc --noEmit && npm test
 
 # Wallet
-cd frontend/wallet && npm run typecheck && npm run lint && npm run build
+cd frontend/wallet && npm run typecheck && npm test && npm run build
 
 # Agent
 cd packages/agent && npx tsc --noEmit && npm run build
@@ -161,25 +162,15 @@ CI will run these on every PR — see `.github/workflows/ci.yml`.
 - **Wallet** — end-to-end tests are still being set up; see [`area:tests`](https://github.com/Miracle656/veil/labels/area%3Atests) for tracked work
 - **Agent** — unit tests for tool handlers, integration tests for WebSocket session
 
-## Known failing checks (temporary defect register)
+## Checks that fail on `main` already
 
-Six scheduled workflows are currently failing on `main`. This list is a
-**temporary defect register**, not a permanent feature of Veil. It exists so
-contributors opening pull requests can tell which failures are pre-existing
-and not introduced by their changes.
+Two checks are red on `main`, and neither failure can come from a pull request.
+Everything else passes there.
 
-As each issue below is resolved, its entry should be removed from this list.
-When all entries are resolved, this entire section should be deleted.
-
-### Currently failing scheduled checks
-
-- `release.yml` (`Release`) — failing in `Version or publish`: tracked in [#1148](https://github.com/Miracle656/veil/issues/1148)
-- `wallet-e2e.yml` (`Wallet E2E Tests`) — failing in `issuer-metadata.spec.ts`: tracked in [#1149](https://github.com/Miracle656/veil/issues/1149)
-- `testnet-smoke.yml` (`Testnet Smoke Test (Nightly)`) — nightly testnet contract / smoke failures: tracked in [#1150](https://github.com/Miracle656/veil/issues/1150)
-- `mutation.yml` (`Mutation Tests`) — Stryker mutation test threshold failures: tracked in [#1151](https://github.com/Miracle656/veil/issues/1151)
-- `memory-leak-nightly.yml` (`Memory Leak Nightly`) — nightly memory leak test failures: tracked in [#1152](https://github.com/Miracle656/veil/issues/1152)
-- `asset-registry-verify.yml` (`Asset Registry Verify`) — daily registry verification failures: tracked in [#978](https://github.com/Miracle656/veil/issues/978)
-- `spp-drift.yml` (`SPP Config Drift Check`) — intermittent configuration drift failures: tracked in [#1153](https://github.com/Miracle656/veil/issues/1153)
+- `mutation.yml` (`Mutation Tests`): the test run it starts with stops with an error. It
+  runs weekly, not on pull requests.
+- `storybook.yml` (`Storybook`): the step that publishes the pages, which runs on `main`
+  alone. On a pull request it only builds them, so a red mark there is yours to look at.
 
 ### Checks a PR author is responsible for
 
@@ -274,4 +265,4 @@ Commit all changes to `CHANGELOG.md` as part of the release commit before pushin
 
 ## Questions
 
-Open a [discussion](https://github.com/Miracle656/veil/discussions) or comment on an existing issue. We're friendly.
+Open an [issue](https://github.com/Miracle656/veil/issues) or comment on an existing one. We're friendly.
