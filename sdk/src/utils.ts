@@ -9,8 +9,15 @@ export function bufferToHex(input: Uint8Array | ArrayBuffer): string {
         .join('');
 }
 
+/**
+ * Decode a hex string into bytes. Throws `Invalid hex string` for an odd length or for any
+ * character outside `0-9`, `a-f` and `A-F` (so no `0x` prefix). The empty string is an empty
+ * array. The message never contains the input, which can be a private value.
+ */
 export function hexToUint8Array(hex: string): Uint8Array {
-    if (hex.length % 2 !== 0) throw new Error('Invalid hex string');
+    // The whole string is checked before any byte is read: parseInt('4g', 16) is 4 and
+    // parseInt('zz', 16) is NaN, which a byte array stores as 0.
+    if (hex.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(hex)) throw new Error('Invalid hex string');
     const array = new Uint8Array(hex.length / 2);
     for (let i = 0; i < hex.length; i += 2) {
         array[i / 2] = parseInt(hex.substring(i, i + 2), 16);
