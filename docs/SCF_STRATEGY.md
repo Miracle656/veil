@@ -1,6 +1,6 @@
 # Veil — Stellar Community Fund Strategy
 
-> The definitive, honest go-to-SCF plan for Veil. Written to survive reviewer verification, not to flatter the team. Every claim is sourced to the five recon reports (SCF program mechanics; past winners & the winning pattern; competitive landscape; zk-on-Soroban feasibility; and an honest codebase audit) and to repo state as of 2026-08-19, **updated 2026-08-23 with verified mainnet receipts (§0)**.
+> The definitive, honest go-to-SCF plan for Veil. Written to survive reviewer verification, not to flatter the team. Every claim is sourced to the five recon reports (SCF program mechanics; past winners & the winning pattern; competitive landscape; zk-on-Soroban feasibility; and an honest codebase audit) and to repo state as of 2026-08-19, **updated 2026-08-23 with verified mainnet receipts (§0)**. Gap #2 is closed since: a fresh clone makes a wallet with the commands in [How to run](../README.md#how-to-run), checked on 2026-12-30.
 
 ---
 

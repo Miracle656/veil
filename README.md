@@ -588,7 +588,9 @@ How the rates are worked out, every read, and the first run of 18 December are i
 
 **On mainnet** it lends 1 to 100 USDC a deposit through Blend's Fixed v2.1 pool, on
 Yield and on Earn, and is closed to the public for now. Taking money out is always
-open. It was tried with real money on 22 December 2026: 1 USDC, in and out again.
+open. It was tried with real money on 22 December 2026: 1 USDC, in and out again. Those
+transactions lead to the owner's own wallet, so they are not listed: the proof to check is
+the testnet run above.
 
 **Code.** [`lib/yield`](frontend/wallet/lib/yield),
 [`lib/defindex.ts`](frontend/wallet/lib/defindex.ts) and
@@ -612,7 +614,9 @@ Veil hold other people's money, so we did not build that.
 wallet's spending account (M…, CAP-27). More wallets can pay those, and what they are paid
 can be used at once. The page decides which kind it is.
 
-**On mainnet** it is open to everybody since 26 December 2026, and was tried with 1 USDC of real money. The spending
+**On mainnet** it is open to everybody since 26 December 2026, and was tried with 1 USDC of
+real money. That transaction leads to the owner's own wallet, so it is not listed: the proofs to
+check are the testnet ones below. The spending
 account has to be on Stellar first, with about 2 XLM, and USDC turned on in Assets to be paid
 in it. Veil's own Send pays a link at most 10 XLM, USDC or EURC at a time while this is new.
 

@@ -1,11 +1,8 @@
 # Veil Mobile
 
-Veil's phone app, built with Expo (expo-router and TypeScript).
-
-**The app people install is on another branch.** The code of the
-[latest Android release](https://github.com/Miracle656/veil/releases/latest) is on
-[`feat/android-app`](https://github.com/Miracle656/veil/tree/feat/android-app/frontend/mobile),
-with a README of its own. This folder, on `main`, is an older version of it.
+Expo (expo-router + TypeScript) mobile app for Veil. The screens are still
+placeholders — no wallet SDK is wired up yet — but the routes exist so deep
+links have somewhere to land.
 
 ## Getting started
 
