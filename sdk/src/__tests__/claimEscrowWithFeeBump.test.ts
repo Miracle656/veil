@@ -1,4 +1,4 @@
-/** @jest-environment node */
+/** @jest-environment @stryker-mutator/jest-runner/jest-env/node */
 /**
  * Claiming from a one-time address that cannot pay its own fee.
  *

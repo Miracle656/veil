@@ -4,6 +4,9 @@ const config = {
   reporters: ['progress', 'clear-text', 'json'],
   testRunner: 'jest',
   coverageAnalysis: 'perTest',
+  // Some tests read a fixture that lives outside this package, at the path the
+  // repository has. In a sandbox copy that path leads nowhere.
+  inPlace: true,
   mutate: ['src/utils.ts'],
   thresholds: { high: 80, low: 60, break: 0 },
   checkers: ['typescript'],
