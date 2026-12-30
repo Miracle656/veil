@@ -152,8 +152,8 @@ describe('availability — never guess', () => {
   })
 
   it('reports unknown — not available — when the route does not exist yet', async () => {
-    // This is the live case today: the registry is not deployed, so the
-    // endpoint 404s. Reading that as "nobody has it" would put a Claim button
+    // An indexer without this route answers 404: names live in a contract.
+    // Reading that as "nobody has it" would put a Claim button
     // in front of a name nothing can grant.
     const fetchImpl = jest
       .fn()

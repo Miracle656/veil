@@ -157,7 +157,7 @@
       "items": [
         {
           "title": "Veil holds no key to your wallet",
-          "body": "Your wallet is a contract on Stellar that only your passkey can authorise. We cannot move your money, freeze it or sign for you."
+          "body": "Your wallet's contract on Stellar answers only to your passkey, and the key of your everyday account is made on your device. We cannot move your money, freeze it or sign for you."
         },
         {
           "title": "The contracts can be rebuilt and compared",
@@ -206,11 +206,11 @@
       "items": [
         {
           "q": "Do I need to know anything about crypto?",
-          "a": "No. You sign in with a passkey, which you unlock with your face, fingerprint or PIN, and your balance is shown in your own currency. There is no seed phrase to write down and no gas token to buy."
+          "a": "No. You sign in with a passkey, which you unlock with your face, fingerprint or PIN, and your balance is shown in your own currency. There is no seed phrase to write down. With real money the wallet needs a little XLM, Stellar's own coin, to open its account and pay the network's fees."
         },
         {
           "q": "Is the money really mine?",
-          "a": "Yes. Your funds sit in a contract that only your passkey can authorise. Veil holds no key that can move them. The other side of that: nobody, including us, can reverse a payment you approved."
+          "a": "Yes. Your wallet has a contract that only your passkey can authorise, and an ordinary Stellar account for everyday money, whose key is made on your device. Veil holds no key that can move either. The other side of that: nobody, including us, can reverse a payment you approved."
         },
         {
           "q": "What happens if I lose my phone?",

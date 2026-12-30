@@ -248,27 +248,13 @@ function DashboardPageContent() {
     return () => clearTimeout(timer)
   }, [connectToast])
 
-  // ── Service worker registration + background polling ─────────────────────
+  // ── Service worker: the offline page, and what it keeps (next.config.js) ──
   useEffect(() => {
     if (!walletAddress || typeof window === 'undefined' || !('serviceWorker' in navigator)) return
-    navigator.serviceWorker.register('/sw.js').then(reg => {
-      const sw = reg.active ?? reg.installing ?? reg.waiting
-      sw?.postMessage({ type: 'VEIL_REGISTER_ACCOUNT', account: walletAddress, cursor: 'now' })
-    }).catch(() => { /* SW registration failed — non-fatal */ })
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* Home works without it. */ })
   }, [walletAddress])
 
-  // ── Notification permission — ask once, when there is a payment to show ───
-  const historyCame = !waiting.has('activity') && recent.length > 0
-  useEffect(() => {
-    if (!historyCame) return
-    if (typeof Notification === 'undefined') return
-    if (Notification.permission !== 'default') return
-    if (localStorage.getItem('veil_notif_asked')) return
-    localStorage.setItem('veil_notif_asked', '1')
-    Notification.requestPermission().catch(() => { /* denied — graceful degradation */ })
-  }, [historyCame])
-
-  // ── Deep-link: ?tx=<hash> from notification tap ───────────────────────────
+  // ── Deep link: ?tx=<hash> opens that payment ──────────────────────────────
   useEffect(() => {
     const hash = searchParams?.get('tx')
     const tx = hash && transactions?.find(t => t.hash === hash)

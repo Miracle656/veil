@@ -151,7 +151,7 @@ export async function lookupAvailability(
   const doFetch = options.fetchImpl ?? fetch
   try {
     const res = await doFetch(`${base}/names/${encodeURIComponent(name)}`)
-    // The registry is not deployed yet, so this route does not exist. A 404
+    // The indexer may not have this route: the registry is a contract. A 404
     // here is "we cannot tell", NOT "nobody has it" — the distinction is the
     // difference between an honest page and one that sells a name it has no
     // way to deliver.

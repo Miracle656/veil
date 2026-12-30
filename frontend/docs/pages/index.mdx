@@ -13,6 +13,22 @@ import { Callout, Cards } from 'nextra/components'
   Veil implements the [WebAuthn / FIDO2](https://webauthn.guide) standard and the **ES256 (P-256 ECDSA)** signature scheme. All cryptographic verification happens on-chain inside a Soroban custom account contract.
 </Callout>
 
+## What Runs Where
+
+| Part | Network |
+|---|---|
+| The wallet: a passkey smart account, payments and swaps | Mainnet and Testnet |
+| [Price guard](https://github.com/Miracle656/veil#price-guard): one price from three oracles, or none | Mainnet and Testnet |
+| [USDC from Base](https://github.com/Miracle656/veil#deposit-from-any-chain) into the wallet, and [deposit addresses](https://github.com/Miracle656/veil#deposit-addresses) | Mainnet and Testnet |
+| [Yield](https://github.com/Miracle656/veil#yield-router), [perps](https://github.com/Miracle656/veil#a-market-stellar-lacks-perps) and [limits for an AI agent](https://github.com/Miracle656/veil#agent-wallet-with-real-limits) | Testnet |
+| [Private payments](/privacy) | Testnet, developer preview |
+
+All but the first and the last row were built in December 2026 for the hackathon [Stellar Hacks: Full Orbit](https://github.com/Miracle656/veil#built-for-full-orbit).
+
+<Callout type="warning">
+  Veil is **live on Stellar mainnet** (see [below](#live-on-stellar-mainnet)) but still under active development — the contract and SDK APIs may change before a stable 1.0 release. Test on Testnet before moving real value. What has been audited, and what has not, is under [Security](/security#audit-status).
+</Callout>
+
 ## Live on Stellar Mainnet
 
 **Veil is deployed and source-verified on Stellar mainnet** — not a testnet-only project. The factory contract [`CCZ3JLRE…OQ7BK`](https://stellar.expert/explorer/public/contract/CCZ3JLRESNLDADGXWNEH4YQ4NXUUAHRJNCWZHYG6QB4KTDYHOH6OQ7BK) is built reproducibly through `scripts/reproducible-build.sh` (Docker `rust:1.85.0-bookworm`); its on-chain bytecode matches, **byte for byte**, the commit it was built from, [`ccebd01a`](https://github.com/Miracle656/veil/tree/ccebd01a9b71c9857e6cd1e05dbdf6d45ea38ba2). There, `contracts/expected-hashes.json` records `factory.wasm` `3a6756d2…` and `invisible_wallet.wasm` `b485f817…`. A reviewer can check out that commit, rebuild it and match the ledger directly.
@@ -70,19 +86,3 @@ examples/           starter apps for the SDK
   <Cards.Card title="When Not to Use Veil" href="/guides/when-not-veil" />
   <Cards.Card title="Invest Rail & Disclosures" href="/invest" />
 </Cards>
-
-## What Runs Where
-
-| Part | Network |
-|---|---|
-| The wallet: a passkey smart account, payments and swaps | Mainnet and Testnet |
-| [Price guard](https://github.com/Miracle656/veil#price-guard): one price from three oracles, or none | Mainnet and Testnet |
-| [USDC from Base](https://github.com/Miracle656/veil#deposit-from-any-chain) into the wallet, and [deposit addresses](https://github.com/Miracle656/veil#deposit-addresses) | Mainnet and Testnet |
-| [Yield](https://github.com/Miracle656/veil#yield-router), [perps](https://github.com/Miracle656/veil#a-market-stellar-lacks-perps) and [limits for an AI agent](https://github.com/Miracle656/veil#agent-wallet-with-real-limits) | Testnet |
-| [Private payments](/privacy) | Testnet, developer preview |
-
-All but the first and the last row were built in December 2026 for the hackathon [Stellar Hacks: Full Orbit](https://github.com/Miracle656/veil#built-for-full-orbit).
-
-<Callout type="warning">
-  Veil is **live on Stellar mainnet** (see [above](#live-on-stellar-mainnet)) but still under active development — the contract and SDK APIs may change before a stable 1.0 release. Test on Testnet before moving real value. What has been audited, and what has not, is under [Security](/security#audit-status).
-</Callout>

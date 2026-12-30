@@ -1,6 +1,5 @@
 /* ── Stellar Brand Manual 2025 — Nextra 3 overrides ────────────────────
-   Nextra 3 uses --nextra-primary-hue / --nextra-primary-saturation as
-   CSS custom properties. Gold #FDDA24 → HSL(51, 98%, 56%)
+   The accent, gold #FDDA24, is `color` in theme.config.tsx.
 ──────────────────────────────────────────────────────────────────────── */
 
 :root {
@@ -12,11 +11,14 @@
   --teal:       #00A7B5;
   --warm-grey:  #D6D2C4;
   --navy:       #002E5D;
-
-  /* Nextra 3 accent → Gold */
-  --nextra-primary-hue: 51deg;
-  --nextra-primary-saturation: 98%;
 }
+
+.veil-logo {
+  font: italic 600 1.15rem 'Lora', Georgia, serif;
+  letter-spacing: -0.01em;
+  color: var(--near-black);
+}
+.dark .veil-logo { color: var(--gold); }
 
 /* ── Typography ──────────────────────────────────────────────────────── */
 body,

@@ -2,20 +2,7 @@ import { useRouter } from 'next/router'
 import { DocsThemeConfig, useConfig } from 'nextra-theme-docs'
 import React from 'react'
 
-const Logo = () => (
-  <span
-    style={{
-      fontFamily: "'Lora', Georgia, serif",
-      fontWeight: 600,
-      fontStyle: 'italic',
-      fontSize: '1.15rem',
-      color: '#FDDA24',
-      letterSpacing: '-0.01em',
-    }}
-  >
-    Veil
-  </span>
-)
+const Logo = () => <span className="veil-logo">Veil</span>
 
 const DOCS_URL = 'https://docs.useveilapp.xyz'
 const DEFAULT_DESCRIPTION =
@@ -72,6 +59,13 @@ function Head() {
 const config: DocsThemeConfig = {
   logo: <Logo />,
 
+  // Veil's gold. On a light page it is far darker, or a link could not be read.
+  color: {
+    hue: 51,
+    saturation: 98,
+    lightness: { dark: 56, light: 23 },
+  },
+
   project: {
     link: 'https://github.com/Miracle656/veil',
   },
@@ -107,15 +101,15 @@ const config: DocsThemeConfig = {
   },
 
   banner: {
-    key: 'agent-sdk-v1',
+    key: 'full-orbit',
     content: (
       <span style={{ fontFamily: 'Inter, sans-serif', fontSize: '0.82rem' }}>
-        New: AI Agent SDK is live — integrate Claude-powered wallet actions into your app.{' '}
+        Stellar Hacks: Full Orbit. What we built since 14 December, how to try it, and the proof on chain.{' '}
         <a
-          href="/agent-integration"
+          href="https://github.com/Miracle656/veil#built-for-full-orbit"
           style={{ textDecoration: 'underline', color: '#FDDA24' }}
         >
-          Read the docs
+          Open the README
         </a>
       </span>
     ),

@@ -6,8 +6,9 @@
  * each asset it reads Reflector, RedStone and Chainlink and gives their median,
  * or nothing when they disagree or are out of date.
  *
- * Reading it is a simulation: no transaction, no fee and no key. The guard is
- * deployed on testnet only. It is read as any SEP-40 feed is (lib/sep40.ts).
+ * Reading it is a simulation: no transaction, no fee and no key. The guard runs
+ * on mainnet too (contracts-defi/deployments.json), but the wallet reads only
+ * the one on testnet. It is read as any SEP-40 feed is (lib/sep40.ts).
  */
 import { scValToNative, xdr } from '@stellar/stellar-sdk'
 

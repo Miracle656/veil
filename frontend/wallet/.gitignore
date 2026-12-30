@@ -5,10 +5,8 @@ node_modules/
 out/
 
 # next-pwa / workbox generated service worker output
-# NOTE: public/sw.js is intentionally NOT ignored here — it is a tracked,
-# hand-written service worker (push notifications + Horizon polling, see #189).
-# That file and next-pwa both want to own public/sw.js; resolving that conflict
-# is out of scope for this PR. The generated siblings below are safe to ignore.
+# public/sw.js is its output too. It is still tracked, and every build writes it
+# again: leave the new one out of commits. The other files are ignored.
 public/sw.js.map
 public/workbox-*.js
 public/workbox-*.js.map

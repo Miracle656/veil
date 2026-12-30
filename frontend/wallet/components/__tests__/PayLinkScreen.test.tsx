@@ -158,6 +158,26 @@ describe('what it says first', () => {
     expect(button('Pay the rest with test money')).toBeTruthy()
   })
 
+  it('offers test money at once where no amount is asked for, as such an address can always be paid again', async () => {
+    const { container } = await open({ asset: 'XLM' })
+    expect(screen.getByRole('heading', { name: 'Looking for what came in so far' })).toBeTruthy()
+    expect(screen.getByText(/can be paid again, so you need not wait/)).toBeTruthy()
+    expect(container.querySelector('[data-qr]')).toBeNull()
+    await press('Pay with test money')
+    await read([came(1, 5n * XLM)])
+    await payment().step('paying')
+    await payment().done(hashOf(2))
+    await read([came(1, 5n * XLM), came(2, 10n * XLM)])
+    expect(screen.getByText(/Your test payment came in/)).toBeTruthy()
+    expect(pays).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for the answer with real money, though no amount is asked for', async () => {
+    await open({ n: 'mainnet', asset: 'XLM' })
+    expect(button(/test money/)).toBeNull()
+    expect(screen.queryByText(/you need not wait/)).toBeNull()
+  })
+
   it('does not say of an address that is made to be paid again that it must not have been paid', async () => {
     const { container } = await open({ asset: 'XLM' })
     expect(container.querySelector('[data-qr]')).toBeNull()

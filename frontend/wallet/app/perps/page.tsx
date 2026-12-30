@@ -289,7 +289,7 @@ function PerpsPage() {
       <>
         <PageHeader
           title="Perps"
-          lead="Perps run on testnet only for now. That is a copy of Stellar for trying things out."
+          lead="Go long or short on XLM, BTC or ETH, at a price that two of three oracles must agree on. Perps run on testnet only for now, with test money."
           action={<ShowAround place="perps" />}
         />
         <div data-tour-instead="">
