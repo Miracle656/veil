@@ -193,6 +193,25 @@ describe('the perps screen', () => {
     screen.getByText(/^Your test wallet is empty\. Fill it/)
   })
 
+  // Breaks: the first thing a new visitor has to press is one or two screens down.
+  it('says at the top that a trade needs test USDC, until there is some', async () => {
+    mockReads.units.mockResolvedValue(null)
+    render(<PerpsPage />)
+    const first = within(await screen.findByRole('region', { name: 'Test USDC' }))
+    mockReads.units.mockResolvedValue(10n * USDC)
+    await act(async () => { fireEvent.click(first.getByRole('button', { name: 'Get 10 test USDC' })) })
+    await screen.findByText('10.00 USDC to spend')
+    expect(screen.queryByRole('region', { name: 'Test USDC' })).toBeNull()
+  })
+
+  it('does not say so to somebody whose USDC is in a position', async () => {
+    mockReads.units.mockResolvedValue(0n)
+    mockReads.holdings.mockImplementation(async (contract: string) => (contract === 'CBTC' ? [] : [heldInXlm]))
+    render(<PerpsPage />)
+    await screen.findByRole('button', { name: 'Close XLM-USD position 3' })
+    expect(screen.queryByRole('region', { name: 'Test USDC' })).toBeNull()
+  })
+
   it('sends nothing when the passkey is cancelled', async () => {
     mockPasskey.mockRejectedValue(Object.assign(new Error('The operation was cancelled.'), { name: 'NotAllowedError' }))
     await opened()

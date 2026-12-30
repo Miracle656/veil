@@ -213,6 +213,9 @@ function PerpsPage() {
     .sort((a, b) => a.position.openedAt - b.position.openedAt)
   const here = positions.filter((p) => p.info === current)
   const positionsUnread = noAccount ? PERPS_MARKETS : PERPS_MARKETS.filter(({ slug }) => holdings[slug]?.error !== undefined)
+  const positionsPending = !noAccount && PERPS_MARKETS.some((m) => isPending(holdings[m.slug]))
+  /** A new account: nothing to trade with, and no trade it went into. */
+  const needsUsdc = !testMoney.checking && !testMoney.empty && !positionsPending && positions.length === 0 && !spendable && spendable !== undefined
   const readError =
     account?.error ?? markets[current.slug]?.error ?? PERPS_MARKETS.map((m) => holdings[m.slug]?.error).find((e) => e !== undefined)
 
@@ -284,6 +287,8 @@ function PerpsPage() {
       setNotice({ text: `Added ${TEST_USDC_FOR_PERPS} test USDC to your spending account.`, ok: true, hash })
     })
 
+  const testUsdcButton = busy === 'faucet' ? 'Getting test USDC…' : `Get ${TEST_USDC_FOR_PERPS} test USDC`
+
   if (!isTestnet) {
     return (
       <>
@@ -303,6 +308,21 @@ function PerpsPage() {
     <>
       <div className="veil-perps" data-tour-hold={busy !== null || undefined}>
         <EmptyTestWallet money={testMoney} />
+        {needsUsdc && (
+          <section className="vw-prompt on-sand" aria-label="Test USDC">
+            <div className="vw-prompt__text">
+              <h2 className="veil-h3">First, get some test USDC</h2>
+              <p className="veil-small">
+                A trade is paid for in USDC. This swaps a little of your test XLM for {TEST_USDC_FOR_PERPS} of it.
+              </p>
+            </div>
+            <div className="vw-prompt__go">
+              <button type="button" className="veil-btn veil-btn--sm" onClick={onTestUsdc} disabled={held !== null}>
+                {testUsdcButton}
+              </button>
+            </div>
+          </section>
+        )}
         <MarketBar
           around={<ShowAround place="perps" />}
           info={current}
@@ -394,7 +414,7 @@ function PerpsPage() {
             tab={tab}
             onTab={setTab}
             positions={positions}
-            positionsPending={!noAccount && PERPS_MARKETS.some((m) => isPending(holdings[m.slug]))}
+            positionsPending={positionsPending}
             positionsUnread={positionsUnread}
             market={market}
             busy={busy}
@@ -442,7 +462,7 @@ function PerpsPage() {
                 onClick={onTestUsdc}
                 className="veil-btn veil-btn--sm veil-btn--line"
               >
-                {busy === 'faucet' ? 'Getting test USDC…' : `Get ${TEST_USDC_FOR_PERPS} test USDC`}
+                {testUsdcButton}
               </button>
               <p className="veil-hint">
                 Bought on the testnet exchange with this account&apos;s test XLM. It has no value.

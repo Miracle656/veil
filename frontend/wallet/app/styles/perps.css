@@ -32,7 +32,7 @@
 @container (min-width: 700px) {
   .veil-perps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: 'chart chart' 'ticket side' 'positions positions'; }
 }
-@container (min-width: 960px) {
+@container (min-width: 940px) {
   .veil-perps-grid { grid-template-columns: minmax(0, 1fr) 360px; gap: 40px; grid-template-areas: 'chart ticket' 'positions side'; }
 }
 
@@ -42,7 +42,7 @@
 .veil-perps-chart .veil-seg > * { min-height: 34px; padding: 4px 14px; }
 .veil-perps-chart__plot { position: relative; height: 320px; }
 @container (min-width: 700px) { .veil-perps-chart__plot { height: 400px; } }
-@container (min-width: 960px) { .veil-perps-chart__plot { flex: 1; height: auto; min-height: 440px; } }
+@container (min-width: 940px) { .veil-perps-chart__plot { flex: 1; height: auto; min-height: 440px; } }
 
 /* A long is teal and a short is coral, here and on the positions they open. */
 .veil-form [data-side] > [aria-checked='true'] { color: var(--ink); background: var(--teal); }

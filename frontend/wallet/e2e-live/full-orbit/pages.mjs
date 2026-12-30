@@ -25,11 +25,9 @@ async function yieldRouter(visitor) {
   await page.locator('#yield-xlm').fill('3000')
   await visitor.reads(/No less than\s*\d{2,}\.\d+ USDC/)
   await visitor.act(/^Get USDC \(Blend test\)$/)
-  const back = page.getByRole('button', { name: 'Back to putting in' })
-  if (await back.count()) await back.click()
 
   await choose('Put it into', 'DeFindex USDC vault')
-  await page.locator('#yield-usdc').fill('20')
+  await visitor.press('Max')
   await visitor.act(/^Put into DeFindex USDC vault$/)
 
   await choose('What to do', 'Move')

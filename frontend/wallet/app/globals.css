@@ -456,12 +456,17 @@ body {
 .vw-notice--warn { background: var(--coral); color: var(--ink); }
 .veil-error { font-size: 0.9375rem; line-height: 1.5; color: var(--down); overflow-wrap: anywhere; }
 
-/* What came of something you did, until it is dismissed. */
-.veil-say { position: fixed; z-index: 70; left: 16px; right: 16px; bottom: 16px; display: grid; justify-items: start; gap: 12px; padding: 20px 22px; border-radius: 22px; font-size: 1rem; line-height: 1.5; }
+/* What came of something you did, until it is dismissed. Off the button that comes next: at the top on a phone,
+   and in a corner of the foot where the screen is wide, on the left (--start) where a form stands on the right. */
+.veil-say { position: fixed; z-index: 70; left: 16px; right: 16px; top: 72px; display: grid; justify-items: start; gap: 12px; padding: 20px 22px; border-radius: 22px; font-size: 1rem; line-height: 1.5; }
 .veil-say p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .veil-say > div { width: 100%; }
 .veil-say__close { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; margin: -4px -8px 0 0; cursor: pointer; }
-@media (min-width: 1024px) { .veil-say { left: auto; right: 28px; bottom: 28px; width: 400px; } }
+@media (min-width: 1024px) {
+  .veil-say { left: auto; right: 28px; top: auto; bottom: 28px; width: 400px; }
+  .veil-say--start { left: 288px; right: auto; }
+  html[data-sidebar='collapsed'] .veil-say--start { left: 116px; }
+}
 
 /* A dialog: a sheet of one colour over a dark page. `veil-scrim` is for one
    that is not a <dialog>. */

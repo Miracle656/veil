@@ -367,6 +367,16 @@ describe('the yield screen', () => {
     expect((await screen.findByRole('status')).textContent).toContain('Cancelled. Nothing was sent.')
   })
 
+  // Breaks: right after money went in, the form says in red that the account holds too little for the same amount again.
+  it('has an empty amount again after money went in', async () => {
+    mockMove.putIn.mockResolvedValue({ hash: 'c'.repeat(64), amount: 5n * USDC, invested: null })
+    await opened()
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '5' } })
+    await act(async () => { fireEvent.click(button('Put into Testnet v2.1')) })
+    expect((await screen.findByRole('status')).textContent).toContain('Put 5 USDC (Blend test) into Testnet v2.1.')
+    expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('')
+  })
+
   it('moves all of it in two transactions, and links both', async () => {
     mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182, 20n * USDC), pool(testnetV21, 0.1836), vault(0)))
     mockMove.moveAll.mockResolvedValue({
@@ -455,15 +465,18 @@ describe('the yield screen', () => {
       fireEvent.click(button('Get USDC (Blend test)'))
     })
     // The least shown, 21.7489468, is the least the swap may pay.
-    expect(mockBuy).toHaveBeenCalledWith(1_000_000_000n, 217_489_468n)
+    expect(mockBuy).toHaveBeenCalledWith(10_000_000_000n, 217_489_468n)
     const said = await screen.findByRole('status')
     expect(said.textContent).toContain(
-      'Swapped 100 test XLM for 21.9686332 USDC (Blend test). Your spending account can now hold USDC (Blend test).',
+      'Swapped 1000 test XLM for 21.9686332 USDC (Blend test). Your spending account can now hold USDC (Blend test).',
     )
     expect(within(said).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
       txLink('e'.repeat(64)),
       txLink('f'.repeat(64)),
     ])
+    // What it was got for comes next: putting it in.
+    screen.getByLabelText('Amount')
+    expect(screen.queryByRole('button', { name: 'Get USDC (Blend test)' })).toBeNull()
   })
 
   it('asks for no swap until there is a quote to show the least it pays', async () => {
