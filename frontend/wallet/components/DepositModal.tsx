@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useId } from 'react'
 import { getDefaultAnchor } from '@/lib/anchors'
 import {
   discoverAnchorInfo,
@@ -73,6 +73,10 @@ function StatusBadge({ status }: { status: string }) {
 
 export function DepositModal({ mode, walletAddress, onClose }: Props) {
   const anchors   = getAnchors()
+  // Each open sheet gets its own ids, so two on one page cannot share a label.
+  const fieldId = useId()
+  const anchorFieldId = `${fieldId}-anchor`
+  const assetFieldId = `${fieldId}-asset`
   const [anchor, setAnchor]     = useState(anchors[0])
   const [assetCode, setAsset]   = useState('USDC')
   const [step, setStep]         = useState<Step>('idle')
@@ -202,10 +206,11 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
         {/* Anchor selector */}
         {anchors.length > 1 && (
           <div style={{ marginBottom: '1rem' }}>
-            <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', fontFamily: 'Anton, sans-serif', display: 'block', marginBottom: '0.375rem' }}>
+            <label htmlFor={anchorFieldId} style={{ fontSize: '0.8125rem', color: 'var(--muted)', fontFamily: 'Anton, sans-serif', display: 'block', marginBottom: '0.375rem' }}>
               Anchor
             </label>
             <select
+              id={anchorFieldId}
               value={anchor}
               onChange={e => setAnchor(e.target.value)}
               disabled={step !== 'idle' && step !== 'error'}
@@ -222,10 +227,11 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
 
         {/* Asset selector */}
         <div style={{ marginBottom: '1.25rem' }}>
-          <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', fontFamily: 'Anton, sans-serif', display: 'block', marginBottom: '0.375rem' }}>
+          <label htmlFor={assetFieldId} style={{ fontSize: '0.8125rem', color: 'var(--muted)', fontFamily: 'Anton, sans-serif', display: 'block', marginBottom: '0.375rem' }}>
             Asset
           </label>
           <select
+            id={assetFieldId}
             value={assetCode}
             onChange={e => setAsset(e.target.value)}
             disabled={step !== 'idle' && step !== 'error'}
