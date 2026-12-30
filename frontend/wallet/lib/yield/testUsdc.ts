@@ -55,8 +55,11 @@ export { SLIPPAGE_BPS, formatUnits, minimumOut, parseUnits, returnedBy, tokenBal
  */
 export const SWAP_DEADLINE_SECONDS = TX_VALID_SECONDS
 
-/** Test XLM swapped unless the screen asks for another amount: 100 XLM, which bought 21.97 on 18 December 2026. */
-export const DEFAULT_XLM_IN = 1_000_000_000n
+/**
+ * Test XLM swapped unless the screen asks for another amount: 1,000 XLM of the 10,000 a new test wallet has.
+ * The market moves with every visitor: 100 XLM bought 21.97 on 18 December 2026, and 0.90 on 30 December.
+ */
+export const DEFAULT_XLM_IN = 10_000_000_000n
 
 /**
  * XLM kept free for fees, on top of what the swap spends and the reserve a

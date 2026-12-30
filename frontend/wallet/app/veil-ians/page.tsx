@@ -543,7 +543,7 @@ function VeilIansPage() {
                 </button>
               </div>
 
-              <dl className="divide-y divide-border-dim border-y border-line text-[14px]">
+              <dl className="divide-y divide-line border-y border-line text-[14px]">
                 <Row label="Price" value={`${price} USDC`} />
                 <Row label="Edition" value="1 of 1" />
                 <Row label="Crown" value={chosen.crown} />

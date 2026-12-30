@@ -130,7 +130,7 @@ describe('what the wallet calls Blend’s test USDC', () => {
 
 describe('the numbers of a swap', () => {
   it('reads the router’s live answers: the quote, and a swap that paid exactly the quote', () => {
-    expect(QUOTED_IN).toBe(DEFAULT_XLM_IN)
+    expect(QUOTED_IN).toBe(1_000_000_000n)
     expect(QUOTED).toBe(219_686_332n)
     expect(amountOut(scValToNative(scval(fixtures.quote)))).toBe(QUOTED)
     expect(amountOut(scValToNative(scval(fixtures.swap)))).toBe(QUOTED)
@@ -166,7 +166,7 @@ describe('the numbers of a swap', () => {
     expect(formatUnits(10_000_000n)).toBe('1')
     expect(formatUnits(5n)).toBe('0.0000005')
     expect(formatUnits(0n)).toBe('0')
-    expect(parseUnits('100')).toBe(DEFAULT_XLM_IN)
+    expect(parseUnits('1000')).toBe(DEFAULT_XLM_IN)
     expect(parseUnits(' 2.5 ')).toBe(25_000_000n)
     expect(parseUnits('5.')).toBe(50_000_000n)
     expect(parseUnits('0.0000001')).toBe(1n)
@@ -360,12 +360,12 @@ describe('getting test USDC', () => {
   it('checks the test XLM first: short of it, it asks for no passkey and sends nothing', async () => {
     const { submit } = network(spendingAccount(payer.publicKey(), '50'))
     await expect(getBlendTestUsdc()).rejects.toThrow(
-      'Your spending account has 49 test XLM free, and this needs 101.5: 100 to swap, 0.5 locked so it can hold USDC (Blend test), ' +
+      'Your spending account has 49 test XLM free, and this needs 1001.5: 1000 to swap, 0.5 locked so it can hold USDC (Blend test), ' +
         'and 1 kept for fees. Swap less, or add test XLM first.',
     )
     network(spendingAccount(payer.publicKey(), '102', [usdcLine(BLEND_TEST_USDC.issuer)]))
     await expect(getBlendTestUsdc()).rejects.toThrow(
-      'Your spending account has 100.5 test XLM free, and this needs 101: 100 to swap, and 1 kept for fees. Swap less, or add test XLM first.',
+      'Your spending account has 100.5 test XLM free, and this needs 1001: 1000 to swap, and 1 kept for fees. Swap less, or add test XLM first.',
     )
     expect(events).toEqual([])
     expect(submit).not.toHaveBeenCalled()

@@ -148,6 +148,8 @@ export default function YieldPage() {
   const [action, setAction] = useState<YieldAction>('put')
   const [putTo, setPutTo] = useState<string | null>(null)
   const [xlmText, setXlmText] = useState(() => formatUnits(DEFAULT_XLM_IN))
+  /** How often money went in. The form starts empty again after each. */
+  const [puts, setPuts] = useState(0)
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice>(null)
   /** The move that is not finished, if there is one. */
@@ -293,6 +295,8 @@ export default function YieldPage() {
           { label: 'See the swap', hash: bought.swapHash },
         ],
       })
+      // What it was got for comes next.
+      setAction('put')
     })
 
   const onPut = (venue: YieldVenue, amount: bigint) => {
@@ -309,6 +313,7 @@ export default function YieldPage() {
         ok: true,
         links: [{ label: 'See the transaction', hash: put.hash }],
       })
+      setPuts((n) => n + 1)
     })
   }
 
@@ -567,6 +572,7 @@ export default function YieldPage() {
           </section>
 
           <YieldTicket
+            key={puts}
             area="ticket"
             action={action}
             onAction={setAction}
@@ -613,7 +619,7 @@ export default function YieldPage() {
       {shown && <LabelSheet shown={shown} onClose={() => setShown(null)} />}
 
       {notice && (
-        <div role={notice.ok ? 'status' : 'alert'} className={`veil-say ${notice.ok ? 'on-paper' : 'on-coral'}`}>
+        <div role={notice.ok ? 'status' : 'alert'} className={`veil-say veil-say--start ${notice.ok ? 'on-paper' : 'on-coral'}`}>
           <div className="flex items-start gap-3">
             <p>{notice.text}</p>
             <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)} className="veil-say__close">

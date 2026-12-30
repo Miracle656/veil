@@ -14,6 +14,7 @@ import { useRouter } from 'next/navigation'
 import { Card, PageHeader, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
 import { TxLink } from '@/components/ui/Job'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { explorerTxUrl } from '@/lib/about'
 import { unitsToUsdc } from '@/lib/assistantAllowance'
 import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { EmptyTestWallet } from '@/components/defi/EmptyTestWallet'
@@ -63,6 +64,16 @@ const message = (e: unknown) =>
       ? e.message
       : String(e)
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+/** What the server says it was paid in. It names the transaction itself, so it becomes a link only when it can be one. */
+function Paid({ by }: { by: string }) {
+  if (!/^[0-9a-f]{64}$/i.test(by)) return by
+  return (
+    <a href={explorerTxUrl(by)} target="_blank" rel="noopener noreferrer" className="veil-inline">
+      See it on Stellar’s ledger
+    </a>
+  )
+}
 
 type Notice = { text: string; ok: boolean; hash?: string } | null
 
@@ -178,7 +189,7 @@ function PayPerUsePage() {
     run('faucet', async () => {
       const hash = await getTestUsdc()
       await refreshHeld('USDC')
-      setNotice({ text: `Added 0.05 test USDC to your spending account. Transaction ${hash}`, ok: true })
+      setNotice({ text: 'Added 0.05 test USDC to your spending account.', ok: true, hash })
     })
 
   const onAllowEurc = () =>
@@ -186,10 +197,9 @@ function PayPerUsePage() {
       const hash = await allowTestEurc()
       await refreshHeld('EURC')
       setNotice({
-        text: hash
-          ? `Your spending account can now hold EURC. Transaction ${hash}`
-          : 'Your spending account can already hold EURC.',
+        text: hash ? 'Your spending account can now hold EURC.' : 'Your spending account can already hold EURC.',
         ok: true,
+        hash: hash ?? undefined,
       })
     })
 
@@ -402,11 +412,13 @@ function PayPerUsePage() {
               <p className="font-lora text-[19px] leading-snug text-fg mt-3">{shown.message}</p>
             ) : null}
             {shown.rows.length > 0 && (
-              <div className="flex flex-col divide-y divide-border-dim mt-3">
+              <div className="flex flex-col divide-y divide-line mt-3">
                 {shown.rows.map((r) => (
                   <div key={r.label} className="flex justify-between gap-4 py-2 text-[13px]">
                     <span className="text-muted shrink-0">{r.label}</span>
-                    <span className={`text-fg text-right break-all ${r.mono ? 'font-mono text-[12px]' : ''}`}>{r.value}</span>
+                    <span className={`text-fg text-right break-all ${r.mono ? 'font-mono text-[12px]' : ''}`}>
+                      {r.label === 'Transaction' ? <Paid by={r.value} /> : r.value}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -427,7 +439,7 @@ function PayPerUsePage() {
           {paid.length === 0 ? (
             <p className={`${hint} mt-3`}>Nothing yet.</p>
           ) : (
-            <div className="flex flex-col divide-y divide-border-dim mt-2">
+            <div className="flex flex-col divide-y divide-line mt-2">
               {paid.map((entry) => (
                 <div key={`${entry.at}-${entry.transaction ?? entry.where}`} className="py-3">
                   <div className="flex justify-between gap-4 text-[13px]">
@@ -440,7 +452,9 @@ function PayPerUsePage() {
                     {when(entry.at)} · {entry.confirmed ? 'confirmed' : 'sent, not confirmed by the server'}
                   </p>
                   {entry.transaction && (
-                    <p className="font-mono text-[11px] text-muted break-all mt-1">{entry.transaction}</p>
+                    <p className="mt-1 text-[12px] text-muted break-all">
+                      <Paid by={entry.transaction} />
+                    </p>
                   )}
                 </div>
               ))}

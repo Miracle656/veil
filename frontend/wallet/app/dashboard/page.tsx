@@ -465,7 +465,7 @@ function DashboardPageContent() {
         {/* XLM at the contract address, which nothing here can spend until it is moved */}
         {contractXlm > 0 && canMove && !sweepDismissed && (
           <Prompt
-            title="Funds in contract wallet"
+            title="Money came in to your wallet address"
             error={sweepError}
             onDismiss={() => setSweepDismissed(true)}
             action={
@@ -474,7 +474,7 @@ function DashboardPageContent() {
               </button>
             }
           >
-            {formatTxAmount(contractXlm.toFixed(7))} XLM arrived at your contract address (C…) and can&apos;t be spent directly. Move it to your spending wallet to use it.
+            {formatTxAmount(contractXlm.toFixed(7))} XLM is in your wallet&apos;s own address. Move it to your spending wallet to use it.
           </Prompt>
         )}
 
