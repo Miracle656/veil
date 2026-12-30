@@ -44,6 +44,7 @@ import {
   xlmContract,
   type Session,
 } from './test'
+import { whenFree } from '../rpcAsk'
 
 export type Shop = { name: string; address: string }
 
@@ -142,7 +143,7 @@ async function read(session: Session, call: Call): Promise<xdr.ScVal> {
     .addOperation(Operation.invokeContractFunction({ contract: call.contract, function: call.fn, args: call.args }))
     .setTimeout(60)
     .build()
-  const sim = await session.server.simulateTransaction(tx)
+  const sim = await whenFree(() => session.server.simulateTransaction(tx))
   if (rpc.Api.isSimulationError(sim) || !sim.result) throw new V2TestError(`Could not read ${call.fn}.`)
   return sim.result.retval
 }

@@ -36,6 +36,7 @@ import { notSent } from '@/lib/txFailed'
 import { SEQUENCE_USED_POLLS, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { lookForTransaction, sendAndWait } from '@/lib/walletInvoke'
 import { TxLink } from '@/components/ui/Job'
+import { whenFree } from '@/lib/rpcAsk'
 
 const Server = Horizon.Server
 
@@ -161,7 +162,7 @@ export default function BulkPayoutPage() {
     await applyTxDeadline(sacBuilder, networkClock())
     const tx = sacBuilder.build()
 
-    const sim = await rpcServer.simulateTransaction(tx)
+    const sim = await whenFree(() => rpcServer.simulateTransaction(tx))
     if (SorobanRpc.Api.isSimulationError(sim)) throw notSent(sim.error)
     const signed = signCall(assembleCall(tx, sim), feePayerKp)
     return sendAndWait(rpcServer, signed, 'bulk-payout', sending).catch(lookItUp)

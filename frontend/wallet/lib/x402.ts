@@ -54,6 +54,7 @@ import {
 
 import { assembleCall, feeFits, isTestnet } from '@veil/testnet-fees'
 import { contractErrors } from './v2/submit'
+import { whenFree } from './rpcAsk'
 
 export const X402_VERSION = 2
 export const HEADER_PAYMENT_REQUIRED = 'PAYMENT-REQUIRED'
@@ -496,7 +497,7 @@ export async function preparePayment(input: {
   // With the signed permission attached the network checks the signature and
   // the balance for real, and a contract account applies its own rules. A
   // payment that would fail is stopped here.
-  const sim = await input.server.simulateTransaction(transaction)
+  const sim = await whenFree(() => input.server.simulateTransaction(transaction))
   if (SorobanRpc.Api.isSimulationError(sim)) {
     const codes = contractErrors(sim.events ?? []).filter((code) => !sim.error.includes(code))
     const detail = `${sim.error}${codes.length ? ` (${codes.join(', ')})` : ''}`

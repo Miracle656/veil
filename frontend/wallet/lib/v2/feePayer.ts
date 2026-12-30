@@ -18,6 +18,7 @@ import { assembleCall, mostItCosts, signCall } from '@veil/testnet-fees'
 import { MAX_TESTNET_FEE_STROOPS, notItsTurn, refillWhenLow } from '../testnetPayer'
 import { V2_TESTNET } from './config'
 import { createWindowLimiter, testnetTokens, type RelayScope } from './relayPolicy'
+import { whenFree } from '../rpcAsk'
 
 export const STROOPS_PER_XLM = 10_000_000
 /**
@@ -167,7 +168,7 @@ export async function prepareAsFeePayer(server: rpc.Server, key: Keypair, call: 
     .addOperation(Operation.invokeHostFunction({ func: call.func, auth: call.auth }))
     .setTimeout(VALID_SECONDS)
     .build()
-  const sim = await server.simulateTransaction(tx, undefined, 'enforce')
+  const sim = await whenFree(() => server.simulateTransaction(tx, undefined, 'enforce'))
   if (rpc.Api.isSimulationError(sim)) return { ok: false, sim }
   const outside = outsideContract(call, sim)
   if (outside) return { ok: false, outside }

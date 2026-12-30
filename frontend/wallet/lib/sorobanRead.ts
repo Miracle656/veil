@@ -20,6 +20,7 @@ import {
 } from '@stellar/stellar-sdk'
 
 import { inclusionFee } from './fees'
+import { whenFree } from './rpcAsk'
 
 /**
  * A simulation-only source account. Never signs, never needs to exist.
@@ -57,7 +58,7 @@ export async function simulateRead(
       .setTimeout(30)
       .build()
 
-    const sim = await rpc.simulateTransaction(tx)
+    const sim = await whenFree(() => rpc.simulateTransaction(tx))
     if (SorobanRpc.Api.isSimulationError(sim)) return null
     const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result
     if (!result?.retval) return null

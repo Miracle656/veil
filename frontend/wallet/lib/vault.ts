@@ -22,6 +22,7 @@ import { sendAndWait } from './walletInvoke'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { networkClock } from './networkClock'
 import { TX_VALID_SECONDS, applyTxDeadline } from '@/lib/txValidity'
+import { whenFree } from './rpcAsk'
 
 const STROOPS_PER_XLM = 10_000_000n
 
@@ -175,7 +176,7 @@ async function submitOperation(
   await applyTxDeadline(builder, networkClock())
   const transaction = builder.build()
 
-  const simulation = await server.simulateTransaction(transaction)
+  const simulation = await whenFree(() => server.simulateTransaction(transaction))
   if (SorobanRpc.Api.isSimulationError(simulation)) {
     const why = VAULT_WORDS[/Error\(Contract, #(\d+)\)/.exec(simulation.error)?.[1] ?? '']
     const refusal = notSent(simulation.error)
@@ -203,7 +204,7 @@ async function simulateCall(
     .setTimeout(TX_VALID_SECONDS)
     .build()
 
-  const simulation = await server.simulateTransaction(transaction)
+  const simulation = await whenFree(() => server.simulateTransaction(transaction))
   if (SorobanRpc.Api.isSimulationError(simulation)) {
     console.error(`[vault] could not read ${method}:`, simulation.error)
     throw new Error('Your vault could not be read just now. Try again in a moment.')

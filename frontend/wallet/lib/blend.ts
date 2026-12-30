@@ -25,6 +25,7 @@ import { rpcOptions } from '@/lib/rpcOptions'
 import { assembleCall } from '@veil/testnet-fees'
 import { notSent } from '@/lib/txFailed'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { whenFree } from './rpcAsk'
 
 /** The network as it is when something is read or built, never as it was when this module loaded. */
 function blendNetwork(): Network {
@@ -394,7 +395,7 @@ export async function buildBlendSubmit(params: SubmitParams): Promise<string> {
     .setTimeout(TX_VALID_SECONDS)
     .build()
 
-  const sim = await rpc.simulateTransaction(tx)
+  const sim = await whenFree(() => rpc.simulateTransaction(tx))
   if (SorobanRpc.Api.isSimulationError(sim)) {
     throw notSent(sim.error)
   }

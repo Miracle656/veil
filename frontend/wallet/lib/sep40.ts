@@ -15,6 +15,7 @@
 import { Account, Address, Contract, TransactionBuilder, rpc as SorobanRpc, scValToNative, xdr } from '@stellar/stellar-sdk'
 
 import { rpcOptions } from './rpcOptions'
+import { whenFree } from './rpcAsk'
 
 /** What a feed prices: an asset on Stellar, by its contract, or one that is not, by its symbol. */
 export type Sep40Asset = { stellar: string } | { symbol: string }
@@ -96,7 +97,7 @@ export async function simulateCall(
     .addOperation(new Contract(contract).call(fn, ...args))
     .setTimeout(30)
     .build()
-  const sim = await server.simulateTransaction(tx)
+  const sim = await whenFree(() => server.simulateTransaction(tx))
   if (!SorobanRpc.Api.isSimulationSuccess(sim) || !sim.result) return null
   return sim.result.retval
 }

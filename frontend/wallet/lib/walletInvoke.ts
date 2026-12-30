@@ -50,6 +50,7 @@ import {
   LOOK_LIMIT_MS, SEND_LIMIT_MS, SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE, UnconfirmedTransactionError, sequenceUsed, withTimeLimit,
 } from './txUnconfirmed'
 import { walletContractErrorMessage } from './walletContractError'
+import { whenFree } from './rpcAsk'
 
 /**
  * How long a transaction built here stays valid, in seconds.
@@ -100,7 +101,7 @@ export async function getWalletNonce(
       .addOperation(new Contract(contractAddress).call('get_nonce'))
       .setTimeout(TX_VALID_SECONDS)
       .build()
-    const sim = await rpc.simulateTransaction(probeTx)
+    const sim = await whenFree(() => rpc.simulateTransaction(probeTx))
     if (SorobanRpc.Api.isSimulationError(sim)) return null
     const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result
     if (!result?.retval) return null
@@ -307,7 +308,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
     .build()
 
   // 3. Recording-mode simulation discovers the auth entries.
-  const sim = await rpc.simulateTransaction(tx, { cpuInstructions } as any)
+  const sim = await whenFree(() => rpc.simulateTransaction(tx, { cpuInstructions } as any))
   if (SorobanRpc.Api.isSimulationError(sim)) {
     const named = walletContractErrorMessage(sim.error)
     throw named ? new Error(named) : notSent(sim.error)
@@ -394,7 +395,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
   await applyTxDeadline(builder, networkClock())
   const signedTx = builder.build()
 
-  const sim2 = await rpc.simulateTransaction(signedTx)
+  const sim2 = await whenFree(() => rpc.simulateTransaction(signedTx))
   if (SorobanRpc.Api.isSimulationError(sim2)) {
     // Name the contract failure when we can. A raw HostError is two thousand
     // characters of diagnostic log with `Error(Contract, #N)` buried in it,
@@ -450,7 +451,7 @@ export async function invokeAsFeePayer(params: {
   await applyTxDeadline(builder, networkClock())
   const tx = builder.build()
 
-  const sim = await rpc.simulateTransaction(tx)
+  const sim = await whenFree(() => rpc.simulateTransaction(tx))
   if (SorobanRpc.Api.isSimulationError(sim)) {
     throw notSent(sim.error)
   }

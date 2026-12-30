@@ -17,6 +17,7 @@ import { assembleCall, signCall } from '@veil/testnet-fees'
 import { failedOnLedger, notSent, refused } from './txFailed'
 import { walletContractErrorMessage } from './walletContractError'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { whenFree } from './rpcAsk'
 
 /**
  * Guardian recovery (#1174) — the on-chain mechanism the wallet contract has
@@ -111,7 +112,7 @@ export async function readPendingRecovery(
       .addOperation(new Contract(walletAddress).call('get_pending_recovery'))
       .setTimeout(TX_VALID_SECONDS)
       .build()
-    const sim = await rpc.simulateTransaction(tx)
+    const sim = await whenFree(() => rpc.simulateTransaction(tx))
     if (SorobanRpc.Api.isSimulationError(sim)) return null
     const retval = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result?.retval
     if (!retval) return null
@@ -217,7 +218,7 @@ export async function initiateRecoveryAsGuardian(params: {
     .setTimeout(60)
     .build()
 
-  const sim = await rpc.simulateTransaction(tx)
+  const sim = await whenFree(() => rpc.simulateTransaction(tx))
   if (SorobanRpc.Api.isSimulationError(sim)) throw namedSimulationError(sim.error)
 
   const signed = signCall(assembleCall(tx, sim), guardian)
@@ -243,7 +244,7 @@ export async function completeRecoveryPermissionless(params: {
     .setTimeout(60)
     .build()
 
-  const sim = await rpc.simulateTransaction(tx)
+  const sim = await whenFree(() => rpc.simulateTransaction(tx))
   if (SorobanRpc.Api.isSimulationError(sim)) throw namedSimulationError(sim.error)
 
   const signed = signCall(assembleCall(tx, sim), payer)
@@ -278,7 +279,7 @@ export async function cancelPendingRecovery(params: {
       .addOperation(new Contract(walletAddress).call('get_nonce'))
       .setTimeout(TX_VALID_SECONDS)
       .build()
-    const probeSim = await rpc.simulateTransaction(probe)
+    const probeSim = await whenFree(() => rpc.simulateTransaction(probe))
     if (!SorobanRpc.Api.isSimulationError(probeSim)) {
       const retval = (probeSim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result?.retval
       if (retval) currentNonce = scValToNative(retval) as bigint
@@ -294,7 +295,7 @@ export async function cancelPendingRecovery(params: {
     .build()
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const sim = await rpc.simulateTransaction(tx, { cpuInstructions: 5_000_000 } as any)
+  const sim = await whenFree(() => rpc.simulateTransaction(tx, { cpuInstructions: 5_000_000 } as any))
   if (SorobanRpc.Api.isSimulationError(sim)) throw namedSimulationError(sim.error)
 
   const latestLedger = await rpc.getLatestLedger()
@@ -366,7 +367,7 @@ export async function cancelPendingRecovery(params: {
     .setTimeout(60)
     .build()
 
-  const sim2 = await rpc.simulateTransaction(signedTx)
+  const sim2 = await whenFree(() => rpc.simulateTransaction(signedTx))
   if (SorobanRpc.Api.isSimulationError(sim2)) throw namedSimulationError(sim2.error)
 
   const signed = signCall(assembleCall(signedTx, sim2), feePayer)

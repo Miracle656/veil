@@ -60,6 +60,7 @@ import { V2_TESTNET, type V2Deployment } from './config'
 import { assertWithPrf, type TestPasskey } from './passkey'
 import { fetchRelayInfo, submitViaRelay, type RelayInfo } from './relay'
 import { submitThrough, withAnswerLimit, type AuthSigner, type Call, type Receipt } from './submit'
+import { whenFree } from '../rpcAsk'
 
 export const PASSPHRASE = Networks.TESTNET
 /** The test XLM each new wallet gets. */
@@ -201,7 +202,7 @@ export async function balanceUnits(session: Session, address: string): Promise<b
     .addOperation(Operation.invokeContractFunction({ contract: xlmContract(), function: 'balance', args: [addr(address)] }))
     .setTimeout(60)
     .build()
-  const sim = await session.server.simulateTransaction(tx)
+  const sim = await whenFree(() => session.server.simulateTransaction(tx))
   if (rpc.Api.isSimulationError(sim) || !sim.result) return null
   return BigInt(scValToNative(sim.result.retval))
 }

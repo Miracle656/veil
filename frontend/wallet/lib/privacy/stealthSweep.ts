@@ -73,6 +73,7 @@ import {
   signWithRawScalar,
   stellarAddressFromPublicKey,
 } from './stealth'
+import { whenFree } from '../rpcAsk'
 
 /** Namespaced per network by `walletLocal`. Holds public data only. */
 export const STEALTH_PENDING_SWEEPS_STORAGE_KEY = 'veil_stealth_pending_sweeps'
@@ -583,7 +584,7 @@ async function buildSweepTransaction(params: {
     .setTimeout(SWEEP_TX_TIMEOUT_SECONDS)
     .build()
 
-  const sim = await rpc.simulateTransaction(tx)
+  const sim = await whenFree(() => rpc.simulateTransaction(tx))
   if (SorobanRpc.Api.isSimulationError(sim)) {
     throw new StealthSweepError(notSent(sim.error).message)
   }

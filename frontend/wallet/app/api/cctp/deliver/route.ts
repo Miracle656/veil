@@ -119,6 +119,7 @@ import { MAX_TESTNET_FEE_STROOPS, notItsTurn, refillWhenLow } from '@/lib/testne
 import { createWindowLimiter } from '@/lib/v2/relayPolicy'
 
 import { createBucket, createQueue, createShared } from './brakes'
+import { whenFree } from '@/lib/rpcAsk'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -579,7 +580,7 @@ async function setUpWallet(caller: string, key: Keypair, walletKey: string | nul
 
     const payer = await server.getAccount(key.publicKey())
     const tx = transaction('mainnet', payer, walletSetupCall(walletKey))
-    const sim = await server.simulateTransaction(tx, undefined, 'enforce')
+    const sim = await whenFree(() => server.simulateTransaction(tx, undefined, 'enforce'))
     // It may have been set up meanwhile, so look before calling it a failure.
     if (rpc.Api.isSimulationError(sim)) return (await there()) ?? failed(sim.error)
     // Only the fee payer's signature on the fee, and only this wallet.
@@ -747,7 +748,7 @@ export async function POST(req: Request) {
     new Contract(circle.messageTransmitter).call('is_nonce_used', xdr.ScVal.scvBytes(Buffer.from(hexToBytes(nonce))))
   try {
     if (network === 'mainnet') {
-      const first = await server.simulateTransaction(transaction(network, new Account(PLACEHOLDER, '0'), isNonceUsed()))
+      const first = await whenFree(() => server.simulateTransaction(transaction(network, new Account(PLACEHOLDER, '0'), isNonceUsed())))
       const used = saysUsed(first)
       // One delivered already is said to be, whatever can be read of its wallet now.
       const reading = checkRecipient(recipient, network, server, used ? null : walletKey, true, used ? {} : { wallet, units })
@@ -770,7 +771,7 @@ export async function POST(req: Request) {
 
       // Delivered already, by Veil or anyone else: the nonce is spent. Mainnet asked
       // before, but a delivery just ahead in the queue may have spent it since.
-      const used = await server.simulateTransaction(build(isNonceUsed()))
+      const used = await whenFree(() => server.simulateTransaction(build(isNonceUsed())))
       if (saysUsed(used)) return alreadyDelivered()
       if (expired(used.latestLedger)) {
         if (network === 'mainnet') return await attestAgain(nonce)
@@ -787,7 +788,7 @@ export async function POST(req: Request) {
           xdr.ScVal.scvBytes(Buffer.from(attestation)),
         ),
       )
-      const sim = await server.simulateTransaction(tx, undefined, 'enforce')
+      const sim = await whenFree(() => server.simulateTransaction(tx, undefined, 'enforce'))
       if (rpc.Api.isSimulationError(sim)) {
         return (await accountRefusal()) ?? json({ error: `The network refused the delivery: ${short(sim.error)}` }, 422)
       }
@@ -816,7 +817,7 @@ export async function POST(req: Request) {
         // Failed on chain: Veil paid for it, so mainnet does not try it again soon,
         // unless it was delivered meanwhile, or it expired on the way.
         if (network === 'mainnet' && done.status === rpc.Api.GetTransactionStatus.FAILED) {
-          const after = await server.simulateTransaction(build(isNonceUsed())).catch(() => null)
+          const after = await whenFree(() => server.simulateTransaction(build(isNonceUsed()))).catch(() => null)
           if (after && saysUsed(after)) return alreadyDelivered()
           if (after && expired(after.latestLedger)) return await attestAgain(nonce)
           // It counts as a failure whatever the reason, which the account may be.

@@ -22,6 +22,7 @@ import { deriveP256KeyPair, phraseSpendingKey, plainPhrase } from '@/lib/recover
 import { takeUnlockReturn } from '@/lib/unlockReturn'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { whenFree } from '@/lib/rpcAsk'
 
 const network = getNetwork()
 
@@ -129,7 +130,7 @@ export default function RecoverPage() {
         .setTimeout(TX_VALID_SECONDS)
         .build()
 
-      const sim = await server.simulateTransaction(tx)
+      const sim = await whenFree(() => server.simulateTransaction(tx))
       if (SorobanRpc.Api.isSimulationError(sim)) {
         throw new Error(`${notFound()} ${PASSKEY_NOT_YET}`)
       }
@@ -302,7 +303,7 @@ export default function RecoverPage() {
         .setTimeout(TX_VALID_SECONDS)
         .build()
 
-      const sim = await server.simulateTransaction(tx)
+      const sim = await whenFree(() => server.simulateTransaction(tx))
       if (SorobanRpc.Api.isSimulationError(sim)) {
         throw new Error(`${notFound()} ${WORDS_NEVER_SAVED}`)
       }

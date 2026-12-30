@@ -44,6 +44,7 @@ import {
 import { inclusionFee } from './fees'
 import { assembleCall, signCall } from '@veil/testnet-fees'
 import { sendAndWait } from './walletInvoke'
+import { whenFree } from './rpcAsk'
 
 /** The wallet contract's own refusals on this path (contracts/invisible_wallet, WalletError). */
 export const ALLOWANCE_ERRORS: Record<number, string> = {
@@ -266,7 +267,7 @@ export async function spendFromAllowance(
 
   // The entries are present, so this simulation enforces them: the wallet's
   // __check_auth really runs, and a spend it would refuse is refused here.
-  const sim = await rpc.simulateTransaction(tx)
+  const sim = await whenFree(() => rpc.simulateTransaction(tx))
   if (SorobanRpc.Api.isSimulationError(sim)) {
     throw refusalFor(contractErrorCode(sim.events), sim.error)
   }

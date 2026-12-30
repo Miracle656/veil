@@ -7,6 +7,7 @@ import {
   xdr,
 } from '@stellar/stellar-sdk'
 import { getNetwork } from './network'
+import { whenFree } from './rpcAsk'
 
 /**
  * Transaction simulation preview (issue #342).
@@ -110,7 +111,7 @@ export async function previewTransaction(
 
   let sim: SorobanRpc.Api.SimulateTransactionResponse
   try {
-    sim = await server.simulateTransaction(tx)
+    sim = await whenFree(() => server.simulateTransaction(tx))
   } catch (err) {
     return { status: 'blocked', error: `Simulation failed: ${errorMessage(err)}` }
   }
