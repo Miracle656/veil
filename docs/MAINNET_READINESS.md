@@ -1,19 +1,17 @@
 # Mainnet Readiness
 
-This note tracks security findings from the 2026-08-05 external assessment. It is not a
-claim that all findings are closed.
+This note records what became of four findings of the 2026-08-05 external assessment that
+concern the contracts. Security reports are handled privately: see [SECURITY.md](../SECURITY.md),
+which also says what has been audited.
 
 ## Findings
 
 | ID | Description | Status |
 |----|-------------|--------|
-| M1 | `authData` flags validation | Open |
-| M2 | Ceremony type validation | Open |
-| M3 | On-curve public-key validation in production WASM | Fixed in future factory deployments |
-| C4 | Authentication on `factory.init` | Fixed in source; deployment must be verified |
-
-The following findings remain open: C2 (credential-id key derivation), C3 (localStorage S-key),
-H2, H4, and M4-M7.
+| M1 | `authData` flags validation | In the contracts on mainnet |
+| M2 | Ceremony type validation | In the contracts on mainnet |
+| M3 | On-curve public-key validation in production WASM | In the source, for the next factory |
+| C4 | Authentication on `factory.init` | In the contracts on mainnet |
 
 ## M3 - On-curve public-key validation
 
@@ -23,8 +21,8 @@ H2, H4, and M4-M7.
 `wasm32-unknown-unknown` without enabling `std` or pulling in the incompatible default
 `getrandom` path.
 
-This change applies only to factories deployed from the new WASM. Soroban contracts are not
-upgradeable. The factory already deployed on mainnet retains its previous code, so closing M3
+This change applies only to factories deployed from the new WASM. Veil's factory and
+wallet are not upgradeable. The factory already deployed on mainnet retains its previous code, so closing M3
 for mainnet requires deploying this build as a new factory at a new address and updating users
 to that address.
 
@@ -38,8 +36,8 @@ to that address.
 - `contracts/expected-hashes.json` must be updated with the factory hash from the reproducible
   CI build. A local build hash is not canonical and must not be used for that update.
 
-## Remaining pre-mainnet work
+## Before the next mainnet factory
 
 1. Deploy the new factory to testnet and record the invalid-key rejection transaction.
 2. Run the pinned reproducible build and update `contracts/expected-hashes.json` from its CI log.
-3. Resolve the remaining audit findings and complete legal, monitoring, and operational sign-off.
+3. Finish the remediation of the audit, and the legal, monitoring, and operational sign-off.

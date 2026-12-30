@@ -73,9 +73,9 @@ This safe-harbor statement does not extend to activities that violate applicable
 
 | In scope | Out of scope |
 |---|---|
-| `contracts/` — Soroban smart contracts | Third-party dependencies (Stellar Core, Horizon) |
+| `contracts/`, `contracts-v2/`, `contracts-defi/` — Soroban smart contracts | Third-party dependencies (Stellar Core, Horizon) |
 | `sdk/` — TypeScript client SDK | Phishing or social-engineering attacks |
-| `frontend/wallet/` — Next.js PWA | Physical access attacks |
+| `frontend/wallet/` — web wallet; `frontend/mobile/` — Android app | Physical access attacks |
 | `packages/agent/` — AI agent | Issues already publicly known |
 | `frontend/docs/` — documentation site | Stellar network-level issues |
 
@@ -94,4 +94,13 @@ The following will not be accepted as valid reports:
 
 ## Audit Status
 
-Veil is live on Stellar Mainnet (deployed 2026-08-23). An external security audit was delivered on 2026-09-17, and remediation of findings is in progress. See the [Security](https://docs.useveilapp.xyz/security) docs page for architecture and security details.
+Veil is live on Stellar Mainnet (deployed 2026-08-21). An external security audit was delivered on 2026-09-17, and remediation of findings is in progress.
+
+**What came after that audit has not been audited:**
+
+- `contracts/`: the Veil Names registry and the Veil-ians collection, on mainnet since November 2026. Each payment goes straight to Veil's account, so they hold no money. Their admin can upgrade them. Also every change to the v1 wallet and its factory since the audit, none of which is on mainnet.
+- `contracts-defi/`: the price guard, which runs on mainnet and holds no money, and the perps market, on testnet.
+- `contracts-v2/`: the v2 wallet, on testnet. It is built on OpenZeppelin's audited smart-account library. Our own verifier, our policy and the thin contracts around the library are not covered by that audit ([crate by crate](contracts-v2/README.md)).
+- What the web wallet, the Android app, the AI assistant and the SDK have gained since.
+
+See the [Security](https://docs.useveilapp.xyz/security) docs page for architecture and security details.

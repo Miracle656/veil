@@ -1,12 +1,10 @@
-# Wave batch 20 — advanced tier, safe to publish (DRAFT)
+# Wave batch 20 — advanced tier (DRAFT)
 
 **Repo:** `Miracle656/veil`. **IDs:** V248–V252. **Points:** Easy 100 · Intermediate 150 · Advanced 200.
 
-## Why these five, and not the others
+## Why these five
 
-The strongest advanced material in this project is the twelve issues held in `security-review/wave-issues-embargoed.md`. They stay held: they describe live, unfixed exploit paths, and V150 in particular is a full-wallet-drain recipe that is still live in `sdk/src/core.ts`. Publishing them would be publishing the exploit.
-
-These five are the advanced work that can be described openly. Each one is a scaling limit, an API-shape problem, or a missing capability — nothing here tells an attacker anything they could not read off `main` in a minute.
+Each one is a scaling limit, an API-shape problem, or a missing capability.
 
 ## Shared with every issue
 

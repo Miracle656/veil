@@ -73,20 +73,20 @@ assert(
 );
 
 // 4. Check links from the apps
-const walletEarnPath = join(repoRoot, 'frontend/wallet/app/earn/page.tsx');
-assert(existsSync(walletEarnPath), 'frontend/wallet/app/earn/page.tsx must exist');
-const walletEarnContent = readFileSync(walletEarnPath, 'utf8');
+const walletAboutPath = join(repoRoot, 'frontend/wallet/lib/about.ts');
+assert(existsSync(walletAboutPath), 'frontend/wallet/lib/about.ts must exist');
+const walletAboutContent = readFileSync(walletAboutPath, 'utf8');
 assert(
-  walletEarnContent.includes('https://docs.useveilapp.xyz/invest'),
-  'Wallet earn page must link to https://docs.useveilapp.xyz/invest'
+  walletAboutContent.includes('https://docs.useveilapp.xyz/invest'),
+  'Wallet about.ts must link to https://docs.useveilapp.xyz/invest'
 );
 
-const mobileEarnPath = join(repoRoot, 'frontend/mobile/app/(tabs)/earn.tsx');
-assert(existsSync(mobileEarnPath), 'frontend/mobile/app/(tabs)/earn.tsx must exist');
-const mobileEarnContent = readFileSync(mobileEarnPath, 'utf8');
+const mobileSavingsPath = join(repoRoot, 'frontend/mobile/components/SavingsRiskDisclosure.tsx');
+assert(existsSync(mobileSavingsPath), 'frontend/mobile/components/SavingsRiskDisclosure.tsx must exist');
+const mobileSavingsContent = readFileSync(mobileSavingsPath, 'utf8');
 assert(
-  mobileEarnContent.includes('https://docs.useveilapp.xyz/invest'),
-  'Mobile earn page must link to https://docs.useveilapp.xyz/invest'
+  mobileSavingsContent.includes('https://docs.useveilapp.xyz/invest'),
+  'Mobile savings disclosure must link to https://docs.useveilapp.xyz/invest'
 );
 
 const mobileAboutPath = join(repoRoot, 'frontend/mobile/lib/about.ts');

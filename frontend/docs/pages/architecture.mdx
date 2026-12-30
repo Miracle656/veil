@@ -22,8 +22,8 @@ sequenceDiagram
 
     User->>Wallet: 1. Register Passkey
     Wallet->>SDK: Create credential
-    SDK->>Soroban: init(pubkey)
-    Soroban->>Soroban: Store public key
+    SDK->>Soroban: init(pubkey, rpId, origin)
+    Soroban->>Soroban: Store the key and the site
     
     User->>Wallet: 2. Fund Wallet
     Wallet->>Horizon: Submit funding TX
@@ -92,10 +92,10 @@ User Device                         Stellar Blockchain (Soroban)
 Browser / Native App                Soroban Runtime
  │                                        │
  │  navigator.credentials.create()        │
- │  → P-256 keypair in secure enclave     │
+ │  → P-256 key pair, kept by the device  │
  │  → 65-byte public key extracted        │
  │                                        │
- │  init(pubkey) ─────────────────────────▶ Store pubkey in contract
+ │  init(pubkey, rpId, origin) ───────────▶ Store the key and the site
  │                                        │
  ├── SIGN FLOW ──────────────────         │
  │                                        │
@@ -107,10 +107,11 @@ Browser / Native App                Soroban Runtime
  │  → authData + clientDataJSON + sig     │
  │                                        │
  │  Vec<Val>[pubkey, authData,            │
- │    clientDataJSON, sig] ──────────────▶ __check_auth()
+ │    clientDataJSON, sig, counter] ─────▶ __check_auth()
  │                                        │  ├─ challenge_is_present()
  │                                        │  ├─ SHA256(authData || SHA256(cDJ))
- │                                        │  └─ P-256 ECDSA verify
+ │                                        │  ├─ P-256 ECDSA verify
+ │                                        │  └─ RP ID, origin, counter
  │                                        │
  │                          Ok(()) ◀───── Transaction proceeds
 ```
@@ -134,7 +135,7 @@ const credential = await navigator.credentials.create({
 })
 ```
 
-The browser/OS generates a **P-256 (secp256r1) key pair** inside the device's secure enclave (TPM, Secure Enclave, etc.). The private key never leaves the hardware.
+The browser or the operating system makes a **P-256 (secp256r1) key pair**. The private key is kept by the device's secure hardware or, for a synced passkey, by its provider. No website can read it.
 
 ### 2. Public Key Extraction
 
@@ -148,7 +149,7 @@ const pubkey = await extractP256PublicKey(
 ### 3. Contract Initialization
 
 ```typescript
-await contract.init(pubkey) // BytesN<65> stored on-chain
+await contract.init(pubkey, rpId, origin) // the key and the site, stored on chain
 ```
 
 ## Signing Flow
@@ -191,14 +192,14 @@ This is called by the Soroban runtime automatically for every transaction.
 pub fn __check_auth(
     env: Env,
     signature_payload: BytesN<32>,   // 32-byte hash from Soroban
-    signature: Val,                   // Vec<Val>[4]
+    signature: Val,                   // Vec<Val>[5]
     _auth_contexts: Vec<Context>,
 ) -> Result<(), WalletError>
 ```
 
 ### Step 1 — Signature format validation
 
-The `signature` val must decode to a `Vec<Val>` with exactly 4 elements:
+The `signature` val must decode to a `Vec<Val>` with exactly 5 elements:
 
 | Index | Type | Content |
 |---|---|---|
@@ -206,6 +207,7 @@ The `signature` val must decode to a `Vec<Val>` with exactly 4 elements:
 | 1 | `Bytes` | WebAuthn `authenticatorData` |
 | 2 | `Bytes` | WebAuthn `clientDataJSON` |
 | 3 | `BytesN<64>` | Raw ECDSA signature (r \|\| s) |
+| 4 | `u64` | The wallet's counter, from `get_nonce()` |
 
 ### Step 2 — Signer authorization check
 
@@ -228,10 +230,13 @@ if !challenge_is_present(&client_data_json, &encoded) {
 let client_data_hash = sha256(&client_data_json);
 let message = sha256(&[auth_data, client_data_hash].concat());
 
-// 3. ECDSA verify
-let verifying_key = VerifyingKey::from_sec1_bytes(&pub_key)?;
-verifying_key.verify_prehash(&message, &signature)?;
+// 3. ECDSA verify, by Soroban's own host function
+env.crypto().secp256r1_verify(&pub_key, &message, &signature);
 ```
+
+### Step 4 — Site and counter
+
+`SHA-256(rp_id)` must equal the first 32 bytes of `authenticatorData` (`RpIdMismatch`), and the `origin` in `clientDataJSON` the one stored at set-up (`OriginMismatch`). The counter must be the wallet's current one (`NonceMismatch`). It rises by one once everything has passed.
 
 ## Data Structures
 
@@ -268,21 +273,11 @@ Signers use **persistent storage** — they survive ledger expiry extensions. Gu
 
 ## Error Hierarchy
 
-```rust
-pub enum WalletError {
-    AlreadyInitialized,        // init() called twice
-    InvalidSignatureFormat,    // Vec<Val> wrong length/types
-    SignerNotAuthorized,       // pubkey not in storage
-    InvalidPublicKey,          // Can't parse SEC1 bytes
-    InvalidSignature,          // Can't parse r||s bytes
-    SignatureVerificationFailed, // ECDSA check failed
-    InvalidChallenge,          // signaturePayload not in clientDataJSON
-}
-```
+Every error of the contract, with its number and what to do, is in the [SDK Error Reference](/sdk-errors).
 
 ## Contract Immutability
 
-Deployed Veil contracts are immutable on-chain:
+The v1 wallet and its factory are immutable on-chain:
 - **No in-place upgrades:** Neither the factory nor the invisible wallet contract exposes an upgrade function (such as `update_current_contract_wasm` or `set_wasm_hash`).
 - **New code requires a new factory:** Shipping updated contract logic requires deploying a new factory contract at a new address on the network.
 - **Address derivation:** Because a wallet's contract address is deterministically bound to the deploying factory's address (`HashIdPreimage::ContractId { networkId, factory, salt }`), a new factory yields new wallet addresses. Existing wallet holders retain their original wallet code and address, and migrate funds if they choose to adopt a new contract version.

@@ -76,7 +76,7 @@ Deposits would come from the spending account, as Earn's do; the pool pulls toke
 
 ## 4. Costs we avoid, and the ones we would take on
 
-**Avoided by integrating instead of building.** `SCF_STRATEGY.md` §6 planned a fork of `soroban-privacy-pools`: our own circuits, our own trusted-setup ceremony, our own pool contracts, and an audit of all of it. SPP replaces that. A ZK audit is the expensive line: on the market, ZK circuit audits run **80–120% above** an equivalent EVM audit, where mid-complexity DeFi is **$40k–$100k** (Sherlock, 2026).
+**Avoided by integrating instead of building.** The first plan was a fork of `soroban-privacy-pools`: our own circuits, our own trusted-setup ceremony, our own pool contracts, and an audit of all of it. SPP replaces that. A ZK audit is the expensive line: on the market, ZK circuit audits run **80–120% above** an equivalent EVM audit, where mid-complexity DeFi is **$40k–$100k** (Sherlock, 2026).
 
 **If Veil deployed its own pool anyway** (not recommended):
 
@@ -93,7 +93,7 @@ Deposits would come from the spending account, as Earn's do; the pool pulls toke
 ## 5. Recommendation
 
 1. **Now, free:** join the SPP developer preview on testnet. Prototype passkey-derived keys and one private send in the web wallet, which proves the integration before any mobile spend.
-2. **SCF application:** replace "fork-and-harden `soroban-privacy-pools`, trusted setup" with **"integrate Stellar Private Payments"**: passkey-derived privacy keys, mobile prover, bootnode, private-balance UX. That is less risk and sits on the ecosystem's own standard, and it is still the Tranche 2 testnet deliverable. Budget the ~9–15 weeks plus bootnode hosting; audit through Audit Bank.
+2. **Then: integrate Stellar Private Payments**, in place of a fork of `soroban-privacy-pools` with its own trusted setup: passkey-derived privacy keys, mobile prover, bootnode, private-balance UX. That is less risk and sits on the ecosystem's own standard. Budget the ~9–15 weeks plus bootnode hosting; audit through Audit Bank.
 3. **Mainnet:** only after SPP is audited and SDF approves it, using the canonical pool, after a legal review.
 
 ---

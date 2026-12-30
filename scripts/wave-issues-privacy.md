@@ -476,7 +476,6 @@ These come from the same cost breakdown but can't be handed to contributors:
 - **Legal review before any mainnet privacy.** `docs/NGN_RAILS.md` records that "just the tech layer" is not a safe position in Nigeria; privacy adds scrutiny. Cost unknown until counsel is asked.
 - **Mainnet go/no-go.** Only after SPP is audited and approved for mainnet, on the canonical pool.
 - **Bootnode hosting account.** Pay for, and own, whatever V140 runs on.
-- **SCF application.** Replace the old fork-and-harden plan with "integrate Stellar Private Payments" and budget ~9–15 engineer-weeks plus bootnode hosting (see `docs/SCF_STRATEGY.md` §6).
 - **Audit.** Nothing extra while using the shared pool. If Veil ever deploys pool contracts, route them through the Audit Bank: up to 100% covered, 5% co-pay refunded when findings are fixed within 20 business days.
 
 ## Batch totals

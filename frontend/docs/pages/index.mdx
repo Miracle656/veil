@@ -15,7 +15,7 @@ import { Callout, Cards } from 'nextra/components'
 
 ## Live on Stellar Mainnet
 
-**Veil is deployed and source-verified on Stellar mainnet** — not a testnet-only project. The factory contract [`CCZ3JLRE…OQ7BK`](https://stellar.expert/explorer/public/contract/CCZ3JLRESNLDADGXWNEH4YQ4NXUUAHRJNCWZHYG6QB4KTDYHOH6OQ7BK) is built reproducibly through `scripts/reproducible-build.sh` (Docker `rust:1.85.0-bookworm`); its on-chain bytecode matches `contracts/expected-hashes.json` **byte for byte** (`factory.wasm` `3a6756d2…`, `invisible_wallet.wasm` `b485f817…`). A reviewer can rebuild locally and match the ledger directly.
+**Veil is deployed and source-verified on Stellar mainnet** — not a testnet-only project. The factory contract [`CCZ3JLRE…OQ7BK`](https://stellar.expert/explorer/public/contract/CCZ3JLRESNLDADGXWNEH4YQ4NXUUAHRJNCWZHYG6QB4KTDYHOH6OQ7BK) is built reproducibly through `scripts/reproducible-build.sh` (Docker `rust:1.85.0-bookworm`); its on-chain bytecode matches, **byte for byte**, the commit it was built from, [`ccebd01a`](https://github.com/Miracle656/veil/tree/ccebd01a9b71c9857e6cd1e05dbdf6d45ea38ba2). There, `contracts/expected-hashes.json` records `factory.wasm` `3a6756d2…` and `invisible_wallet.wasm` `b485f817…`. A reviewer can check out that commit, rebuild it and match the ledger directly.
 
 Real transactions on the public network prove the full passkey path works end to end:
 
@@ -23,41 +23,40 @@ Real transactions on the public network prove the full passkey path works end to
 |---|---|
 | A WebAuthn passkey authorizing a mainnet transfer on-chain (`__check_auth`) | [`626e1106…ebcc`](https://stellar.expert/explorer/public/tx/626e110b61b709afb2d85c14517e7678b95b07e4d49c34a6caff8ee51148ebcc) |
 | Soroswap aggregator swap (1 XLM → 0.2024626 USDC) | [`5e29e3d8…6f4f`](https://stellar.expert/explorer/public/tx/5e29e3d8cdd27ba25f510e5dbf412e9e6592dabdf761508266a8752bfd096f4f) |
-| Sponsored classic send to an external wallet (LOBSTR) | [`3ef7598f…ab5c`](https://stellar.expert/explorer/public/tx/3ef7598f6cc3c4d96032d5ea5df17ef543fbe06cdd008b8640bc917cc09cab5c) |
+| A classic send of 2 XLM to an external wallet (LOBSTR) | [`3ef7598f…ab5c`](https://stellar.expert/explorer/public/tx/3ef7598f6cc3c4d96032d5ea5df17ef543fbe06cdd008b8640bc917cc09cab5c) |
 | Passkey wallet deployed via the factory | [`acbc3147…57fe`](https://stellar.expert/explorer/public/tx/acbc3147c89cb1ccca486ff80b8293d0c1d3d2c306600c27c52c2b64aa0f57fe) |
 
-Full receipts (including the wallet contract and funding transaction) are in the repo's `docs/SCF_STRATEGY.md` §0. Note there is **no public mainnet Soroban RPC** — see [Choosing a Network](/guides/networks#mainnet-rpc-is-paid-and-why-the-wallet-proxies-it) for the paid-provider proxy the wallet uses.
+The commands that check the deployed bytecode are in the repository's README, under [Live on Stellar mainnet](https://github.com/Miracle656/veil#live-on-stellar-mainnet), and so is [how much Veil is used](https://github.com/Miracle656/veil#real-use), counted from the ledger. The wallet reads mainnet through a proxy of its own: see [Choosing a Network](/guides/networks#mainnet-rpc-is-paid-and-why-the-wallet-proxies-it).
 
 ## Why Veil?
 
 | Traditional Wallet | Veil |
 |---|---|
 | 24-word seed phrase | A passkey (face, fingerprint or PIN) |
-| Private key file | Secure enclave (never exported) |
+| Private key file | Kept by the device or its passkey provider, unreadable to any website |
 | User must back up keys | Device + guardian recovery |
 | Complex multi-step UX | Single tap to authorize |
 | Centralized custody risk | Fully self-custodied, on-chain |
 
 ## Core Concepts
 
-- **WebAuthn** — A W3C standard that lets browsers create and use P-256 key pairs stored in hardware secure enclaves.
+- **WebAuthn** — A W3C standard that lets browsers create and use P-256 key pairs, kept by the device's secure hardware or a passkey provider.
 - **Soroban Custom Account** — A contract that implements `__check_auth`, called by the Soroban runtime for every transaction authorization.
 - **Challenge Binding** — The Soroban `signature_payload` (32 bytes) is used directly as the WebAuthn challenge, binding the biometric signature to the exact transaction.
-- **P-256 ECDSA** — The ES256 algorithm used by WebAuthn, verified on-chain using the `p256` Rust crate.
+- **P-256 ECDSA** — The ES256 algorithm used by WebAuthn, verified on-chain by Soroban's own `secp256r1_verify` host function.
 
 ## Project Structure
 
 ```
-invisible_wallet/
-├── contracts/invisible_wallet/   # Rust/Soroban smart contract
-│   └── src/
-│       ├── lib.rs                # Entry points + __check_auth
-│       ├── auth.rs               # WebAuthn ES256 verification
-│       └── storage.rs            # Signer/guardian storage
-└── sdk/
-    └── src/
-        ├── useInvisibleWallet.ts # React hook
-        └── utils.ts              # Crypto utilities
+contracts/          the v1 wallet and factory (Soroban, Rust), on mainnet
+contracts-v2/       the v2 wallet, on OpenZeppelin's smart accounts (testnet)
+contracts-defi/     the price guard (mainnet and testnet) and the perps market (testnet)
+frontend/wallet/    the web wallet (Next.js)
+frontend/mobile/    the Android app (Expo)
+sdk/                invisible-wallet-sdk, the TypeScript SDK
+packages/agent/     Veil's chat assistant
+docs/               one document per feature, and design records in docs/adr/
+examples/           starter apps for the SDK
 ```
 
 ## Quick Navigation
@@ -72,16 +71,18 @@ invisible_wallet/
   <Cards.Card title="Invest Rail & Disclosures" href="/invest" />
 </Cards>
 
-## Development Status
+## What Runs Where
 
-| Phase | Status | Description |
-|---|---|---|
-| Phase 1 | Complete    | Contract, WalletError, 6 unit tests |
-| Phase 2 | Complete    | Full WebAuthn pipeline, DER to raw, key extraction |
-| Phase 3 | Complete    | Factory contract, deterministic deployment |
-| Phase 4 | Complete    | Testnet + **mainnet** deployment, end-to-end demo |
-| Phase 5 | In Progress | Guardian recovery, multi-signer, replay protection |
+| Part | Network |
+|---|---|
+| The wallet: a passkey smart account, payments and swaps | Mainnet and Testnet |
+| [Price guard](https://github.com/Miracle656/veil#price-guard): one price from three oracles, or none | Mainnet and Testnet |
+| [USDC from Base](https://github.com/Miracle656/veil#deposit-from-any-chain) into the wallet, and [deposit addresses](https://github.com/Miracle656/veil#deposit-addresses) | Mainnet and Testnet |
+| [Yield](https://github.com/Miracle656/veil#yield-router), [perps](https://github.com/Miracle656/veil#a-market-stellar-lacks-perps) and [limits for an AI agent](https://github.com/Miracle656/veil#agent-wallet-with-real-limits) | Testnet |
+| [Private payments](/privacy) | Testnet, developer preview |
+
+All but the first and the last row were built in December 2026 for the hackathon [Stellar Hacks: Full Orbit](https://github.com/Miracle656/veil#built-for-full-orbit).
 
 <Callout type="warning">
-  Veil is **live on Stellar mainnet** (see [above](#live-on-stellar-mainnet)) but still under active development — the contract and SDK APIs may change before a stable 1.0 release. Test on Testnet before moving real value, and never deploy unaudited changes to Mainnet.
+  Veil is **live on Stellar mainnet** (see [above](#live-on-stellar-mainnet)) but still under active development — the contract and SDK APIs may change before a stable 1.0 release. Test on Testnet before moving real value. What has been audited, and what has not, is under [Security](/security#audit-status).
 </Callout>

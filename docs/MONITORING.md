@@ -1,8 +1,6 @@
 # Monitoring plan
 
 Companion to the [STRIDE threat model](../frontend/docs/pages/threat-model.mdx).
-Together they are the SCF #46 tranche-2 (testnet) deliverable for the Build
-Award. Submission deadline **8 November 2026**.
 
 The threat model says what an attacker could do. This says how we would find
 out that anything — attack, crash, quota, or a silent stall — had happened.
@@ -255,8 +253,8 @@ with all backends green is a #442 problem.
 1. This is the dangerous state: the wallet shows numbers, and they are wrong.
 2. Lens: `lastProcessedAt` old ⇒ ingesters are not running. Check the ingest
    loop and upstream (Horizon / Soroswap / Aquarius / Reflector) reachability.
-3. Wraith: high `lagLedgers` ⇒ indexer behind. Check RPC. Note mainnet has no
-   free public Soroban RPC — an expired provider key looks exactly like this.
+3. Wraith: high `lagLedgers` ⇒ indexer behind. Check RPC. Note Stellar runs
+   no public Soroban RPC for mainnet — an expired provider key looks exactly like this.
 4. If it cannot be fixed quickly, consider taking the feature dark rather than
    serving stale prices. Wraith already signals this with `X-Data-Stale`.
 

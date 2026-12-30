@@ -7,11 +7,13 @@ import { Callout } from 'nextra/components'
 
 # Security
 
-This page documents Veil's security model, the cryptographic guarantees it provides, known limitations, and responsible disclosure policy.
+This page documents Veil's security model, the cryptographic guarantees it provides, known limitations, and responsible disclosure policy. It describes the v1 wallet, the one on mainnet. The v2 wallet, on testnet, is another contract, built on OpenZeppelin's smart accounts: see [its README](https://github.com/Miracle656/veil/tree/main/contracts-v2).
 
 <Callout type="info">
-  Veil is live on Stellar Mainnet (deployed 2026-08-23). An external security
-  audit was delivered on 2026-09-17, and remediation is in progress.
+  Veil is live on Stellar Mainnet (deployed 2026-08-21). An external security
+  audit was delivered on 2026-09-17, and remediation is in progress. What came
+  after it, the DeFi contracts and the v2 wallet among it, has not been audited:
+  see [Audit Status](#audit-status).
 </Callout>
 
 ---
@@ -20,7 +22,7 @@ This page documents Veil's security model, the cryptographic guarantees it provi
 
 ### 1. Private Key Non-Exportability
 
-The P-256 private key is generated inside the device's **hardware secure enclave** (Apple Secure Enclave, Android StrongBox, TPM 2.0, FIDO2 security key). The browser's WebAuthn API provides no mechanism to export it — the key cannot be read by JavaScript, extensions, malware, or even the OS kernel.
+The passkey's private key is kept by the device's secure hardware or, for a synced passkey, by its provider, such as iCloud Keychain or Google Password Manager. The browser's WebAuthn API has no way to export it: no website, and no script in it, can read it.
 
 **What this means:** Even if your application is fully compromised, an attacker cannot steal the signing key.
 
@@ -40,7 +42,7 @@ challenge_is_present(&client_data_json, &base64url_encode_32(&signature_payload)
 All cryptographic verification happens inside the Soroban VM:
 - Challenge substring search in `clientDataJSON`
 - `SHA256(authData || SHA256(clientDataJSON))` message hash
-- P-256 ECDSA `verify_prehash` using the `p256` crate
+- P-256 ECDSA with Soroban's `secp256r1_verify` host function
 
 There are no oracles, off-chain verifiers, or trusted relayers. The verification is fully deterministic and auditable by any node.
 
@@ -60,7 +62,21 @@ An attacker cannot use an arbitrary P-256 key — only keys explicitly registere
 
 `signAuthEntry` sets `userVerification: 'required'` in the WebAuthn assertion request. The authenticator will always prompt for biometric or PIN verification — a passive browser session or stolen cookie cannot authorize transactions.
 
-### 6. Contract Immutability
+### 6. Origin and RP ID Binding
+
+The wallet contract stores the site it belongs to when it is set up: the relying party ID and the origin. Every passkey signature must match both. `SHA256(rp_id)` is compared with the first 32 bytes of `authData`, and the `origin` in `clientDataJSON` with the stored one.
+
+**What this means:** A signature made on another site fails on chain (`RpIdMismatch`, `OriginMismatch`), even if it comes from a registered passkey.
+
+### 7. Replay Protection
+
+Soroban's host accepts each authorization entry once. The wallet contract also keeps a counter of its own: each signature by a passkey or a session key must come with its current value, and the value rises by one once it is accepted.
+
+### 8. The Last Signer Stays
+
+`remove_signer` refuses to remove the only signer that is left (`CannotRemoveLastSigner`), so a wallet cannot be left without a key by mistake.
+
+### 9. Contract Immutability
 
 Deployed Veil contracts (both the factory and individual smart wallets) are **immutable and cannot be upgraded in place**. Neither contract exposes an upgrade entrypoint or operator backdoor (`update_current_contract_wasm` or `set_wasm_hash`).
 
@@ -78,12 +94,12 @@ The table below summarises key threats at a glance. See the full **[Threat Model
 | Threat | Mitigation | Notes |
 |---|---|---|
 | Stolen device | Biometric required at sign time | Attacker still needs the face, fingerprint or PIN |
-| Malware on device | Secure enclave isolation | JS cannot access private key |
-| Phishing (wrong origin) | WebAuthn origin binding | Authenticator embeds origin in `clientDataJSON`; contract can validate |
+| Hostile script in the page | The key stays with the device or its passkey provider | No script can read it |
+| Phishing (wrong origin) | WebAuthn origin binding | The browser writes the origin into `clientDataJSON`, and the contract checks it |
 | Signature replay | Challenge binding to `signature_payload` | Each tx has unique payload |
 | Rogue signer added | `add_signer` requires existing signer auth | Cannot add without biometric |
 | Contract bug | External audit delivered; remediation in progress; unit tests | Immutable on-chain: fixes ship as a new factory; existing wallets keep deployed code |
-| Quantum computer | P-256 is classically secure | Post-quantum migration path: deploy new factory/wallets supporting ML-DSA when Soroban supports it |
+| Quantum computer | P-256 is classically secure | The v2 wallet, on testnet, asks for an ML-DSA-65 signature beside the passkey's |
 
 ---
 
@@ -93,29 +109,11 @@ The table below summarises key threats at a glance. See the full **[Threat Model
 
 Because deployed contracts lack in-place upgrade functions, any bug fixes or protocol improvements cannot be patched in place for existing wallets. Fixing an issue requires deploying a new factory at a new address and coordinating user asset migration to new wallet instances. Existing wallets continue running their original code permanently unless funds are moved. See [Contract Immutability & Upgrades](/contract-upgrades) for details.
 
-### No Origin Verification (Current)
-
-The contract currently does **not** verify the `origin` field in `clientDataJSON`. A valid WebAuthn signature from `evil.com` using a credential registered at `veil.app` would still pass the contract's verification.
-
-**Mitigation in Phase 4:** Store the expected origin (RP ID hash) in the contract at `init()` time, then verify `rpIdHash` in `authData` matches `SHA256(expected_origin)`.
-
-### No Replay Protection via Nonce (Phase 5)
-
-Soroban's built-in sequence number provides ledger-level replay protection, but Veil does not yet implement a per-signer nonce or sequence counter.
-
-**Mitigation in Phase 5:** Add an on-chain nonce that increments with each authorization.
-
 ### `localStorage` for Credential Storage (SDK, Current)
 
 The SDK stores `credential_id` and `public_key` in `localStorage`, which is accessible to any same-origin JavaScript.
 
 **Mitigation:** Production apps should use `IndexedDB` with encryption, or rely on the browser's built-in credential manager (Passkeys are synced via iCloud Keychain / Google Password Manager and don't need manual storage of the credential ID if using `discoverable credentials`).
-
-### Last-Signer Lock
-
-Calling `remove_signer` on the only registered key permanently locks the contract — no transactions can ever be authorized.
-
-**Mitigation in Phase 5:** Guardian recovery allows a pre-registered guardian key to add new signers even when all primary signers are gone.
 
 ---
 
@@ -124,8 +122,8 @@ Calling `remove_signer` on the only registered key permanently locks the contrac
 | Primitive | Standard | Implementation |
 |---|---|---|
 | Key generation | NIST P-256 (secp256r1) | Browser WebAuthn / hardware |
-| Signature scheme | ECDSA with SHA-256 (ES256) | `p256` Rust crate v0.13 |
-| Hash function | SHA-256 | `sha2` Rust crate v0.10 (no_std) |
+| Signature scheme | ECDSA with SHA-256 (ES256) | Soroban host function `secp256r1_verify` |
+| Hash function | SHA-256 | Soroban host function `sha256` |
 | Encoding | Base64URL (no padding) | Custom implementation in `auth.rs` |
 | Key format | Uncompressed SEC1 (65 bytes) | `0x04 \|\| x \|\| y` |
 | Signature format | Raw r \|\| s (64 bytes) | DER → raw in SDK `utils.ts` |
@@ -145,6 +143,14 @@ We will acknowledge receipt within 3 working days and coordinate remediation bef
 
 ## Audit Status
 
-Veil is live on Stellar Mainnet (deployed 2026-08-23). An external security audit was delivered on 2026-09-17, and remediation of findings is in progress.
+Veil is live on Stellar Mainnet (deployed 2026-08-21). An external security audit was delivered on 2026-09-17, and remediation of findings is in progress.
+
+**What came after that audit has not been audited:**
+
+- The Veil Names registry and the Veil-ians collection, on mainnet since November 2026. Each payment goes straight to Veil's account, so they hold no money. Their admin can upgrade them.
+- Every change to the v1 wallet and its factory since the audit. None of it is on mainnet.
+- The DeFi contracts: the price guard, which runs on mainnet and holds no money, and the perps market, on testnet.
+- The v2 wallet, on testnet. It is built on OpenZeppelin's audited smart-account library. Our own verifier, our policy and the thin contracts around the library are not covered by that audit.
+- What the web wallet, the Android app, the AI assistant and the SDK have gained since.
 
 Community review is welcome — see the [GitHub repository](https://github.com/Miracle656/veil) to review the source.

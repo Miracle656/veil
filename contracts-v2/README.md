@@ -6,7 +6,8 @@ our own v1 wallet contract (`../contracts/invisible_wallet`), which cannot be
 upgraded and only knows passkey keys. Background: `../docs/CONTRACTS_V2.md`.
 
 **Status: built, tested, and deployed on testnet (2026-12-08, addresses in
-`deployments.json`). Not on mainnet, not wired into the apps.**
+`deployments.json`). Not on mainnet. The web wallet uses it on testnet, at
+`/agent-limits` and `/v2-test`.**
 
 ## What is here
 
