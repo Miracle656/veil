@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { getFeePayerKeypair } from '@/lib/passkeySigner'
@@ -17,6 +17,7 @@ import {
   type NFTItem,
 } from '@/lib/nfts'
 import { NFTTransferModal } from '@/components/NFTTransferModal'
+import { explorerNetworkSegment } from '@/lib/about'
 
 /** State simulators help while building the gallery; users should never see them. */
 const IS_DEV = process.env.NODE_ENV !== 'production'
@@ -44,6 +45,10 @@ export default function NFTGalleryPage() {
   // Not an error and not a result: the indexer answered, and told us its answer
   // is not current. An empty gallery means nothing until this is null.
   const [freshness, setFreshness] = useState<IndexerFreshness | null>(null)
+  // The button on each card that opens its details, by NFT id, so the focus
+  // can go back to the right card when the details close.
+  const nameButtons = useRef(new Map<string, HTMLButtonElement>())
+  const closeDetailsButton = useRef<HTMLButtonElement | null>(null)
 
   // Load wallet session
   useEffect(() => {
@@ -140,6 +145,37 @@ export default function NFTGalleryPage() {
   useEffect(() => {
     loadData()
   }, [loadData])
+
+  const closeDetails = useCallback(() => {
+    setSelectedNFT(null)
+    setShowRawJson(false)
+  }, [])
+
+  // The details window: the focus goes to its close button when it opens, and
+  // back to the card's button when it closes, however it was closed.
+  const openDetailsId = selectedNFT?.id ?? null
+  useEffect(() => {
+    if (!openDetailsId) return
+    const buttons = nameButtons.current
+    closeDetailsButton.current?.focus()
+    return () => {
+      buttons.get(openDetailsId)?.focus()
+    }
+  }, [openDetailsId])
+
+  // Escape closes the details, but not while the transfer window is open on
+  // top of them: that key then belongs to the window in front.
+  const transferOpen = transferNFT !== null
+  useEffect(() => {
+    if (!openDetailsId || transferOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      closeDetails()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [openDetailsId, transferOpen, closeDetails])
 
   // Copy helper
   const handleCopy = (text: string, id: string) => {
@@ -319,6 +355,7 @@ export default function NFTGalleryPage() {
             </svg>
             <input
               type="text"
+              aria-label="Search NFTs by name, symbol, or contract ID"
               placeholder="Search by NFT name, symbol, or contract ID..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
@@ -595,7 +632,23 @@ export default function NFTGalleryPage() {
                       </p>
                     )}
                     <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.125rem', color: 'var(--fg)', marginBottom: '0.5rem', lineHeight: 1.3 }}>
-                      {nft.name}
+                      {/* A real button, so the details open with the keyboard too.
+                          It is styled to look like the plain name it replaces. */}
+                      <button
+                        type="button"
+                        ref={el => {
+                          if (el) nameButtons.current.set(nft.id, el)
+                          else nameButtons.current.delete(nft.id)
+                        }}
+                        aria-haspopup="dialog"
+                        onClick={e => {
+                          e.stopPropagation()
+                          setSelectedNFT(nft)
+                        }}
+                        style={{ background: 'none', border: 'none', padding: 0, margin: 0, font: 'inherit', color: 'inherit', textAlign: 'left', cursor: 'pointer' }}
+                      >
+                        {nft.name}
+                      </button>
                     </h3>
                     <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', marginBottom: '1rem' }}>
                       {nft.description}
@@ -650,12 +703,13 @@ export default function NFTGalleryPage() {
             justifyContent: 'center',
             padding: '1.5rem',
           }}
-          onClick={() => {
-            setSelectedNFT(null)
-            setShowRawJson(false)
-          }}
+          onClick={closeDetails}
         >
+          {/* A div, not a <dialog> opened with showModal: that would sit above the transfer window. */}
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="nft-details-title"
             style={{
               background: '#141414',
               border: '1px solid var(--line)',
@@ -673,15 +727,15 @@ export default function NFTGalleryPage() {
                 <span style={{ fontSize: '0.8125rem', color: 'var(--up)', fontWeight: 600 }}>
                   {selectedNFT.collectionName || 'Soroban CAP-46 NFT'}
                 </span>
-                <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--fg)' }}>
+                <h2 id="nft-details-title" style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--fg)' }}>
                   {selectedNFT.name}
                 </h2>
               </div>
               <button
-                onClick={() => {
-                  setSelectedNFT(null)
-                  setShowRawJson(false)
-                }}
+                type="button"
+                ref={closeDetailsButton}
+                aria-label="Close details"
+                onClick={closeDetails}
                 style={{ background: 'var(--field)', border: 'none', color: 'var(--fg)', width: '32px', height: '32px', borderRadius: '50%', cursor: 'pointer', fontSize: '1.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
               >
                 ✕
@@ -788,7 +842,7 @@ export default function NFTGalleryPage() {
                       Transfer Token
                     </button>
                     <a
-                      href={`https://stellar.expert/explorer/testnet/contract/${selectedNFT.contractId}`}
+                      href={`https://stellar.expert/explorer/${explorerNetworkSegment()}/contract/${selectedNFT.contractId}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="btn-ghost"
