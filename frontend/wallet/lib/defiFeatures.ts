@@ -201,9 +201,9 @@ export const DEFI_FEATURES: DefiFeature[] = [
     thing: 'plant',
     points: [
       {
-        title: 'Three places, by rate',
+        title: 'Two places, by rate',
         text:
-          'Blend’s two testnet lending pools and DeFindex’s USDC vault, highest estimated rate first. Rates are ' +
+          'Blend’s v2.1 lending pool on testnet and DeFindex’s USDC vault, highest estimated rate first. Rates are ' +
           'estimates from Blend’s published formula, and leave out BLND rewards.',
       },
       {
@@ -220,15 +220,15 @@ export const DEFI_FEATURES: DefiFeature[] = [
       },
     ],
     plan:
-      'See what Blend’s two testnet lending pools and DeFindex’s USDC vault pay on test USDC, and what each place ' +
+      'See what Blend’s v2.1 lending pool and DeFindex’s USDC vault pay on test USDC, and what each place ' +
       'is. Put money in, move it or take it out with your passkey. Veil states the facts and never tells you where ' +
       'to put your money.',
     status: 'testnet',
     works: {
       now:
-        'On testnet, one group: Blend’s test USDC in two Blend lending pools and a DeFindex vault, with test USDC ' +
-        'bought with test XLM. A move is two transactions, approved with your passkey once. The screen states facts, ' +
-        `never advice. ${YIELD_ON_MAINNET}.`,
+        'On testnet, one group: Blend’s test USDC in Blend’s v2.1 lending pool and a DeFindex vault, with test USDC ' +
+        'bought with test XLM. A move is two transactions, approved with your passkey once. Money in Blend’s older ' +
+        `test pool can be taken out or moved. The screen states facts, never advice. ${YIELD_ON_MAINNET}.`,
       label: 'Open Yield',
       href: '/yield',
       // Mainnet's limits are depositLimits in lib/yield/open.ts.

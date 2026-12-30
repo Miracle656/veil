@@ -116,6 +116,28 @@ describe('where new money goes on mainnet', () => {
   })
 })
 
+// Breaks: a build that names TestnetV2 for Earn puts new test money into it.
+describe('on testnet, TestnetV2 when a build names it for Earn', () => {
+  const [OLDER, NEWER] = BLEND_LENDING_POOLS_TESTNET
+
+  beforeEach(() => {
+    mockChosen.name = 'testnet'
+    process.env.NEXT_PUBLIC_BLEND_POOL_IDS_TESTNET = `${OLDER.id},${NEWER.id}`
+    for (const { id } of [OLDER, NEWER]) mockPools.set(id, pool(id, 1, 1_000n * USDC, 100n * USDC, 5n * USDC))
+  })
+
+  it('is read, and marked for taking out only, as Fixed V2 is on mainnet', async () => {
+    const read = await readLending('GME')
+    expect(read.pools.map(({ id, takeOutOnly }) => [id, takeOutOnly])).toEqual([[OLDER.id, true], [NEWER.id, false]])
+    expect(read.positions.map(({ poolId }) => poolId)).toEqual([OLDER.id, NEWER.id])
+  })
+
+  it('gets no deposit built for it', async () => {
+    const deposit = { poolId: OLDER.id, assetContract: MAINNET_USDC.contract, amountInStroops: USDC, supplierAddress: 'G', sourceAddress: 'G' }
+    await expect(buildBlendSupplyXdr(deposit)).rejects.toThrow('Veil no longer puts money into TestnetV2. You can take money out of it, or move it.')
+  })
+})
+
 describe('what Earn is told', () => {
   it('names a pool that did not answer, and keeps what the other has', async () => {
     mockPools.delete(BLEND_FIXED_V2.id)

@@ -2,6 +2,8 @@
 
 Status: accepted, on testnet. Built for mainnet, tried there with 1 USDC, and
 closed to the public for now: see the [addendum](#addendum-22-december-2026-mainnet).
+Since 30 December 2026 new test money goes into Blend's v2.1 pool, not into its
+older one: see [the second addendum](#addendum-30-december-2026-blend-v21-on-testnet).
 Date: 2026-12-18
 
 ## Decision
@@ -118,7 +120,7 @@ On 18 December 2026, on testnet, in the web wallet:
 - **The live run:** six transactions on testnet on 18 December 2026, through the
   screen's own code with the testnet deployer as the spending account: test USDC
   bought, put into the vault, moved to TestnetV2 and withdrawn. They are listed in
-  docs/YIELD_ROUTER.md under "Live run".
+  docs/YIELD_ROUTER.md under "Live runs".
 
 ## Audit status
 
@@ -159,3 +161,19 @@ the code these testnet contracts run. Veil adds no contract.
 
 What is checked, the simulations and the rate check are in
 [YIELD_ROUTER.md](../YIELD_ROUTER.md#mainnet).
+
+## Addendum, 30 December 2026: Blend v2.1 on testnet
+
+- New test money goes into Testnet v2.1, on Blend's v2.1 factory and backstop, as
+  it goes into Fixed v2.1 on mainnet. TestnetV2, on the older v2 ones, is now only
+  to take money out of or move it from, as Fixed V2 is on mainnet.
+- It uses the rule mainnet already had (`takeOutOnly` in `lib/yield/places.ts`), so
+  the two networks work alike. TestnetV2 is shown to a spending account with money
+  in it, or when it could not be read. `lib/yield/move.ts` refuses to put money
+  into it before the passkey, whatever the screen shows.
+- DeFindex's vault stays a place to put test money. Its one strategy lends to
+  TestnetV2, which is DeFindex's choice and not Veil's, so the screen says so under
+  the vault's name.
+- The run of 18 December moved money into TestnetV2, which took deposits then. The
+  run of 30 December goes into Testnet v2.1. Both are in
+  [YIELD_ROUTER.md](../YIELD_ROUTER.md#live-runs).

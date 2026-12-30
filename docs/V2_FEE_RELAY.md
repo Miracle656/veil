@@ -117,6 +117,7 @@ about 1.4 times that day's rent it passes the 2,000 XLM limit. So keep them
 alive: that day the recipient list policy was extended to about 15 January
 2027, like the others, in
 `b48c5642a71946014f5172ee12e0467cc200840ca702336b084abf5a1d8ab5f8` (3,364 XLM).
+Since 30 December all of them are paid for until 31 March 2027 (below).
 
 ## What the first wallet cost, and why
 
@@ -138,6 +139,12 @@ What follows from that:
 - extended the factory's, the three verifiers' and the policy's instances, and their six Wasms, by 518,400 ledgers (30 days), to about 15 January 2027.
 
 The four verifier and policy instances and the six Wasms cost 75.6 test XLM.
+
+**Again on 30 December, to 31 March 2027.** All six v2 contracts, the price guard and the three
+perps markets on testnet, with their Wasms and the wallet's own. The first of these transactions is
+[`5fb7f56814eb467c4799e9e1e3182dec0d0d7453f928ef8935582d03b3006ba5`](https://stellar.expert/explorer/testnet/tx/5fb7f56814eb467c4799e9e1e3182dec0d0d7453f928ef8935582d03b3006ba5)
+and the last
+[`3c26038b1f968a327fa1ee7e1ad9618f6027a9da32e51580edbbec4a29fb37a6`](https://stellar.expert/explorer/testnet/tx/3c26038b1f968a327fa1ee7e1ad9618f6027a9da32e51580edbbec4a29fb37a6).
 
 ## Not built
 

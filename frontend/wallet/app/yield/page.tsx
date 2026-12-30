@@ -5,10 +5,11 @@
  * (components/yield/LendScreen.tsx), closed to the public while lib/yield/open.ts
  * says so; what is in can always be taken out. The rest of this describes testnet.
  *
- * On testnet: where USDC (Blend test) earns, side by side. Blend's two
- * testnet lending pools and DeFindex's USDC vault, by estimated rate, each
- * with labels that open how Veil knows what they say, and Spectra greyed, as
- * it is on mainnet only. From the spending account: get test USDC with test
+ * On testnet: where USDC (Blend test) earns, side by side. Blend's Testnet
+ * v2.1 pool and DeFindex's USDC vault, by estimated rate, each with labels
+ * that open how Veil knows what they say, and Spectra greyed, as it is on
+ * mainnet only. Blend's older TestnetV2 pool is there for who has money in it,
+ * to take out or move. From the spending account: get test USDC with test
  * XLM, put it into a place, move all of it from one place to another, or
  * withdraw all of it. A plant at the top grows with what is in the places
  * (components/yield/Plant.tsx); the figures and labels behind each rate wait
@@ -451,7 +452,7 @@ export default function YieldPage() {
           lead={
             mainnet
               ? 'Lend USDC from your spending account, and earn the interest borrowers pay.'
-              : 'See what two Blend lending pools and a DeFindex vault pay on test dollars, and move yours between them.'
+              : 'See what Blend’s v2.1 lending pool and a DeFindex vault pay on test dollars, and move yours between them.'
           }
           action={<ShowAround place="yield" />}
         />

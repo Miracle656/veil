@@ -112,7 +112,8 @@ const USDC = 10_000_000n
 const XLM = 10_000_000n
 const v21: YieldPlace = { kind: 'pool', id: BLEND_FIXED_V21.id, asset: MAINNET_USDC.contract }
 const v2: YieldPlace = { kind: 'pool', id: BLEND_FIXED_V2.id, asset: MAINNET_USDC.contract }
-const testnetPool: YieldPlace = { kind: 'pool', id: BLEND_LENDING_POOLS_TESTNET[0].id, asset: BLEND_TEST_USDC.contract }
+/** Testnet v2.1, the pool that takes deposits there. */
+const testnetPool: YieldPlace = { kind: 'pool', id: BLEND_LENDING_POOLS_TESTNET[1].id, asset: BLEND_TEST_USDC.contract }
 const testnetVault: YieldPlace = { kind: 'vault', id: DEFINDEX_USDC_VAULT_TESTNET.id, asset: BLEND_TEST_USDC.contract }
 
 /** What mainnet asked for a 5 USDC deposit into Fixed v2.1 on 22 December 2026, in stroops. */

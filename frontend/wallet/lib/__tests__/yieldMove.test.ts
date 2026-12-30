@@ -29,6 +29,7 @@ import { depositedInto, recordDeposit } from '../blendDeposits'
 import { getNetwork } from '../network'
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
 import { BLEND_LENDING_POOLS_TESTNET, BLEND_TEST_USDC, DEFINDEX_USDC_VAULT_TESTNET } from '../yield/testnet'
+import { halfMoveOf, keepHalfMove } from '../yield/unfinished'
 import {
   finishMove,
   moveAll,
@@ -83,9 +84,12 @@ jest.mock('../sorobanTx', () => ({
 
 const PASSPHRASE = 'Test SDF Network ; September 2015'
 const USDC = BLEND_TEST_USDC.contract
-const POOL = BLEND_LENDING_POOLS_TESTNET[0].id
+const [OLDER, NEWER] = BLEND_LENDING_POOLS_TESTNET
+const POOL = NEWER.id
 const VAULT = DEFINDEX_USDC_VAULT_TESTNET.id
 const pool: YieldPlace = { kind: 'pool', id: POOL, asset: USDC }
+/** TestnetV2: only to take money out of. */
+const olderPool: YieldPlace = { kind: 'pool', id: OLDER.id, asset: USDC }
 const vault: YieldPlace = { kind: 'vault', id: VAULT, asset: USDC }
 
 const scval = (base64: string) => xdr.ScVal.fromXDR(base64, 'base64')
@@ -393,6 +397,21 @@ describe('putting money in', () => {
     expect(mockSend).not.toHaveBeenCalled()
   })
 
+  // Breaks: a tab still open on the older screen, or a kept choice, puts new money into TestnetV2.
+  it('puts nothing into TestnetV2, straight or by a move, and says what can still be done there', async () => {
+    const closed = 'Veil no longer puts money into TestnetV2. You can take money out of it, or move it.'
+    chain = chainWith({ usdc: 500_000_000n, vaultShares: SHARES, vaultWorth: WORTH })
+    await expect(putIn(olderPool, 100_000_000n)).rejects.toThrow(closed)
+    await expect(moveAll(vault, olderPool)).rejects.toThrow(closed)
+    // A move into it that this browser kept half done is not offered again: its money is in the spending account.
+    const half = { fromName: 'DeFindex USDC vault', to: olderPool, toName: OLDER.name, amount: 100_000_000n, withdrawHash: hashOf(9), first: null, error: '', sent: null }
+    expect(keepHalfMove(owner, half)).toBe(true)
+    expect(halfMoveOf(owner)).toBeNull()
+    await expect(finishMove({ to: olderPool, amount: 100_000_000n })).rejects.toThrow('Nothing was sent.')
+    expect(mockApprove).not.toHaveBeenCalled()
+    expect(mockSend).not.toHaveBeenCalled()
+  })
+
   it('sends nothing when the passkey is cancelled', async () => {
     chain = chainWith({ usdc: 500_000_000n })
     mockApprove.mockRejectedValue(new Error('The passkey prompt was closed.'))
@@ -413,6 +432,14 @@ describe('taking everything out', () => {
     expect(mockApprove).toHaveBeenCalledTimes(1)
     expect(chain.poolValue).toBe(0n)
     expect(depositedInto(owner, POOL, USDC)).toBeNull()
+  })
+
+  it('takes everything out of TestnetV2 too', async () => {
+    chain = chainWith({ poolValue: POOL_VALUE })
+    expect(await takeOutAll(olderPool)).toEqual({ hash: hashOf(1), amount: POOL_PAID })
+    expect(jest.mocked(buildBlendSubmitXdr).mock.calls.map(([params]) => [params.poolId, params.requests])).toEqual([
+      [OLDER.id, [{ request_type: 1, address: USDC, amount: 242_818_918n }]],
+    ])
   })
 
   it('withdraws every vault share, and takes what the vault paid from its answer', async () => {
@@ -469,6 +496,15 @@ describe('moving everything from one place to another', () => {
     expect(argsOf(mockSend.mock.calls[1][0].xdr)).toEqual([[POOL_PAID], [POOL_PAID], owner, true])
     expect(chain).toMatchObject({ usdc: 0n, poolValue: 0n, vaultWorth: POOL_PAID })
     expect(depositedInto(owner, POOL, USDC)).toBeNull()
+  })
+
+  it('moves everything out of TestnetV2 into the pool that takes deposits', async () => {
+    chain = chainWith({ poolValue: POOL_VALUE })
+    expect(await moveAll(olderPool, pool)).toMatchObject({ status: 'moved', amount: POOL_PAID })
+    expect(jest.mocked(buildBlendSubmitXdr).mock.calls.map(([params]) => [params.poolId, params.requests[0].request_type])).toEqual([
+      [OLDER.id, 1],
+      [POOL, 0],
+    ])
   })
 
   it('when the first fails, nothing moved: nothing else is sent, and the record stays', async () => {

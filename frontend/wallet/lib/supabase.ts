@@ -6,11 +6,15 @@ const SUPABASE_ANON_KEY =
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
 
-/** Track a newly deployed wallet. Fire-and-forget — never blocks the UI. */
+/** The site whose new wallets are counted. A copy run from the source, or a preview, counts none and sends nothing. */
+const LIVE_SITE = 'https://app.useveilapp.xyz'
+
+/** Counts a new wallet, by its two public addresses. Fire-and-forget: it never blocks the UI. */
 export async function trackWalletCreated(
   contractAddress: string,
   feePayerAddress: string,
 ) {
+  if (typeof window === 'undefined' || window.location.origin !== LIVE_SITE) return
   try {
     await supabase.from('wallets').insert({
       contract_address: contractAddress,

@@ -76,7 +76,7 @@ const ASSET = BLEND_TEST_USDC.contract
 const txLink = (hash: string) => `https://stellar.expert/explorer/testnet/tx/${hash}`
 
 /** A pool as lib/yield/venues.ts reads it, with `held` of the spending account's money in it. */
-function pool(listed: { id: string; name: string }, rate: number, held = 0n, free = 27_633n * USDC): YieldVenue {
+function pool(listed: { id: string; name: string; takeOutOnly?: boolean }, rate: number, held = 0n, free = 27_633n * USDC): YieldVenue {
   return {
     kind: 'pool',
     id: listed.id,
@@ -86,6 +86,7 @@ function pool(listed: { id: string; name: string }, rate: number, held = 0n, fre
     unread: null,
     status: 1,
     vault: null,
+    ...(listed.takeOutOnly ? { takeOutOnly: true } : {}),
   }
 }
 /** DeFindex's vault, with all of its money idle unless the test says otherwise. */
@@ -101,9 +102,35 @@ function vault(rate: number, held = 0n, free = 4_648n * USDC): YieldVenue {
     vault: null,
   }
 }
+/** The same vault, with its one strategy lending in `pool`, as lib/yield/venues.ts looks through it. */
+function vaultLendingIn(poolId: string): YieldVenue {
+  const strategy = 'CALLOM5I7XLQPPOPQMYAHUWW4N7O3JKT42KQ4ASEEVBXDJQNJOALFSUY'
+  const allocation = { strategy, amount: 0n, paused: false }
+  return {
+    ...vault(0),
+    vault: {
+      funds: { asset: ASSET, idle: 4_648n * USDC, invested: 0n, total: 4_648n * USDC, strategies: [allocation] },
+      fees: { vaultFeeBps: 100, protocolShareBps: 2000 },
+      strategies: [
+        { allocation, target: { strategy, asset: ASSET, pool: poolId, reserveIndex: 3, keeper: null, wasmHash: null }, rate: 0.182, free: USDC },
+      ],
+      shares: 0n,
+    },
+  }
+}
 /** A pool that did not answer. */
-function unreadPool(listed: { id: string; name: string }, why: string): YieldVenue {
-  return { kind: 'pool', id: listed.id, asset: ASSET, name: listed.name, figures: null, unread: why, status: null, vault: null }
+function unreadPool(listed: { id: string; name: string; takeOutOnly?: boolean }, why: string): YieldVenue {
+  return {
+    kind: 'pool',
+    id: listed.id,
+    asset: ASSET,
+    name: listed.name,
+    figures: null,
+    unread: why,
+    status: null,
+    vault: null,
+    ...(listed.takeOutOnly ? { takeOutOnly: true } : {}),
+  }
 }
 const group = (...venues: YieldVenue[]): YieldGroup => ({
   label: BLEND_TEST_USDC.label,
@@ -150,7 +177,7 @@ beforeEach(() => {
   chosenNetwork.name = 'testnet'
   walletSession.setItem('invisible_wallet_address', 'CWALLET')
   mockSpending.mockReturnValue('GOWNER')
-  mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182), pool(testnetV21, 0.1836), vault(0)))
+  mockGroup.mockResolvedValue(group(pool(testnetV21, 0.1836), vault(0)))
   mockLabels.mockImplementation(async (place: string) => [lentOut(place)])
   mockFunds.mockResolvedValue({ canHold: true, usdc: 50n * USDC, xlm: 9_000n * USDC })
 })
@@ -159,8 +186,13 @@ const places = () => screen.getByRole('list', { name: 'Places, by estimated rate
 const namesInOrder = () => within(places()).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
 const opened = async () => {
   render(<YieldPage />)
-  await screen.findByRole('heading', { name: 'TestnetV2', level: 3 })
+  await screen.findByRole('heading', { name: 'Testnet v2.1', level: 3 })
 }
+/** The places offered under a heading of the ticket, in order. */
+const offered = (title: string) =>
+  within(screen.getByRole('radiogroup', { name: title }))
+    .getAllByRole('radio')
+    .map((radio) => (radio as HTMLInputElement).closest('label')?.querySelector('strong')?.textContent)
 const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
 
 // Breaks: a wallet with no passkey is offered buttons that can only refuse, and reads that after pressing one.
@@ -177,14 +209,53 @@ it('says before the buttons that a wallet recovered from its 12 words cannot use
 
 describe('the yield screen', () => {
   it('lists the places by estimated rate, highest first, with Spectra greyed at the foot', async () => {
-    mockGroup.mockResolvedValue(group(vault(0), pool(testnetV2, 0.182), pool(testnetV21, 0.1836)))
+    mockGroup.mockResolvedValue(group(vault(0), pool(testnetV21, 0.1836)))
     await opened()
-    expect(namesInOrder()).toEqual(['Testnet v2.1', 'TestnetV2', 'DeFindex USDC vault', 'Spectra'])
+    expect(namesInOrder()).toEqual(['Testnet v2.1', 'DeFindex USDC vault', 'Spectra'])
     within(places()).getByText('18.36%')
     within(places()).getByText('Mainnet only')
     within(places()).getByText(SPECTRA_GREYED.note)
     // Read for the spending account, so each place shows the money in it.
     expect(mockGroup).toHaveBeenCalledWith('GOWNER')
+  })
+
+  // Breaks: TestnetV2 can be chosen to put money into, or stands there greyed with no reason.
+  it('shows TestnetV2 to someone with money in it as an older pool, to take out of and move from, never to put into', async () => {
+    mockGroup.mockResolvedValue(group(pool(testnetV2, 0.21, 20n * USDC), pool(testnetV21, 0.1836), vault(0)))
+    await opened()
+    expect(namesInOrder()).toEqual(['TestnetV2', 'Testnet v2.1', 'DeFindex USDC vault', 'Spectra'])
+    const older = within(places()).getByRole('heading', { name: 'TestnetV2', level: 3 }).closest('li')!
+    within(older).getByText('An older Blend lending pool')
+    // It pays more just then, and is still not the place chosen, nor one to choose.
+    expect(offered('Put it into')).toEqual(['Testnet v2.1', 'DeFindex USDC vault'])
+    button('Put into Testnet v2.1')
+    fireEvent.click(screen.getByRole('radio', { name: 'Move' }))
+    expect(offered('From')).toEqual(['TestnetV2'])
+    expect(offered('To')).toEqual(['Testnet v2.1', 'DeFindex USDC vault'])
+    fireEvent.click(screen.getByRole('radio', { name: 'Withdraw' }))
+    expect(offered('From')).toEqual(['TestnetV2'])
+    expect(button('Withdraw all from TestnetV2').disabled).toBe(false)
+  })
+
+  it('offers no move into TestnetV2 for money in another place, though it has some there too', async () => {
+    mockGroup.mockResolvedValue(group(pool(testnetV2, 0.21, 5n * USDC), pool(testnetV21, 0.1836, 20n * USDC), vault(0)))
+    await opened()
+    expect(screen.queryByText(/points more than/)).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Move' }))
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'From' })).getByRole('radio', { name: /^Testnet v2\.1/ }))
+    expect(offered('To')).toEqual(['DeFindex USDC vault'])
+  })
+
+  // Breaks: the page puts nothing into the older pool, while a place beside it lends there and does not say so.
+  it('says when the vault’s strategy lends in the older pool, and nothing of it when it lends elsewhere', async () => {
+    const note = 'Its strategy lends in TestnetV2, an older Blend pool this page puts nothing into itself.'
+    mockGroup.mockResolvedValue(group(pool(testnetV21, 0.1836), vaultLendingIn(testnetV2.id)))
+    await opened()
+    within(within(places()).getByRole('heading', { name: 'DeFindex USDC vault', level: 3 }).closest('li')!).getByText(note)
+    cleanup()
+    mockGroup.mockResolvedValue(group(pool(testnetV21, 0.1836), vaultLendingIn(testnetV21.id)))
+    await opened()
+    expect(screen.queryByText(note)).toBeNull()
   })
 
   // Breaks: a person's own test account pays 150 XLM for one call, and nothing says why.
@@ -201,7 +272,7 @@ describe('the yield screen', () => {
   })
 
   it('names a higher rate as a fact when another place pays a point more and the money can all come out now', async () => {
-    mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182), pool(testnetV21, 0.1836), vault(0, 20n * USDC)))
+    mockGroup.mockResolvedValue(group(pool(testnetV21, 0.1836), vault(0, 20n * USDC)))
     await opened()
     const line = screen.getByText(
       'Testnet v2.1 earns an estimated 18.36% a year, 18.36 points more than DeFindex USDC vault at 0.00%. ' +
@@ -233,14 +304,14 @@ describe('the yield screen', () => {
   })
 
   it('says the line as a sentence on the page, not as a second block of colour', async () => {
-    mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182), pool(testnetV21, 0.1836), vault(0, 20n * USDC)))
+    mockGroup.mockResolvedValue(group(pool(testnetV21, 0.1836), vault(0, 20n * USDC)))
     await opened()
     const line = screen.getByText(/points more than DeFindex USDC vault/)
     expect(line.className).toBe('veil-yield-better')
   })
 
   it('names no higher rate when the place the money is in cannot pay all of it out now, and says why a move would fail', async () => {
-    mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182), pool(testnetV21, 0.1836), vault(0, 20n * USDC, 10n * USDC)))
+    mockGroup.mockResolvedValue(group(pool(testnetV21, 0.1836), vault(0, 20n * USDC, 10n * USDC)))
     await opened()
     expect(screen.queryByText(/points more than/)).toBeNull()
 
@@ -252,9 +323,7 @@ describe('the yield screen', () => {
   })
 
   it('shows a place it could not read as unread, after those it read, and takes no deposit into it', async () => {
-    mockGroup.mockResolvedValue(
-      group(unreadPool(testnetV21, 'Blend’s Testnet v2.1 pool did not answer.'), pool(testnetV2, 0.182), vault(0)),
-    )
+    mockGroup.mockResolvedValue(group(unreadPool(testnetV21, 'Blend’s Testnet v2.1 pool did not answer.'), vault(0)))
     // Its labels say so too, as lib/yield/labels.ts words a read that gave no answer.
     mockLabels.mockImplementation(async (place: string) =>
       place === testnetV21.id
@@ -262,7 +331,7 @@ describe('the yield screen', () => {
         : [lentOut(place)],
     )
     await opened()
-    expect(namesInOrder()).toEqual(['TestnetV2', 'DeFindex USDC vault', 'Testnet v2.1', 'Spectra'])
+    expect(namesInOrder()).toEqual(['DeFindex USDC vault', 'Testnet v2.1', 'Spectra'])
     const unread = within(places()).getByRole('heading', { name: 'Testnet v2.1', level: 3 }).closest('li')!
     within(unread).getByText('Blend’s Testnet v2.1 pool did not answer.')
     within(unread).getByText('Not read')
@@ -270,7 +339,7 @@ describe('the yield screen', () => {
     expect(unread.textContent).not.toMatch(/%|0\.00/)
     // Never offered as a place to put money; the highest rate read is chosen instead.
     const unreadChoice = screen.getByRole('radio', { name: /^Testnet v2\.1/ }) as HTMLInputElement
-    const readChoice = screen.getByRole('radio', { name: /^TestnetV2/ }) as HTMLInputElement
+    const readChoice = screen.getByRole('radio', { name: /^DeFindex USDC vault/ }) as HTMLInputElement
     expect(unreadChoice.disabled).toBe(true)
     expect(readChoice.disabled).toBe(false)
     expect(readChoice.checked).toBe(true)
@@ -278,11 +347,11 @@ describe('the yield screen', () => {
 
   it('opens how Veil knows a label: the read, what it returned, and when', async () => {
     await opened()
-    const labels = await screen.findByRole('list', { name: 'Labels on TestnetV2' })
+    const labels = await screen.findByRole('list', { name: 'Labels on Testnet v2.1' })
     fireEvent.click(within(labels).getByRole('button', { name: '84.59% lent out' }))
     const dialog = screen.getByRole('dialog', { name: '84.59% lent out' })
     within(dialog).getByRole('heading', { name: 'How we know' })
-    within(dialog).getByText(`stellar contract invoke --network testnet --id ${testnetV2.id} -- get_reserve --asset ${ASSET}`)
+    within(dialog).getByText(`stellar contract invoke --network testnet --id ${testnetV21.id} -- get_reserve --asset ${ASSET}`)
     within(dialog).getByText('{"b_supply":"1660851811417"}')
     within(dialog).getByText('18 December 2026, 10:01 UTC')
   })
@@ -398,7 +467,6 @@ describe('the yield screen', () => {
   })
 
   it('asks for no swap until there is a quote to show the least it pays', async () => {
-    mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182), pool(testnetV21, 0.1836), vault(0)))
     await opened()
     fireEvent.click(button('Get more'))
     // Getting test USDC is a step of putting in, so "Put in" stays chosen.
@@ -464,9 +532,7 @@ describe('the yield screen', () => {
   })
 
   it('names a place it could not read when saying nothing of yours is in the others', async () => {
-    mockGroup.mockResolvedValue(
-      group(unreadPool(testnetV21, 'Blend’s Testnet v2.1 pool did not answer.'), pool(testnetV2, 0.182), vault(0)),
-    )
+    mockGroup.mockResolvedValue(group(unreadPool(testnetV21, 'Blend’s Testnet v2.1 pool did not answer.'), vault(0)))
     await opened()
     fireEvent.click(screen.getByRole('radio', { name: 'Withdraw' }))
     screen.getByText(
@@ -487,6 +553,22 @@ describe('the yield screen', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Move' }))
     screen.getByText('No other place read takes deposits right now. Testnet v2.1 and DeFindex USDC vault could not be read just now.')
     expect(screen.queryByText('No other place takes deposits right now.')).toBeNull()
+  })
+
+  it('names TestnetV2 among the places not read only where money of yours may be in it, not where money can go', async () => {
+    mockGroup.mockResolvedValue(
+      group(
+        { ...vault(0), figures: null, unread: 'Could not read what the vault holds.' },
+        { ...pool(testnetV21, 0.1836), status: 4 },
+        unreadPool(testnetV2, 'Blend’s TestnetV2 pool did not answer.'),
+      ),
+    )
+    await opened()
+    screen.getByText('None of the places read takes deposits right now. DeFindex USDC vault could not be read just now.')
+    fireEvent.click(screen.getByRole('radio', { name: 'Withdraw' }))
+    screen.getByText(
+      'Nothing of yours is in the places read. DeFindex USDC vault and TestnetV2 could not be read just now, so what you have there is not known.',
+    )
   })
 
   it('says a put the network did not confirm may still have gone through, and links it', async () => {

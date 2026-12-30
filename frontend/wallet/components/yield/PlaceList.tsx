@@ -16,7 +16,7 @@ import type { PlaceLabel } from '@/lib/yield/labels'
 import { formatAmount, type GreyedVenue, type YieldVenue } from '@/lib/yield/venues'
 
 import type { SheetLabel, ShownLabel } from './LabelSheet'
-import { kindOf } from './ui'
+import { kindOf, olderPoolBehind } from './ui'
 
 /** When Veil read Spectra's list of its deployed contracts, and its router's id on testnet. */
 const SPECTRA_READ_AT = Date.UTC(2026, 11, 18, 11, 40)
@@ -101,6 +101,7 @@ function Place({
   const { figures } = venue
   const status = venue.kind === 'pool' && figures ? poolStatusInfo(venue.status) : null
   const held = figures?.held ?? null
+  const olderPool = olderPoolBehind(venue)
   return (
     <li className="veil-place" data-tour={first ? 'yield-place' : undefined} data-unread={figures ? undefined : ''}>
       <div className="veil-place__top">
@@ -121,6 +122,9 @@ function Place({
       </div>
 
       {!figures && <p className="veil-place__note">{venue.unread}</p>}
+      {olderPool && (
+        <p className="veil-place__note">Its strategy lends in {olderPool}, an older Blend pool this page puts nothing into itself.</p>
+      )}
       {held !== null && held > 0n && (
         <p className="veil-place__yours">
           Yours here <strong>{formatAmount(held)}</strong>
@@ -175,7 +179,7 @@ export function PlaceList({
   pending,
   labels,
   onLabel,
-  expected = 3,
+  expected = 2,
 }: {
   /** In the order to show them: by rate, highest first, then any not read. */
   venues: readonly YieldVenue[]

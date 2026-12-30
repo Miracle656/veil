@@ -143,10 +143,11 @@ it('leaves a screen that runs on testnet only as it was, on mainnet too', async 
   ])
 })
 
-it('compares three places for Yield on testnet, and says mainnet is closed for now', async () => {
+it('compares two places for Yield on testnet beside Spectra, and says mainnet is closed for now', async () => {
   const container = await showFeature('yield')
   expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test money only', 'Closed on mainnet for now'])
-  expect(within(screen.getByRole('list', { name: 'The places it compares' })).getAllByRole('listitem')).toHaveLength(4)
+  const listed = within(screen.getByRole('list', { name: 'The places it compares' })).getAllByRole('listitem')
+  expect(listed.map((item) => item.querySelector('strong')?.textContent)).toEqual(['Testnet v2.1', 'DeFindex USDC vault', 'Spectra'])
 })
 
 // Breaks: pools, open on mainnet, are left out of the DeFi screens or said to be a test there.
