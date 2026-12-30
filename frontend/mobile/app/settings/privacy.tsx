@@ -57,6 +57,10 @@ export default function PrivacySettingsScreen() {
       ))}
 
       <CrashReportOptIn />
+
+      <Text style={styles.footer}>
+        Veil never logs secret keys, balances, or transaction recipients to external services.
+      </Text>
     </ScrollView>
   );
 }
@@ -195,5 +199,11 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 11,
       fontWeight: '600',
       textAlign: 'center',
+    },
+    footer: {
+      color: colors.textMuted,
+      fontSize: 12,
+      lineHeight: 17,
+      marginTop: 16,
     },
   });
