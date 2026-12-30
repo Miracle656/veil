@@ -113,11 +113,12 @@ describe('a DeFi screen opened by a link', () => {
 it('has every DeFi screen in its lists of paths', () => {
   const screens = DEFI_FEATURES.flatMap(({ works }) => works ?? [])
   expect(DEFI_ONLY_SCREENS).toEqual(['/defi', ...screens.map(({ href }) => href).filter((href) => !href.startsWith('/receive/'))])
-  expect(TESTNET_SCREENS).toEqual(screens.filter(({ v2Test }) => v2Test).map(({ href }) => href))
+  // The v2 wallet's own page is in no menu.
+  expect(TESTNET_SCREENS).toEqual([...screens.filter(({ v2Test }) => v2Test).map(({ href }) => href), '/v2-test'])
 })
 
 it('knows the screens that are on testnet whatever network the wallet is on', () => {
-  expect(['/agent-limits', '/agent-limits/x', '/perps', '/defi/agent-limits', '/dashboard'].map(isTestnetScreen)).toEqual([true, true, false, false, false])
+  expect(['/agent-limits', '/agent-limits/x', '/v2-test', '/perps', '/defi/agent-limits', '/dashboard'].map(isTestnetScreen)).toEqual([true, true, true, false, false, false])
 })
 
 describe('DeFi screens', () => {

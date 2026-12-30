@@ -93,11 +93,10 @@ export type Session = {
   /** Veil's fee payer, when this server offers one. */
   relay: RelayInfo | null
   passkey: TestPasskey
-  /** Part of each new wallet's address. Without one of its own, a second visit with the same passkey would ask for a wallet that is there already. */
-  salt: number
   mlDsa: MlDsa65
   main?: { address: string; quantumPublicKey: Uint8Array }
-  allowance?: { helper: Keypair; ruleId: number }
+  /** `paid` and `removed`: what of its two steps went through, so that trying again goes on from there. */
+  allowance?: { helper: Keypair; ruleId: number; paid?: Receipt; removed?: Receipt }
   privates: Record<number, { address: string; ed25519PublicKey: Uint8Array; quantumPublicKey: Uint8Array }>
 }
 
@@ -140,7 +139,6 @@ export async function startSession(passkey: TestPasskey): Promise<Session> {
     submitter,
     relay,
     passkey,
-    salt: crypto.getRandomValues(new Uint32Array(1))[0],
     mlDsa: await loadMlDsa(),
     privates: {},
   }
@@ -171,18 +169,20 @@ async function refused(run: () => Promise<unknown>): Promise<boolean> {
     await run()
     return false
   } catch (error: unknown) {
-    // A closed passkey prompt is not a refusal by the wallet.
-    if (error instanceof Error && error.name === 'PasskeyCeremonyError') throw error
-    return true
+    // Only a contract's own error is a refusal. A network that did not answer says nothing about the wallet.
+    if (error instanceof Error && /Error\(Contract, #\d+\)/.test(error.message)) return true
+    throw error
   }
 }
 
 async function deployAndFund(session: Session, signers: ExternalSigner[]): Promise<{ address: string; deploy: Receipt }> {
-  const address = predictAccountAddress({ networkPassphrase: PASSPHRASE, factory: session.deployment.factory, signers, salt: session.salt })
+  // Part of the address. With a new one each time, the same passkey never asks for a wallet that is there already.
+  const salt = crypto.getRandomValues(new Uint32Array(1))[0]
+  const address = predictAccountAddress({ networkPassphrase: PASSPHRASE, factory: session.deployment.factory, signers, salt })
   const deploy = await submit(session, {
     contract: session.deployment.factory,
     fn: 'deploy',
-    args: [xdr.ScVal.scvVec(signers.map(signerToScVal)), xdr.ScVal.scvMap([]), nativeToScVal(session.salt, { type: 'u32' })],
+    args: [xdr.ScVal.scvVec(signers.map(signerToScVal)), xdr.ScVal.scvMap([]), nativeToScVal(salt, { type: 'u32' })],
   })
   if (!deploy.returnValue || Address.fromScVal(deploy.returnValue).toString() !== address) {
     throw new V2TestError('The wallet was created at an address this page did not expect. Stop and report this.')
@@ -330,7 +330,7 @@ export async function useAllowance(session: Session): Promise<AllowanceUse> {
   const { main, allowance } = session
   if (!main || !allowance) throw new V2TestError('Grant the allowance first.')
   const sign = helperAuth(session)
-  const receipt = await submit(session, payCall(session, main.address), sign)
+  const receipt = (allowance.paid ??= await submit(session, payCall(session, main.address), sign))
   const overLimitRefused = await refused(() => submit(session, payCall(session, main.address), sign))
   const selfGrantRefused = await refused(() =>
     submit(session, { contract: main.address, fn: 'add_context_rule', args: grantArgs(session, Keypair.random()) }, sign),
@@ -343,11 +343,11 @@ export async function revokeAllowance(session: Session): Promise<Revocation> {
   const { main, allowance } = session
   if (!main || !allowance) throw new V2TestError('Grant the allowance first.')
   const sign = helperAuth(session)
-  const receipt = await submit(
+  const receipt = (allowance.removed ??= await submit(
     session,
     { contract: main.address, fn: 'remove_context_rule', args: [nativeToScVal(allowance.ruleId, { type: 'u32' })] },
     ownerSigner(session, { signMs: 0 }),
-  )
+  ))
   const helperRefusedAfter = await refused(() => submit(session, payCall(session, main.address, 0.1), sign))
   session.allowance = undefined
   return { receipt, helperRefusedAfter }

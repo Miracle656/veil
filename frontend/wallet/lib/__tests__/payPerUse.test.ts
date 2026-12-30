@@ -10,7 +10,7 @@ jest.mock('@/lib/network', () => ({
   }),
   getUsdcIssuer: () => 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
 }))
-jest.mock('../passkeySigner', () => ({ getFeePayerKeypair: () => { throw new Error('not used in these tests') } }))
+jest.mock('../passkeySigner', () => ({ getFeePayerKeypair: jest.fn(() => { throw new Error('not used in this test') }) }))
 jest.mock('../assistantAllowance', () => {
   const { Asset } = jest.requireActual('@stellar/stellar-sdk')
   return {
@@ -34,6 +34,7 @@ import {
   loadCurrency,
   loadLimit,
   loadPaid,
+  payAndFetch,
   payPerUseAvailable,
   policyFor,
   recordPaid,
@@ -43,6 +44,7 @@ import {
   whereOf,
   type PaidEntry,
 } from '../payPerUse'
+import { getFeePayerKeypair } from '../passkeySigner'
 import { HEADER_PAYMENT_REQUIRED, encodeX402Header, type X402FetchResult } from '../x402'
 
 const USDC = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA'
@@ -206,7 +208,11 @@ describe('the record of what was paid', () => {
     expect(loadPaid(s, WALLET).map((e) => [e.at, e.currency])).toEqual([[1, undefined], [2, 'EURC']])
   })
 
-  it('marks a payment as not confirmed when there is no receipt, a failed receipt, or a non-200 answer', () => {
+  it('takes any answer that means success, with its receipt, as confirmed', () => {
+    expect(entryFor('https://a.example/', paidResult(201, { success: true, transaction: 'x' }), 1)!.confirmed).toBe(true)
+  })
+
+  it('marks a payment as not confirmed when there is no receipt, a failed receipt, or an answer that is not a success', () => {
     expect(entryFor('https://a.example/', paidResult(200, null), 1)!.confirmed).toBe(false)
     expect(entryFor('https://a.example/', paidResult(200, { success: false }), 1)!.confirmed).toBe(false)
     expect(entryFor('https://a.example/', paidResult(402, { success: true, transaction: 'x' }), 1)!.confirmed).toBe(false)
@@ -235,5 +241,17 @@ describe('the record of what was paid', () => {
   it('a full browser store does not turn a made payment into an error', () => {
     const s = { getItem: () => null, setItem: () => { throw new Error('quota') } }
     expect(() => recordPaid(s, WALLET, { at: 1, where: 'a', amountUnits: '1', payTo: seller, transaction: null, confirmed: true })).not.toThrow()
+  })
+})
+
+describe('the price that was shown', () => {
+  // Breaks: an address shows one price and is paid a higher one, as long as that is inside the limit.
+  it('is the most that is paid, inside a higher limit too', async () => {
+    jest.mocked(getFeePayerKeypair).mockReturnValueOnce(Keypair.random())
+    const price = encodeX402Header({ x402Version: 2, accepts: [offer('90000')] })
+    const asked = jest.spyOn(globalThis, 'fetch').mockResolvedValue(reply(402, { [HEADER_PAYMENT_REQUIRED]: price }))
+    await expect(payAndFetch(WALLET, 'https://a.example/', '0.01', 'USDC', 10_000n)).rejects.toMatchObject({ code: 'price_went_up' })
+    expect(asked).toHaveBeenCalledTimes(1)
+    asked.mockRestore()
   })
 })

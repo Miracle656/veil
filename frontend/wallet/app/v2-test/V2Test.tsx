@@ -1,80 +1,48 @@
 'use client'
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+/**
+ * Veil's v2 wallet, tried step by step on testnet with a real passkey: the
+ * wallet, a helper with an allowance, and a private account (lib/v2/test.ts).
+ * The accounts are made for the visit, and closing the page forgets them.
+ *
+ * The form's place holds the step that comes next and then what came of it.
+ * The list beside it has them all, and takes you back to any that was done.
+ */
+import { useEffect, useRef, useState } from 'react'
 
+import { Shout } from '@/components/defi/Shout'
+import { Front } from '@/components/ui/Front'
+import { Job, Stage } from '@/components/ui/Job'
 import { TestFeesNote } from '@/components/ui/TestFeesNote'
+import { StepList, type Steps } from '@/components/v2Test/StepList'
+import { STEPS, numberOf, perform, type Line, type Step, type StepId } from '@/components/v2Test/steps'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import { createTestPasskey, walletPasskey, type TestPasskey } from '@/lib/v2/passkey'
-import {
-  ALLOWANCE_XLM,
-  checkPasskey,
-  createMainAccount,
-  createPrivateAccount,
-  grantAllowance,
-  payFromMain,
-  payFromPrivate,
-  revokeAllowance,
-  shareNothing,
-  startSession,
-  useAllowance,
-  type PayResult,
-  type Session,
-} from '@/lib/v2/test'
-import type { Receipt } from '@/lib/v2/submit'
+import { NoPrfError, startSession, type Session } from '@/lib/v2/test'
 
-type StepId = 'check' | 'main' | 'payMain' | 'grant' | 'use' | 'revoke' | 'private' | 'payPrivate'
-type Line = { label: string; value: string; good?: boolean; href?: string }
-type StepState = { status: 'idle' | 'running' | 'done' | 'failed'; lines: Line[]; error?: string }
-
-const STEPS: { id: StepId; title: string; body: string; needs?: StepId; prompt: string }[] = [
-  { id: 'check', title: 'Check the passkey', body: 'Can this passkey derive extra keys, and two of them in one prompt? Nothing is sent to the network.', prompt: '1 passkey prompt' },
-  { id: 'main', title: 'Create the main account', body: 'A wallet that needs two signatures on everything: the passkey and a post-quantum key (ML-DSA-65).', needs: 'check', prompt: '1 passkey prompt' },
-  { id: 'payMain', title: 'Pay from the main account', body: 'One prompt signs with both keys.', needs: 'main', prompt: '1 passkey prompt' },
-  { id: 'grant', title: 'Give a helper an allowance', body: `A helper key may send up to ${ALLOWANCE_XLM} XLM a day from the main account. Only the owner can grant this.`, needs: 'main', prompt: '1 passkey prompt' },
-  { id: 'use', title: 'The helper pays', body: 'The helper sends 1 XLM with no prompt. Then it tries to go over the limit, and to give itself more power. Both must be refused.', needs: 'grant', prompt: 'No prompt' },
-  { id: 'revoke', title: 'Take the allowance away', body: 'The owner removes it. The helper must not be able to pay afterwards.', needs: 'use', prompt: '1 passkey prompt' },
-  { id: 'private', title: 'Create a private account', body: 'A second account with keys of its own. Nothing on the ledger ties it to the main account.', needs: 'check', prompt: '1 passkey prompt' },
-  { id: 'payPrivate', title: 'Pay from the private account', body: 'It signs with its own keys and never pays its own fee.', needs: 'private', prompt: '1 passkey prompt' },
-]
-
-const idle: StepState = { status: 'idle', lines: [] }
-const explorer = (hash: string) => `https://stellar.expert/explorer/testnet/tx/${hash}`
-const account = (address: string) => `https://stellar.expert/explorer/testnet/contract/${address}`
-const short = (s: string) => `${s.slice(0, 6)}...${s.slice(-6)}`
-const yes = (ok: boolean, good: string, bad: string): Pick<Line, 'value' | 'good'> => ({ value: ok ? good : bad, good: ok })
-
-/** Whether the payment took anything from the wallet besides the 1 XLM sent. */
-function spentLine(r: PayResult): Line {
-  const fee = Math.round((r.spentXlm - 1) * 1e7) / 1e7
-  return { label: 'Fee taken from the wallet', ...yes(fee === 0, 'None', `${fee} XLM: report this`) }
-}
-
-function receiptLines(receipt: Receipt, what = 'Transaction'): Line[] {
-  return [
-    { label: what, value: short(receipt.hash), href: explorer(receipt.hash) },
-    {
-      label: 'Network fee',
-      value: `${receipt.feeXlm.toFixed(4)} XLM, ${receipt.paidBy ? 'paid by Veil' : 'paid by the test account'}`,
-    },
-    { label: 'Size', value: `${(receipt.txBytes / 1024).toFixed(1)} KB, ${(receipt.instructions / 1e6).toFixed(1)} M instructions` },
-  ]
-}
+const prompts = (step: Step) => (step.noPrompt ? 'No passkey prompt' : '1 passkey prompt')
 
 export function V2Test() {
   const [passkey, setPasskey] = useState<TestPasskey | null>(null)
   const [veilPays, setVeilPays] = useState(false)
-  const [hasWalletPasskey, setHasWalletPasskey] = useState(false)
+  /** Null until this browser has been looked at. */
+  const [hasWalletPasskey, setHasWalletPasskey] = useState<boolean | null>(null)
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState<string | null>(null)
-  const [steps, setSteps] = useState<Record<StepId, StepState>>(
-    () => Object.fromEntries(STEPS.map((s) => [s.id, idle])) as Record<StepId, StepState>,
-  )
+  const [steps, setSteps] = useState<Steps>({})
+  const [at, setAt] = useState<StepId>('check')
+  /** The passkey signs, and can't make the wallet's other key. */
+  const [noPrf, setNoPrf] = useState(false)
   const session = useRef<Session | null>(null)
-  const busy = starting || Object.values(steps).some((s) => s.status === 'running')
 
-  useEffect(() => {
-    setHasWalletPasskey(walletPasskey() !== null)
-  }, [])
+  useEffect(() => setHasWalletPasskey(walletPasskey() !== null), [])
+
+  const isDone = (id: StepId) => steps[id]?.status === 'done'
+  const isReady = (id: StepId) => {
+    const { needs } = STEPS[numberOf(id) - 1]
+    return !!passkey && (!needs || isDone(needs))
+  }
+  const running = Object.values(steps).some(({ status }) => status === 'running')
 
   async function begin(pick: () => Promise<TestPasskey> | TestPasskey | null) {
     setStarting(true)
@@ -92,191 +60,187 @@ export function V2Test() {
     }
   }
 
+  function startOver() {
+    session.current = null
+    setPasskey(null)
+    setSteps({})
+    setAt('check')
+    setNoPrf(false)
+  }
+
   async function run(id: StepId) {
     const s = session.current
     if (!s) return
-    setSteps((all) => ({ ...all, [id]: { status: 'running', lines: [] } }))
+    setAt(id)
+    setSteps((all) => ({ ...all, [id]: { status: 'running' } }))
     try {
-      const lines = await perform(id, s)
-      setSteps((all) => ({ ...all, [id]: { status: lines.some((l) => l.good === false) ? 'failed' : 'done', lines } }))
+      const result = await perform(id, s)
+      const failed = result.lines.some(({ ok }) => ok === false)
+      setNoPrf(id === 'check' && failed)
+      setSteps((all) => ({ ...all, [id]: { status: failed ? 'failed' : 'done', result } }))
     } catch (error: unknown) {
-      setSteps((all) => ({ ...all, [id]: { status: 'failed', lines: [], error: passkeyErrorMessage(error) } }))
+      setNoPrf(error instanceof NoPrfError)
+      setSteps((all) => ({ ...all, [id]: { status: 'failed', error: passkeyErrorMessage(error) } }))
     }
   }
 
-  return (
-    <div className="wallet-shell" style={{ padding: '1.5rem 1.25rem 4rem' }}>
-      <div style={{ maxWidth: 560, width: '100%', margin: '0 auto' }}>
-        <p className="vw-label" style={{ color: 'var(--accent)' }}>Testnet only</p>
-        <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.625rem', color: 'var(--fg)', margin: '0.375rem 0 0.75rem' }}>
-          Quantum-ready wallet test
-        </h1>
-        <p style={muted}>
-          This runs the new wallet end to end with a real passkey: the main account, an allowance with a spending
-          limit, and a private account. It uses test funds and accounts made for this visit. It does not touch your
-          Veil wallet, and closing the page forgets everything.
-        </p>
+  const step = STEPS[numberOf(at) - 1]
+  const state = steps[at]
+  const next = STEPS.find(({ id }) => !isDone(id) && isReady(id))
+  const lines = state?.result && <Lines lines={state.result.lines} />
+  const goButton = (of: Step, words = of.go) => (
+    <button type="button" className="btn-gold" data-testid={`run-${of.id}`} disabled={running} onClick={() => void run(of.id)}>
+      {words}
+    </button>
+  )
+  const startOverButton = (words: string, solid = false) => (
+    <button type="button" className={solid ? 'btn-gold' : 'btn-ghost'} onClick={startOver}>{words}</button>
+  )
 
-        {!passkey ? (
-          <div className="card" style={{ marginTop: '1.25rem' }}>
-            <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--fg)' }}>Choose a passkey to test with</p>
-            <p style={{ ...muted, marginTop: '0.375rem' }}>
-              {hasWalletPasskey
-                ? 'Your Veil passkey is the truest test: it shows whether your real passkey can run the new wallet. It is only asked to sign test transactions.'
-                : 'There is no Veil wallet in this browser, so the test makes a passkey of its own. It is named "Veil v2 testnet test" and is safe to delete afterwards.'}
-            </p>
-            <div style={{ display: 'flex', gap: '0.625rem', flexWrap: 'wrap', marginTop: '0.875rem' }}>
-              {hasWalletPasskey && (
-                <button type="button" className="btn-gold" style={{ width: 'auto' }} disabled={busy} onClick={() => begin(walletPasskey)} data-testid="use-wallet-passkey">
-                  Use my Veil passkey
-                </button>
-              )}
-              <button type="button" className={hasWalletPasskey ? 'btn-ghost' : 'btn-gold'} style={{ width: 'auto' }} disabled={busy} onClick={() => begin(createTestPasskey)} data-testid="create-test-passkey">
-                Make a test passkey
-              </button>
-            </div>
-            {starting && <p style={{ ...muted, marginTop: '0.75rem' }}>Getting test funds...</p>}
-            {startError && <p role="alert" style={bad}>{startError}</p>}
-          </div>
-        ) : (
-          <p style={{ ...muted, marginTop: '1rem' }} data-testid="session-ready">
-            Testing with {passkey.source === 'wallet' ? 'your Veil passkey' : 'a test passkey made for this page'}.{' '}
-            {veilPays
-              ? 'Veil pays the network fees, so the new wallets never spend XLM on them.'
-              : 'This server does not pay fees, so a test account pays them.'}
+  const start = (
+    <Stage
+      is="check"
+      title="Choose a passkey"
+      go={
+        <>
+          {hasWalletPasskey && (
+            <button type="button" className="btn-gold" disabled={starting} onClick={() => void begin(walletPasskey)} data-testid="use-wallet-passkey">
+              Use my Veil passkey
+            </button>
+          )}
+          <button
+            type="button"
+            className={hasWalletPasskey ? 'btn-ghost' : 'btn-gold'}
+            disabled={starting || hasWalletPasskey === null}
+            onClick={() => void begin(createTestPasskey)}
+            data-testid="create-test-passkey"
+          >
+            Make a test passkey
+          </button>
+          {starting && <p role="status" className="veil-hint">Getting test money…</p>}
+          {startError && <p role="alert" className="veil-error">{startError}</p>}
+        </>
+      }
+    >
+      <p className="veil-text">
+        {hasWalletPasskey
+          ? 'With your Veil passkey you see whether it can run this wallet. It is only asked to sign test transactions, and your own wallet is not touched.'
+          : 'There is no Veil wallet in this browser, so this makes a passkey for the test.'}
+      </p>
+      <p className="veil-hint">
+        A test passkey is called “Veil v2 testnet test”, and you can delete it afterwards. Keep it in Google Password
+        Manager or in Apple’s Passwords app: not every passkey can make this wallet’s keys.
+      </p>
+    </Stage>
+  )
+
+  const waiting = !state && (
+    <Stage is="check" title={`${numberOf(at)}. ${step.title}`} go={goButton(step)}>
+      <p className="veil-text">{step.body}</p>
+      {at === 'check' && (
+        <p className="veil-hint" data-testid="session-ready">
+          You use {passkey?.source === 'wallet' ? 'your Veil passkey' : 'a test passkey'}.{' '}
+          {veilPays
+            ? 'Veil pays the network’s fees, so the wallet never spends XLM on them.'
+            : 'This server does not pay fees, so a test account pays them.'}
+        </p>
+      )}
+      <p className="veil-hint">{prompts(step)}</p>
+    </Stage>
+  )
+
+  const came =
+    state?.status === 'running' ? (
+      <Stage is="wait" title={step.doing}>
+        <p className="veil-text">{step.noPrompt ? 'It signs with its own key, so you are not asked for anything.' : 'Approve it with your passkey. Stellar then takes a few seconds.'}</p>
+      </Stage>
+    ) : state?.status === 'failed' ? (
+      noPrf ? (
+        <Stage is="failed" title="This passkey can’t do it" go={startOverButton('Choose another passkey', true)}>
+          <p role="alert" className="veil-text">
+            Where it is kept, it can’t make keys yet. Use one kept in Google Password Manager or in Apple’s Passwords
+            app.
           </p>
-        )}
+        </Stage>
+      ) : (
+        <Stage is="failed" title={state.result ? 'That should not have happened' : 'It did not finish'} go={<>{goButton(step, 'Try again')}{startOverButton('Start over')}</>}>
+          <p role="alert" className="veil-text">{state.error ?? 'The wallet must not allow this. Please report it.'}</p>
+          {lines}
+        </Stage>
+      )
+    ) : state?.status === 'done' ? (
+      <Stage
+        is="done"
+        title={step.done}
+        go={
+          <>
+            {next && goButton(next)}
+            {step.repeats && next?.id !== at && (
+              <button type="button" className="btn-ghost" data-testid={`run-${at}`} disabled={running} onClick={() => void run(at)}>
+                {numberOf(at)}. {step.title}, once more
+              </button>
+            )}
+            {!next && startOverButton('Start over')}
+          </>
+        }
+      >
+        {lines}
+        {state.result?.hash && <TestFeesNote className="veil-hint" />}
+        <div className="veil-form__part">
+          {next ? (
+            <>
+              <h3 className="veil-h3">Next: {numberOf(next.id)}. {next.title}</h3>
+              <p>{next.body} {prompts(next)}.</p>
+            </>
+          ) : (
+            <p>That was all of it. Closing the page forgets these accounts.</p>
+          )}
+        </div>
+      </Stage>
+    ) : null
 
-        {passkey && <TestFeesNote className="veil-small mt-3" />}
-
-        <ol style={{ listStyle: 'none', padding: 0, margin: '1.25rem 0 0', display: 'grid', gap: '0.75rem' }}>
-          {STEPS.map((step, i) => {
-            const state = steps[step.id]
-            const ready = !!passkey && (!step.needs || steps[step.needs].status === 'done')
-            return (
-              <li key={step.id} className="card" data-testid={`step-${step.id}`} data-status={state.status}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', alignItems: 'flex-start' }}>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--fg)' }}>
-                      {i + 1}. {step.title}
-                    </p>
-                    <p style={{ ...muted, marginTop: '0.25rem' }}>{step.body}</p>
-                    <p style={{ ...muted, fontSize: '0.75rem', marginTop: '0.25rem' }}>{step.prompt}</p>
-                  </div>
-                  <button
-                    type="button"
-                    className={state.status === 'done' ? 'btn-ghost' : 'btn-gold'}
-                    style={{ flexShrink: 0, width: 'auto', minWidth: 96, padding: '0.5rem 1.125rem', fontSize: '0.875rem' }}
-                    disabled={!ready || busy}
-                    onClick={() => run(step.id)}
-                    data-testid={`run-${step.id}`}
-                  >
-                    {state.status === 'running' ? 'Working...' : state.status === 'done' ? 'Again' : state.status === 'failed' ? 'Retry' : 'Run'}
-                  </button>
-                </div>
-                {state.lines.length > 0 && (
-                  <dl style={{ margin: '0.75rem 0 0', display: 'grid', gap: '0.25rem' }}>
-                    {state.lines.map((line) => (
-                      <Row key={line.label} line={line} />
-                    ))}
-                  </dl>
-                )}
-                {state.error && <p role="alert" style={bad}>{state.error}</p>}
-              </li>
-            )
-          })}
-        </ol>
-
-        <p style={{ ...muted, marginTop: '1.25rem', fontSize: '0.75rem' }}>
-          Each new wallet gets its test XLM from a throwaway testnet account, which also receives its payments.
-          {veilPays ? " Veil's fee payer pays the fees." : ' That account pays the fees too.'} The helper key in steps
-          4 to 6 is an ordinary Ed25519 key, so that part is limited but not quantum-safe.
-        </p>
-      </div>
-    </div>
-  )
-}
-
-function Row({ line }: { line: Line }) {
-  const value: ReactNode = line.href ? (
-    <a href={line.href} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>{line.value}</a>
-  ) : (
-    line.value
-  )
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', fontSize: '0.8125rem' }}>
-      <dt style={{ color: 'var(--muted)' }}>{line.label}</dt>
-      <dd style={{ margin: 0, textAlign: 'right', fontFamily: 'var(--font-inconsolata), ui-monospace, monospace', color: line.good === false ? '#FF8A80' : line.good ? 'var(--up)' : 'var(--fg)' }}>
-        {value}
-      </dd>
-    </div>
+    <Front>
+      <Job
+        step={passkey ? `${at}-${state?.status ?? 'idle'}` : 'start'}
+        title={
+          <>
+            <Shout lines={['No seed phrase,', 'no fees *']} thing="card" />
+            <p className="veil-lead">
+              This is the second version of Veil’s wallet. Your passkey makes its keys each time you use it, so there is
+              nothing to write down, and it pays no network fees.
+            </p>
+            <ul className="veil-facts">
+              <li>On testnet</li>
+              <li>Test money, no value</li>
+              <li>Your own wallet is not touched</li>
+            </ul>
+          </>
+        }
+        side={
+          <div className="veil-v2-steps">
+            <StepList steps={steps} at={passkey ? at : null} locked={running} isReady={isReady} onLook={setAt} />
+            <p className="veil-small">
+              A testnet account made for this visit gives each new wallet its test XLM, and gets what they pay
+              {passkey && !veilPays && ', and pays the fees'}. The helper’s key is an ordinary one (Ed25519), so it is
+              limited, but not made to hold against quantum computers.
+            </p>
+          </div>
+        }
+      >
+        {passkey ? came ?? waiting : start}
+      </Job>
+    </Front>
   )
 }
 
-async function perform(id: StepId, s: Session): Promise<Line[]> {
-  switch (id) {
-    case 'check': {
-      const r = await checkPasskey(s)
-      return [
-        { label: 'Can derive keys', ...yes(r.prf, 'Yes', 'No: this passkey cannot run the new wallet') },
-        { label: 'Two keys in one prompt', value: r.twoOutputs ? 'Yes' : 'No: finding accounts again takes more prompts', good: r.twoOutputs || undefined },
-        { label: 'Prompt took', value: `${(r.promptMs / 1000).toFixed(1)} s` },
-      ]
-    }
-    case 'main': {
-      const r = await createMainAccount(s)
-      return [
-        { label: 'Account', value: short(r.address), href: account(r.address) },
-        { label: 'Making the post-quantum key took', value: `${r.keygenMs} ms` },
-        ...receiptLines(r.deploy, 'Created in'),
-      ]
-    }
-    case 'payMain': {
-      const r = await payFromMain(s)
-      return [
-        ...receiptLines(r.receipt, 'Paid 1 XLM in'),
-        { label: 'Post-quantum signing took', value: `${r.signMs} ms` },
-        { label: 'Balance now', value: `${r.balanceXlm} XLM` },
-        spentLine(r),
-      ]
-    }
-    case 'grant':
-      return receiptLines(await grantAllowance(s), 'Granted in')
-    case 'use': {
-      const r = await useAllowance(s)
-      return [
-        ...receiptLines(r.receipt, 'Helper paid 1 XLM in'),
-        { label: 'Second payment, over the limit', ...yes(r.overLimitRefused, 'Refused', 'WENT THROUGH: report this') },
-        { label: 'Helper giving itself more power', ...yes(r.selfGrantRefused, 'Refused', 'WENT THROUGH: report this') },
-      ]
-    }
-    case 'revoke': {
-      const r = await revokeAllowance(s)
-      return [
-        ...receiptLines(r.receipt, 'Removed in'),
-        { label: 'Helper paying afterwards', ...yes(r.helperRefusedAfter, 'Refused', 'WENT THROUGH: report this') },
-      ]
-    }
-    case 'private': {
-      const r = await createPrivateAccount(s, 0)
-      return [
-        { label: 'Account', value: short(r.address), href: account(r.address) },
-        { label: 'Making its keys took', value: `${r.keygenMs} ms` },
-        ...receiptLines(r.deploy, 'Created in'),
-        ...(s.main ? [{ label: 'Shares keys with the main account', ...yes(shareNothing(s, 0), 'Nothing', 'YES: report this') }] : []),
-      ]
-    }
-    case 'payPrivate': {
-      const r = await payFromPrivate(s, 0)
-      return [
-        ...receiptLines(r.receipt, 'Paid 1 XLM in'),
-        { label: 'Signing took', value: `${r.signMs} ms` },
-        { label: 'Balance now', value: `${r.balanceXlm} XLM` },
-        spentLine(r),
-      ]
-    }
-  }
-}
-
-const muted = { fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.6 } as const
-const bad = { fontSize: '0.8125rem', color: '#FF8A80', lineHeight: 1.5, marginTop: '0.625rem' } as const
+const Lines = ({ lines }: { lines: Line[] }) => (
+  <dl className="veil-rows">
+    {lines.map(({ label, value, href }) => (
+      <div key={label}>
+        <dt>{label}</dt>
+        <dd>{href ? <a href={href} target="_blank" rel="noopener noreferrer" className="veil-inline veil-mono">{value}</a> : value}</dd>
+      </div>
+    ))}
+  </dl>
+)

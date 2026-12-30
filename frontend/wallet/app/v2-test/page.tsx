@@ -5,7 +5,7 @@ import { isV2TestOffered } from '@/lib/v2/config'
 import { V2Test } from './V2Test'
 
 export const metadata: Metadata = {
-  title: 'Quantum-ready wallet test',
+  title: 'No seed phrase, no fees',
   robots: { index: false, follow: false },
 }
 

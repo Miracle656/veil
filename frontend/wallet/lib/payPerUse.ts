@@ -181,7 +181,7 @@ export function entryFor(url: string, result: X402FetchResult, now: number): Pai
     amountUnits: result.paid.offer.amount,
     payTo: result.paid.offer.payTo,
     transaction: s?.transaction ?? null,
-    confirmed: s?.success === true && result.response?.status === 200,
+    confirmed: s?.success === true && !!result.response && result.response.status >= 200 && result.response.status < 300,
     currency: result.paid.offer.asset === testnetEurcContract() ? 'EURC' : 'USDC',
   }
 }
@@ -244,13 +244,16 @@ export function spendingUsdcUnits(): Promise<bigint | null> {
 
 /**
  * Pay for an address and return what it sent back. `wallet` is the C… wallet
- * the allowance belongs to. Throws with a sentence a person can act on.
+ * the allowance belongs to. `shownUnits` is the price the person agreed to: an
+ * address can name another one by the time it is paid, and a higher one is not
+ * paid. Throws with a sentence a person can act on.
  */
 export async function payAndFetch(
   wallet: string,
   url: string,
   limitChoice: string,
-  currency: PayCurrency = 'USDC',
+  currency: PayCurrency,
+  shownUnits: bigint,
 ): Promise<X402FetchResult> {
   const net = getNetwork()
   if (!payPerUseAvailable(net.name, process.env.NEXT_PUBLIC_X402_MAINNET)) {
@@ -261,10 +264,12 @@ export async function payAndFetch(
   }
   const server = new SorobanRpc.Server(net.rpcUrl)
   const payer = getFeePayerKeypair()
+  const allowed = policyFor(limitChoice, currency)
+  const policy = shownUnits < allowed.maxAmountUnits ? { ...allowed, maxAmountUnits: shownUnits } : allowed
 
   return fetchWithPayment({
     url,
-    policy: policyFor(limitChoice, currency),
+    policy,
     payer,
     networkPassphrase: net.networkPassphrase,
     server,
@@ -291,10 +296,14 @@ export async function payAndFetch(
       }
       const held = await spendingUnits(currency)
       if (held === null || held < units) {
-        const where = currency === 'EURC' ? 'Get some from Circle’s faucet, below.' : 'Use "Get test USDC" below.'
-        throw new X402Refused(`Your spending account needs ${unitsToUsdc(units)} test ${currency}. ${where}`, 'no_funds')
+        throw new X402Refused(`Your spending account needs ${unitsToUsdc(units)} test ${currency}. Get some first.`, 'no_funds')
       }
     },
+  }).catch((e: unknown) => {
+    if (e instanceof X402Refused && e.code === 'over_limit') {
+      throw new X402Refused('Its price has gone up since you saw it, so nothing was paid. Check the price again.', 'price_went_up')
+    }
+    throw e
   })
 }
 

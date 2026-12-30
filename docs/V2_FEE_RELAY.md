@@ -45,7 +45,7 @@ The route then checks the ledger, and what the simulation touches.
 |---|---|
 | Most paid for one call, whatever it is | 2,000 XLM |
 | Calls per caller (IP) per hour | 60 |
-| New wallets per caller per hour | 5 |
+| New wallets per caller per hour | 12 |
 | Spent per server instance per day | 100,000 XLM, of which one caller gets at most 25,000 |
 | Signatures per call | 4 |
 
