@@ -49,14 +49,13 @@ Every rounding goes against the trader, by at most one unit (0.0000001 USDC). Fe
 ## Why
 
 - **Perps already exist on Stellar.** Zenex runs an XLM/USD market on mainnet, priced by Chainlink Data Streams. Polaris, Hermes and Noether are testnet or hackathon projects. So this is not a market Stellar lacks.
-- **What is new is where it sits and what prices it:**
-  - It trades from a passkey wallet: no seed phrase, and one passkey confirmation per trade.
-  - Its price comes from the price guard, which reads three independent oracles and answers only when at least two of them agree. A single stale, broken or manipulated feed cannot move a trade.
+- **What ours adds is the price.** It comes from the price guard, which reads three independent oracles and answers only when at least two of them agree. A single stale, broken or manipulated feed cannot move a trade. It trades from a passkey wallet, as Zenex's app does too: no seed phrase, and one passkey confirmation per trade.
 - **Peer to pool over an order book or a virtual AMM.** Peer to pool needs no matching engine and no market makers, and settles at the guard's price. GMX v1 and Gains Network work this way, so the risks are known: the pool is the counterparty, and oracle latency (below).
 
 ## What it does not do
 
 - **Prices can be minutes old.** The guard accepts a Reflector reading up to 15 minutes old, and a RedStone or Chainlink round up to 25 hours old. This is fine on testnet. A real market would also need fresher prices, delayed execution, or a cap on price moves between reads: otherwise a trader who sees the market move before the oracles do can open against a stale price and take money from the pool.
+- **No price limit on open and close.** A trade takes the price the guard gives when it runs. The trader cannot name the worst price they accept.
 - **No liquidity provider shares.** Veil funds the pool; nobody else earns from it yet.
 - **No funding between longs and shorts.** The holding fee goes to the pool instead.
 - **No partial close and no added collateral.** One position, opened and closed whole.
@@ -78,6 +77,10 @@ On 18 December 2026, on testnet:
 - **The BTC and ETH markets**, `CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC` and `CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR`, deployed in `cdbc19e3cef66d65b445aad8404d50fb4a3a153d0129695e6824b81a012d85b5` and `f0bd2695c690b01ecfa2dd75c4e860b05461ab88cf7f97d9b62a9d160735384d` from the same wasm. Both are priced by guard 0.3.0, `CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55`, with the assets `{"Other":"BTC"}` and `{"Other":"ETH"}` and the settings in `contracts-defi/scripts/testnet-perps.json`. `scripts/verify-perps.sh` found all three markets as recorded before any money went in.
 - **Their pools**, funded with 300 test USDC each in `0609931cc83c09becbe7617810555f94ff4e8856ba598e30d352cea7c2a62ea2` and `2d090d6576eaa51025ec66924298d396cf609685e95f14059e7c57787c1d6d1f`. The 600 USDC were bought on the testnet exchange with test XLM in `bb6a2b44652dd35737ec7dac2f2df1b1bad5654455fcaab7b309f852ba2ecacf`.
 - **From the terminal:** on BTC, a 5x long of 5 USDC, opened in `ff1616b7fce01bbeea8ead45a0ebdf8d97674698635461a4a55c54d5c65b11a6` and closed for 4.9499995 USDC in `a6d7918bcb74b5f0ffa888e2019252adebc46f6eff21f87163a8f51b4f878c6f`; on ETH, a 5x short of 5 USDC, opened in `4c62e751f9bee712aedcbf638e201ea4d9d0d99241ca43a1b0baea68f2a71dae` and closed for 4.9499995 USDC in `9b2894fb3d07a0fd461a245ae159023da4b2e3a843ada36590f07d76a7739161`.
+
+On 30 December 2026, on testnet:
+
+- **4,000 more test USDC in each pool,** so that positions visitors leave open do not fill it: XLM in `45c41da27dcb3173fc3803604b4620448fb862e44409e3958fbd94da05b93672`, BTC in `55507fe7bb81d20bf23a59621d1e5d9118da6eb7626f4d3382c3068540f85ea7` and ETH in `841471307334da341514ad462890cd3d41dbb06989735e4f72a3fec1a850b8a5`. The 12,000 USDC were bought on the testnet exchange with test XLM in `935680e2ad2c87549b56fd04bcdceef1ac12af72698064bc4d5ee818bd866ce9`.
 
 ## Audit status
 

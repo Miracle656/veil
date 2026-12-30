@@ -4,33 +4,69 @@
 [![DeFi contracts CI](https://github.com/Miracle656/veil/actions/workflows/contracts-defi.yml/badge.svg)](https://github.com/Miracle656/veil/actions/workflows/contracts-defi.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Veil is a Stellar wallet you open with a passkey: the face, fingerprint or PIN
-that already unlocks your phone or laptop. There is no seed phrase to write
-down. Each wallet has a Soroban smart account that checks the passkey's
-signature on chain. On testnet, Veil also pays the network fees of its new v2
-wallets, so their owners need no XLM. With real money a wallet needs a little
-XLM, except to receive USDC from Base: Veil pays for that.
+Veil is a Stellar wallet you open with a passkey: the face, fingerprint or PIN that already
+unlocks your phone or laptop. There is no seed phrase to write down. A smart account on Stellar
+checks the passkey's signature, on chain.
 
-It is for people who want to hold and send digital dollars without learning
-crypto first. New in the hackathon below, and on testnet, it is also for the AI
-agents they let spend for them: the wallet itself holds an agent to a daily limit
-and a list of shops. Veil runs on the web at [app.useveilapp.xyz](https://app.useveilapp.xyz)
-and as an Android app. Since 12 October 2026 at least 29 accounts, our own and our
-testers' among them, have [used it with real money](#real-use). Its first contracts are
-live on Stellar mainnet, and so is the [price guard](#price-guard) built for this hackathon.
+It is for people who want to hold and send digital dollars without learning crypto first, for
+small shops that want to know which customer paid, and for anybody who lets an AI agent spend for
+them, up to a limit. It runs on the web at [app.useveilapp.xyz](https://app.useveilapp.xyz) and as
+an Android app. Since 12 October 2026 at least 29 accounts, our own and our testers' among them,
+have [used it with real money](#real-use).
 
-**For Stellar Hacks: Full Orbit.** [What we built during the hackathon](#built-for-full-orbit)
-and [how to run it](#how-to-run) come first. What Veil had before 14 December
-2026 is listed apart, under [Before the hackathon](#before-the-hackathon), and
-is not part of the entry.
+**New for Stellar Hacks: Full Orbit:** nine ideas, built from 14 December 2026 on. Three to see
+first:
 
-| | |
+- **[An AI agent on a limit](#agent-wallet-with-real-limits).** Ask Claude for lunch and a book.
+  It buys the lunch. The wallet contract refuses the book, because that shop is not on your list.
+  [Try it with test money](https://app.useveilapp.xyz/agent-limits).
+- **[A price guard](#price-guard), live on Stellar mainnet.** It reads three oracles and gives a
+  price only when at least two agree. Nobody can change it, us included.
+  [See what the three say now](https://app.useveilapp.xyz/defi/perps), under "One price from
+  three oracles".
+- **[An address for each customer](#deposit-addresses),** on your own wallet. The list says who
+  paid, and nobody else holds the money.
+  [Pay one with test money](https://app.useveilapp.xyz/pay/WBHAKQDDK3FBOHL7BUK7QNGCUOOASQBZZVT25AAI642TP6GPZAE62QS563TXEHXCMODGK?n=testnet&asset=XLM&for=A+try+from+the+README&from=6521135),
+  with no wallet at all.
+
+[Check it in five minutes](#check-it-in-five-minutes), read [what we built](#built-for-full-orbit),
+[run it yourself](#how-to-run), or [watch the film](https://youtu.be/GarsQk0y5vw) (1:48). What Veil
+had before 14 December 2026 is listed apart, under [Before the hackathon](#before-the-hackathon),
+and is not part of the entry.
+
+**Why.** Of 643 people in a [2025 survey](https://hcirxiv.org/2025.chi.126/), all of
+whom had invested in crypto, only 43% recognised a seed phrase. Of 11,000 people in
+ten countries in [another](https://fidoalliance.org/fido-alliance-reports-accelerating-global-passkey-adoption-on-world-passkey-day-2026),
+75% already had a passkey on at least one account. And in February 2026 one faked price, from a
+single oracle, let an attacker
+[drain more than $10 million](https://blocksec.com/blog/yieldblox-dao-incident-on-stellar-oracle-misconfiguration-enabled-a-10m-drain)
+from a lending pool on Stellar. Veil opens with a passkey, and its price guard gives a price only
+when at least two oracles agree. It covers five coins, and the one in that attack is not among them.
+
+![Agent limits: the wallet refuses a purchase that would pass the agent's daily limit of 3 XLM](docs/images/agent-limits.png)
+
+| Perps | Yield | Deposit addresses |
+|---|---|---|
+| ![Perps: the Bitcoin market, priced by the guard while three of three oracles agree](docs/images/perps.png) | ![Yield: 40 test dollars lent through Blend v2.1, at an estimated 3.13% a year](docs/images/yield.png) | ![Deposit addresses: one for each customer, and the one that was paid says so](docs/images/deposit-addresses.png) |
+
+Four of the pages below, with test money, on 30 December 2026. The large one is Agent limits.
+
+## Check it in five minutes
+
+| Do this | It needs | You see |
+|---|---|---|
+| Open [the introduction to Perps](https://app.useveilapp.xyz/defi/perps) and scroll to "One price from three oracles" | Nothing | What Reflector, RedStone and Chainlink each say XLM costs now, and the price a trade would use |
+| Open [this pay page](https://app.useveilapp.xyz/pay/WBHAKQDDK3FBOHL7BUK7QNGCUOOASQBZZVT25AAI642TP6GPZAE62QS563TXEHXCMODGK?n=testnet&asset=XLM&for=A+try+from+the+README&from=6521135) and press **Pay with test money** | Nothing | In about 15 seconds, "Your test payment came in". The address is one of many on a single wallet |
+| Run `node scripts/check-full-orbit.mjs` in a copy of this repository | Node.js 20.9 or later, no key, nothing to install | Every transaction named below found on the ledger, each contract's bytecode compared with this repository, and the price guard answering on mainnet |
+| Run `npm install` and `npm run demo` in `frontend/wallet` | Node.js 20.9 or later, and Chrome | A browser with a software passkey goes through perps, yield, agent limits, deposit addresses, the v2 wallet and pay per use on the live site, each with a new wallet. Every transaction it makes is then looked up on Stellar. About two minutes. GitHub [runs it](https://github.com/Miracle656/veil/actions/workflows/live-demo.yml) every morning |
+| Open [Agent limits](https://app.useveilapp.xyz/agent-limits). Press **Make a test passkey**, **Create the test wallet**, **Give the agent its key**, **Get me lunch and something to read** and **Ask** | A passkey that [supports PRF](#how-to-run) | It buys at the shop on its list, and the wallet contract refuses the others |
+
+| The rules ask | Where the answer is |
 |---|---|
-| ![Agent limits: the wallet refuses a purchase that would pass the agent's daily limit of 3 XLM](docs/images/agent-limits.png) | ![Perps: the Bitcoin market, priced by the guard while three of three oracles agree](docs/images/perps.png) |
-| ![Yield: 40 test dollars lent through Blend v2.1, at an estimated 3.13% a year](docs/images/yield.png) | ![Deposit addresses: one for each customer, and the one that was paid says so](docs/images/deposit-addresses.png) |
-
-Four of the pages below, on Stellar's testnet on 30 December 2026: agent limits, perps, yield
-and deposit addresses.
+| Does it build, run and do what the README says? | The steps above, [How to run](#how-to-run), and **Not done** at the end of each idea |
+| Is it new for Stellar, or a real twist on a known idea? | [Price guard](#price-guard): one price from three oracles, or none, on mainnet, for any contract to read. [Deposit addresses](#deposit-addresses): one for each customer, on the person's own wallet. Smart wallets, agent limits and perps were on Stellar before us |
+| Who is it for, and would they use it? | People who hold and send digital dollars. [At least 29 accounts](#real-use), our own and our testers' among them, have used it with real money |
+| Would another developer trust it and build on it? | [Tests](#tests), builds that [anybody can repeat](#name-it-and-prove-it), and [design records](docs/adr). None of it is audited: the [last audit](SECURITY.md#audit-status) was in September |
 
 ## How it works
 
@@ -60,6 +96,10 @@ flowchart LR
   network fees. Its key is made on your device and stays there. Your passkey approves each
   payment before that key signs it.
 
+**Who pays the network's fees.** With real money the wallet needs a little XLM, except to receive
+USDC from Base: Veil pays for that. On testnet Veil also pays the fees of its new v2 wallets, so
+their owners need no XLM.
+
 **When you press a button,** the page builds the transaction and shows you the amounts.
 Where a contract is called, it first asks Stellar what the call would do, which is free
 and sends nothing. You approve with your passkey, the signed transaction goes to Stellar,
@@ -82,8 +122,16 @@ testnet unless it says mainnet, and is merged into `main`, except the Android
 app's newest code, which is on [its own branch](#repository-map). Each idea gives
 what to try, the proof on chain, the code, the pull requests and what is not done.
 
-**Try it, on the live site.** You need a browser with a passkey, and no wallet
-or money first.
+**Try it, on the live site.** You need a browser with a passkey, and no wallet or money first.
+
+*An agent on a limit, in about a minute.* Open
+[app.useveilapp.xyz/agent-limits](https://app.useveilapp.xyz/agent-limits). Press **Make a test
+passkey**, **Create the test wallet**, and **Give the agent its key**. Then press **Get me lunch and
+something to read** and **Ask**. Claude buys lunch at the Cafe, and the wallet refuses the Bookshop,
+which is not on your list. The passkey has to [support PRF](#how-to-run): one kept in Google
+Password Manager does, and one in Apple's Passwords app on macOS 15, iOS 18 or later.
+
+*A trade priced by three oracles.*
 
 1. Open [app.useveilapp.xyz/perps](https://app.useveilapp.xyz/perps) and press
    **Try it with test money**. That switches this browser to Stellar's testnet.
@@ -91,48 +139,58 @@ or money first.
    Perps with a new wallet, which testnet's Friendbot fills with 10,000 XLM.
    With a Veil wallet on mainnet already, you unlock instead, and that wallet
    stays as it is.
-3. Press "Get 10 test USDC", open a position, and close it.
+3. Press **Get 10 test USDC**, open a position, and close it.
 
-[/yield](https://app.useveilapp.xyz/yield) works the same way, and
-[/agent-limits](https://app.useveilapp.xyz/agent-limits) makes its own test
-wallet, with a passkey that [supports PRF](#how-to-run). "Testnet" at the top of every page leads back to
-mainnet. What Veil's server pays for (buying over x402, on `/agent-limits` and
-`/pay-per-use`, and delivering from another chain) works on the live site only
-while that server has its testnet keys, and anywhere if you
-[run it yourself](#how-to-run).
+[/yield](https://app.useveilapp.xyz/yield) and
+[/receive/addresses](https://app.useveilapp.xyz/receive/addresses) begin the same way. On the
+second, **Try it with test money** is below the example. "Testnet" at
+the top of every page leads back to mainnet. Veil's server pays for what the agent buys, for
+`/pay-per-use` and for deliveries from another chain. If it is ever down, [run it
+yourself](#how-to-run).
 
-**If testnet's fees look high,** that is testnet. On 22 December 2026 it stored
-more than its target size, and above it Stellar raises the price of storing data
-steeply: opening a perps position took up to 283 XLM in fees. That evening the
-target was raised, and the same took 0.31 XLM. It is test money, with no value,
-and the pages say so while it is high. Mainnet is not affected.
-
-The work sits behind a **Basic | DeFi switch**, a small pill at the top of the
-wallet. Basic is the everyday wallet; DeFi adds the tools below, to the menu and
-in a yellow panel on the home screen. Stocks, which we have not built, says "Not
-built yet" there. A DeFi page opened by its link, as in the steps above, shows the wallet in
-DeFi already. On the web, "Show me around" on Perps and most other DeFi pages
-starts a short tour of that page. The first time you press DeFi on the home
-screen, a tour of all the tools starts by itself. The switch came to the web in
-[#1598](https://github.com/Miracle656/veil/pull/1598). The Android app has it too:
-its newest code is on the [`feat/android-app`](https://github.com/Miracle656/veil/tree/feat/android-app)
-branch, not on `main`.
+The tools sit behind a small **Basic | DeFi** switch at the top of the wallet
+([#1598](https://github.com/Miracle656/veil/pull/1598)), and the links here open them directly.
+"Show me around" on most of them starts a short tour. Stocks, which we have not built, says "Not
+built yet" there. The Android app has the same tools: its newest code is on the
+[`feat/android-app`](https://github.com/Miracle656/veil/tree/feat/android-app) branch, not on `main`.
 
 | Idea, as named on the Ideas tab | Level | Where it stands | Try it |
 |---|---|---|---|
-| [Price guard](#price-guard) | Mild | Done, and live on Stellar mainnet | One read from the terminal |
-| [Deposit from any chain](#deposit-from-any-chain) | Mild | Done, from Base Sepolia to Stellar testnet. On mainnet too, from Base alone, tried with real money on 22 December 2026, and open while the server has its mainnet delivery key and enough XLM to deliver | `/receive/other-chain` |
-| [No seed phrase, no fees](#no-seed-phrase-no-fees) | Mild | Done for Veil's v2 wallet, on testnet | `/v2-test` |
-| [Paid API, your choice of dollar](#paid-api-your-choice-of-dollar) | Mild | Done with EURC, on testnet | `/pay-per-use` |
+| [Agent wallet with real limits](#agent-wallet-with-real-limits) | Medium | Done over x402 (not MPP), on testnet | [/agent-limits](https://app.useveilapp.xyz/agent-limits) |
+| [Price guard](#price-guard) | Mild | Done, and live on Stellar mainnet | [Its readings for XLM](https://app.useveilapp.xyz/defi/perps), or one read from the terminal |
+| [One contract, a million deposit addresses](#deposit-addresses) | Spicy | Done, with test money and with real money: a wallet hands out an address for each customer or invoice, and says which one was paid. The one contract is the person's own wallet, so Veil holds nobody's money. With real money the addresses stand on the wallet's spending account | [/receive/addresses](https://app.useveilapp.xyz/receive/addresses) |
+| [A market Stellar lacks](#perps-priced-by-the-price-guard) | Wild | Perps on XLM, BTC and ETH, priced by the guard, on testnet. Other perps already run on Stellar mainnet | [/perps](https://app.useveilapp.xyz/perps) |
+| [Deposit from any chain](#deposit-from-any-chain) | Mild | Done, from Base Sepolia to Stellar testnet. On mainnet too, from Base alone, tried with real money on 22 December 2026, and open while the server has its mainnet delivery key and enough XLM to deliver | [/receive/other-chain](https://app.useveilapp.xyz/receive/other-chain), once the trade above has made you a test wallet |
+| [Yield router](#yield-router) | Medium | Done on testnet, with Blend's v2.1 lending pool and a DeFindex vault. Built for mainnet too, and closed to the public there for now | [/yield](https://app.useveilapp.xyz/yield) |
+| [No seed phrase, no fees](#no-seed-phrase-no-fees) | Mild | Done for Veil's v2 wallet, on testnet | [/v2-test](https://app.useveilapp.xyz/v2-test), steps 1 to 3 |
+| [Paid API, your choice of dollar](#paid-api-your-choice-of-dollar) | Mild | Done with EURC, on testnet | [/pay-per-use](https://app.useveilapp.xyz/pay-per-use) |
 | [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation, and for the perps markets | `contracts-defi/scripts/verify.sh` |
-| [Agent wallet with real limits](#agent-wallet-with-real-limits) | Medium | Done over x402 (not MPP), on testnet | `/agent-limits` |
-| [Yield router](#yield-router) | Medium | Done on testnet, with Blend's v2.1 lending pool and a DeFindex vault. Built for mainnet too, and closed to the public there for now | `/yield` |
-| [One contract, a million deposit addresses](#deposit-addresses) | Spicy | Done, with test money and with real money: a wallet hands out an address for each customer or invoice, and says which one was paid. The one contract is the person's own wallet, so Veil holds nobody's money. With real money the addresses stand on the wallet's spending account | `/receive/addresses` |
-| [A market Stellar lacks](#a-market-stellar-lacks-perps) | Wild | Built as perps on XLM, BTC and ETH, on testnet. Perps already run on Stellar mainnet | `/perps` |
-| [Quantum-safe account](#quantum-safe-account-not-entered) | Spicy | Not entered: Veil had it before 14 December | |
-| [The other seven](#not-started) | | Not started | |
 
-**To check it on chain,** open the transactions under **Proof** in each idea below.
+Not entered: the [quantum-safe account](#quantum-safe-account-not-entered), which Veil had before
+14 December. [The other seven](#not-started) are not started.
+
+**What was there already, and what ours adds,** as of 30 December 2026:
+
+- **Agent wallet.** Smart accounts with a spending limit
+  [exist](https://docs.openzeppelin.com/stellar-contracts/accounts/agent-wallet), and Veil's is built
+  on them. We added a contract that holds the list of shops, an assistant that is not told the
+  limits, so that every refusal is the wallet contract's own, and a facilitator that settles the payments the
+  reference one [refuses](https://github.com/x402-foundation/x402/issues/3764).
+- **Price guard.** Other contracts on mainnet combine oracles:
+  [Alula's](https://stellar.expert/explorer/public/contract/CBZDQPVYDAQ25YBHC6NI4BWGMUAUODSAD57XCCSX4R6UUW7XL7FR7VWW),
+  [Templar's](https://stellar.expert/explorer/public/contract/CBTCHY4LFA5K3SDCOSUCZWO6VNKL4M7WRVXSRCXGVJGEZTX4D3DGGI4X) and
+  [XOXNO's](https://stellar.expert/explorer/public/contract/CBGUF2G2Q7HCVCWYISDXBHPVBGMYNXA7PG2VET66YBZX6IKOOV27NSMV).
+  Each has an admin or an owner who can change it. Ours has none: three oracles, two must agree, and
+  that stays so.
+- **Deposit addresses.** The addresses of a contract (`W…`) came with Protocol 30. Ours belong to the
+  person's own wallet, so no vault is deployed and nobody else holds the money.
+- **Deposit from any chain.** Circle's CCTP moves the dollars. With Veil the wallet that receives them
+  needs no XLM.
+- **Perps.** On Stellar already, from a passkey wallet too. Ours adds the price: nothing trades unless
+  two oracles agree.
+
+**To check it on chain,** run `node scripts/check-full-orbit.mjs`, or open the transactions under
+**Proof** in each idea below.
 Veil's contracts behind these ideas are listed in
 [Testnet contracts and accounts](#testnet-contracts-and-accounts) and
 [Live on Stellar mainnet](#live-on-stellar-mainnet). Blend's pool and DeFindex's vault
@@ -159,6 +217,14 @@ the rest, and answers with the median when more than half agree, or with the
 mean when its two sources agree. With fewer than two fresh readings it gives no
 price at all. Its sources are fixed when it is deployed, and it has no admin.
 
+**Who needs it.** Lending pools. A Blend pool reads one SEP-40 oracle, chosen when the pool is made
+and [never changed](https://docs.blend.capital/pool-creators/selecting-an-oracle). In February 2026
+such a pool, YieldBlox's, lost
+[more than $10 million](https://blocksec.com/blog/yieldblox-dao-incident-on-stellar-oracle-misconfiguration-enabled-a-10m-drain)
+because its oracle passed on a price that an attacker had faked. The guard answers the two calls that
+a Blend pool makes, `lastprice` and `decimals`, for XLM, USDC and EURC. It does not price USTRY, the
+token of that attack, and no pool uses it yet.
+
 **On mainnet.** Version 0.4.0 has run on Stellar mainnet since 19 December, as
 [`CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ`](https://stellar.expert/explorer/public/contract/CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ),
 deployed in
@@ -176,6 +242,27 @@ stellar contract invoke --rpc-url https://mainnet.sorobanrpc.com \
   --source GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --send=no \
   --id CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ \
   -- inspect --asset '{"Other":"BTC"}'
+```
+
+**In your own contract** it is one SEP-40 call. This is all it takes with `soroban-sdk` 30, and
+the [perps market](contracts-defi/perps/src/lib.rs) reads it the same way:
+
+```rust
+use soroban_sdk::{contractclient, contracttype, symbol_short, Address, Env, Symbol};
+
+#[contracttype]
+pub enum Asset { Stellar(Address), Other(Symbol) }
+
+#[contracttype]
+pub struct PriceData { pub price: i128, pub timestamp: u64 }
+
+#[contractclient(name = "GuardClient")]
+pub trait Guard {
+    fn lastprice(env: Env, asset: Asset) -> Option<PriceData>;
+}
+
+// US dollars with 14 decimals. None when the oracles disagree or are out of date: do not trade.
+let btc = GuardClient::new(&env, &guard).lastprice(&Asset::Other(symbol_short!("BTC")));
 ```
 
 On testnet it prices XLM, USDC, EURC, BTC and ETH.
@@ -237,7 +324,7 @@ and the design and limits in [ADR 0010](docs/adr/0010-price-guard.md).
 [#1627](https://github.com/Miracle656/veil/pull/1627), version 0.4.0, deployed on mainnet.
 
 **Not done.** A screen for the guard's USDC and EURC prices. Its readings for
-XLM, BTC and ETH show on [the perps screen](#a-market-stellar-lacks-perps),
+XLM, BTC and ETH show on [the perps screen](#perps-priced-by-the-price-guard),
 beside each market it prices. The guard is not audited. It holds no money.
 
 ### Deposit from any chain
@@ -411,7 +498,7 @@ stellar contract info build --network testnet --contract-id CAPZZTJ7X76JX4MOBT64
 
 More in [contracts-defi/README.md](contracts-defi/README.md#prove-it).
 
-**New:** the [perps markets](#a-market-stellar-lacks-perps) are built, recorded
+**New:** the [perps markets](#perps-priced-by-the-price-guard) are built, recorded
 and checked the same way. `scripts/verify-perps.sh judge` rebuilds their wasm, compares
 its hash with `expected-hashes.json` and with the wasm each of the three markets runs on
 testnet, `fe3b13ebe5002a530cecbdd06e220c9405feccd1ea1fb24613915c90a937ce0a`,
@@ -510,16 +597,18 @@ wallet contract enforces ([#1519](https://github.com/Miracle656/veil/pull/1519),
 - **An assistant that shops with the key.** Veil's assistant, running on Claude,
   turns a request in words, such as "get me lunch and something to read", into
   purchases, which the page pays with the agent's key. The key stays in the
-  browser. Claude isn't told the limit or the list, so every refusal comes from
-  the chain ([#1613](https://github.com/Miracle656/veil/pull/1613),
+  browser. Claude isn't told the limit or the list, so every refusal is
+  the wallet contract's own ([#1613](https://github.com/Miracle656/veil/pull/1613),
   [AGENT_ASSISTANT.md](docs/AGENT_ASSISTANT.md)).
 
 **Try it.** On `/agent-limits`, make a test wallet, give the agent its key with
 a limit and one shop, and have it buy. A shop that isn't on the list, or a
 purchase over the limit, is refused by the wallet contract. Add the shop with
-your passkey, and the agent can buy there. Without Veil's fee payer, choose "Pays
-directly": the test wallet's own account pays. "Ask Veil's assistant to shop" needs
-`ANTHROPIC_API_KEY`; see [How to run](#how-to-run).
+your passkey, and the agent can buy there. On the live site, press "Get me lunch and something to
+read" and then "Ask": Claude buys lunch at the Cafe for 1 XLM, and the wallet refuses the Bookshop,
+in about 15 seconds. On your own machine that needs `ANTHROPIC_API_KEY`; see
+[How to run](#how-to-run). Without Veil's fee payer, choose "Pays directly": the test wallet's own
+account pays.
 
 **Proof.**
 
@@ -531,8 +620,14 @@ directly": the test wallet's own account pays. "Ask Veil's assistant to shop" ne
   [`26370144fb936b2b57472d1494d9b2272b69d39bfc04b8800876b8a03cc45057`](https://stellar.expert/explorer/testnet/tx/26370144fb936b2b57472d1494d9b2272b69d39bfc04b8800876b8a03cc45057).
 - A purchase Claude chose, 1 XLM to a shop:
   [`bf727d5b8159057c3d82c173bf60048143540806783d47f271596401b6566f6b`](https://stellar.expert/explorer/testnet/tx/bf727d5b8159057c3d82c173bf60048143540806783d47f271596401b6566f6b).
+- Two payments that the wallet refused, sent on purpose on 30 December, so that the ledger shows it.
+  They come from a throwaway wallet whose agent may spend 3 XLM a day at one shop:
+  [1 XLM to another shop](https://stellar.expert/explorer/testnet/tx/c7dd6d7145d3ad2427bee2eae4c4695c4ed85e4c511463f606da3d547b9e7ead),
+  refused by the list (error 4203), and
+  [5 XLM to its own](https://stellar.expert/explorer/testnet/tx/2981129ac635dbe9ebd72fce66c8f51db5f0682a3c3b28cc0ccdb0e7ad832692),
+  refused by the limit (error 3221). `npm run v2:e2e` in `sdk/` sends two more like them.
 - Every step of each run: each payment with its transaction, and each refusal with
-  its reason. A refusal has no transaction, because the wallet's own rules refuse the
+  its reason. In the app a refusal has no transaction, because the wallet's own rules refuse the
   payment when it is simulated, and nothing is sent:
   [ADR 0009](docs/adr/0009-recipient-allowlist.md) (under "Through the screen
   on testnet"), [X402_FACILITATOR.md](docs/X402_FACILITATOR.md) and
@@ -566,7 +661,9 @@ offers that pool for test money.
 
 **Try it.** Open [/yield](https://app.useveilapp.xyz/yield), press "Try it with test
 money" and make a wallet. "Get USDC (Blend test) first" buys Blend's own test USDC with
-test XLM. Then put some in, move it, or withdraw it. Each step links its transactions.
+test XLM. Then choose "DeFindex USDC vault", press "Max" and put it in. The page then says that
+Blend's pool earns more: "Move" takes it there, with one passkey and two transactions, and
+"Withdraw" takes it all out. Each step links its transactions.
 
 **Proof.** Through the screen, on 30 December, with a new wallet and a software passkey:
 
@@ -621,7 +718,7 @@ check are the testnet ones below. The spending
 account has to be on Stellar first, with about 2 XLM, and USDC turned on in Assets to be paid
 in it. Veil's own Send pays a link at most 10 XLM, USDC or EURC at a time while this is new.
 
-**No wallet?** Open [this pay page](https://app.useveilapp.xyz/pay/WBHAKQDDK3FBOHL7BUK7QNGCUOOASQBZZVT25AAI642TP6GPZAE62QS563TXEHXCMODGK?n=testnet&asset=XLM&for=A+try+from+the+README&from=6397499)
+**No wallet?** Open [this pay page](https://app.useveilapp.xyz/pay/WBHAKQDDK3FBOHL7BUK7QNGCUOOASQBZZVT25AAI642TP6GPZAE62QS563TXEHXCMODGK?n=testnet&asset=XLM&for=A+try+from+the+README&from=6521135)
 and press **Pay with test money**. It takes about 15 seconds. It asks for no set
 amount, so it can be paid again and again.
 
@@ -683,22 +780,24 @@ wallets and exchanges cannot pay an M address, or may leave its number out: then
 arrives without a name. A match is a label: anybody can pay any address any amount. The names
 are kept in one browser, and can be saved to a file.
 
-### A market Stellar lacks: perps
+<a name="a-market-stellar-lacks-perps"></a>
 
-Perps already run on Stellar: [Zenex](https://zenex-docs.pages.dev/) has an
-XLM-USD market on mainnet, and testnet projects such as Polaris have them too.
-So this is not a market Stellar lacks. We built it because the
-[price guard](#price-guard) needed a market to price. What is new is the
-pricing and the wallet: every trade uses the price guard's price, which it gives
-only when at least two of its oracles agree, and it trades from a passkey wallet, with no seed phrase and one passkey
-confirmation per trade.
+### Perps, priced by the price guard
+
+This is our entry for the idea "A market Stellar lacks". Perps themselves already run on Stellar,
+and from passkey wallets too: [Zenex](https://docs.zenex.trade/account/wallets-and-funds) has an
+XLM-USD market on mainnet, and testnet projects such as Polaris have them as well. What ours adds is
+the price. Every open, close and liquidation uses the [price guard](#price-guard)'s, which it gives
+only when at least two of its oracles agree. When they don't, nothing trades, and no market has an
+admin who could change that. Each trade takes one passkey confirmation.
 
 [`/perps`](frontend/wallet/app/perps/page.tsx), opened with Perps in the DeFi
 panel, lets you go long or short on XLM, BTC or ETH in US dollars, from 1x to
 10x, with test USDC as collateral. A contract,
 [`contracts-defi/perps`](contracts-defi/perps/src/lib.rs), holds the money, one
 contract per market, each on testnet. Traders trade against each market's pool,
-which Veil funded with 300 test USDC. The guard prices every open, close and
+which Veil funded with test USDC, 300 at first and 4,000 more on 30 December 2026. The guard
+prices every open, close and
 liquidation; when it has no agreed price, nothing trades. A trade costs 0.10%
 to open and again to close, and 0.03% a day while it is open. When a
 position's value falls to 1% of its size (2% on BTC, 3% on ETH), anyone can
@@ -849,6 +948,12 @@ address, not a 503:
 http://localhost:3000/api/agent-limits/assistant answers `"ready":true` once
 `ANTHROPIC_API_KEY` is set.
 
+**If testnet's fees look high,** that is testnet. On 22 December 2026 it stored
+more than its target size, and above it Stellar raises the price of storing data
+steeply: opening a perps position took up to 283 XLM in fees. That evening the
+target was raised, and the same took 0.31 XLM. It is test money, with no value,
+and the pages say so while it is high. Mainnet is not affected.
+
 **Passkeys.** The v2 wallet derives its second key from the passkey, through the
 WebAuthn PRF extension, so `/v2-test` and `/agent-limits` need a passkey that
 supports PRF. Step 1 of `/v2-test` checks yours. Our recorded runs used Chrome
@@ -892,6 +997,13 @@ cd contracts-defi && cargo test                       # the price guard and the 
 cd contracts-v2 && stellar contract build && cargo test   # the v2 contracts; the tests load the built wasm
 cd contracts && cargo test --workspace                # the v1 contracts
 ```
+
+On 30 December 2026 CI [ran](https://github.com/Miracle656/veil/actions/runs/52731444503) 6,156 tests
+for the web wallet (it had 2,283 on 10 December, at
+[`b635b59`](https://github.com/Miracle656/veil/tree/b635b599f6c0dbd689e8b0e6f376fd62819a7c84)),
+1,776 for the phone app, 606 for the SDK, 253 for the v1 contracts and 219 for the agent package.
+The price guard and the perps market have
+[66](https://github.com/Miracle656/veil/actions/runs/50509561639).
 
 CI runs the web wallet's and the v1 contracts' tests on every pull request to
 `main`, and the DeFi contracts' on every change to them. The v2 contracts' tests
@@ -973,8 +1085,9 @@ git's history, so it needs a full clone, without `--depth`. A weekly workflow
 Veil is used with real money. When Veil takes its fee, the fee is in the same transaction
 as the payment or swap, so anybody can count those on the public ledger: 220 transactions
 by 29 accounts, from 12 October 2026, the day of the first fee, to 30 December 2026. Our own
-accounts and our testers' are among the 29, and 12 of the 29 came back in another month.
-Count them yourself from the repository root, with Node.js 20.9 or later and nothing to
+accounts and our testers' are among the 29, and 12 of the 29 came back in another month. There are
+more of them each month: 13 in October, 14 in November and 21 in December. 189 of the 220 are
+payments in USDC. Count them yourself from the repository root, with Node.js 20.9 or later and nothing to
 install:
 
 ```bash
@@ -984,6 +1097,14 @@ node scripts/mainnet-use.mjs
 The real number is higher. Money received, payments from or to a wallet contract (`C…`) and
 most swaps carry no fee, so they are not counted. 197 of the 220 are from before 14 December
 2026: the count shows that Veil is in use, not what we built for the hackathon.
+
+**How Veil earns.** From that fee: at most half a percent of a payment, but at least 0.02 USDC or
+0.15 XLM, and never more than 5 USDC or 35 XLM
+([platformFee.ts](frontend/wallet/lib/platformFee.ts)). It is on the screen before the payment is
+approved. Receiving is free.
+
+**How it spreads.** Somebody who opens a [pay link](#deposit-addresses) to pay from Veil, or a
+[link with money in it](#also-built-outside-the-ideas), and has no wallet yet, makes one on the way.
 
 ## Before the hackathon
 

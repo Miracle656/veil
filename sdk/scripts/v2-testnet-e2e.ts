@@ -6,7 +6,8 @@
  *
  * With VEIL_V2_SPENDING_LIMIT set it also runs an allowance, and with
  * VEIL_V2_RECIPIENT_ALLOWLIST set as well, an allowance that may pay listed
- * recipients only.
+ * recipients only. Two payments that one refuses are sent all the same, so that
+ * the ledger shows the refusals.
  *
  * It creates one main account (passkey + ML-DSA-65) and one private account
  * (per-account Ed25519 + ML-DSA-65), funds each, and has each pay a third
@@ -22,7 +23,7 @@ import { createECDH, createHash, createPrivateKey, randomBytes, sign as nodeSign
 
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import {
-    Address, Asset, BASE_FEE, Keypair, Networks, Operation, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr,
+    Address, Asset, BASE_FEE, Keypair, Networks, Operation, SorobanDataBuilder, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr,
 } from '@stellar/stellar-sdk';
 
 import { assembleCall, signCall } from '../src/testnetFees';
@@ -114,6 +115,47 @@ async function refused(run: () => Promise<unknown>): Promise<boolean> {
     } catch {
         return true;
     }
+}
+
+type Call = { contract: string; fn: string; args: xdr.ScVal[] };
+
+/**
+ * Sends a call that the wallet refuses, which `invoke` never does: its simulation
+ * fails first. Returns the hash of the transaction that failed on the ledger.
+ * `allowed` is a call of the same kind that the wallet lets through. What that one
+ * reads and writes, and costs, is what the refused one needs to reach the wallet's rules.
+ */
+async function sendRefused(relayer: Keypair, call: Call, allowed: Call, signAuth: AuthSigner): Promise<string> {
+    const simulate = async ({ contract, fn, args }: Call) => {
+        const build = async (auth?: xdr.SorobanAuthorizationEntry[]) =>
+            new TransactionBuilder(await server.getAccount(relayer.publicKey()), { fee: BASE_FEE, networkPassphrase })
+                .addOperation(Operation.invokeContractFunction({ contract, function: fn, args, auth }))
+                .setTimeout(120)
+                .build();
+        const unsigned = await server.simulateTransaction(await build());
+        if (rpc.Api.isSimulationError(unsigned)) throw new Error(`Simulation failed: ${unsigned.error}`);
+        const tx = await build(await Promise.all((unsigned.result?.auth ?? []).map((e) => signAuth(e, unsigned.latestLedger + 200))));
+        return { unsigned, tx, signed: await server.simulateTransaction(tx) };
+    };
+    const [like, wanted] = [await simulate(allowed), await simulate(call)];
+    if (rpc.Api.isSimulationError(like.signed)) throw new Error(`The allowed call failed: ${like.signed.error}`);
+    if (!rpc.Api.isSimulationError(wanted.signed)) throw new Error('The wallet did not refuse this call.');
+
+    const [a, b] = [like.signed.transactionData, wanted.unsigned.transactionData];
+    const seen = new Set<string>();
+    const once = (keys: xdr.LedgerKey[]) =>
+        keys.filter((key) => !seen.has(key.toXDR('base64')) && seen.add(key.toXDR('base64')));
+    const readWrite = once([...a.getReadWrite(), ...b.getReadWrite()]);
+    const readOnly = once([...a.getReadOnly(), ...b.getReadOnly()]);
+    const cost = a.build().resources();
+    const transactionData = new SorobanDataBuilder(a.build())
+        .setFootprint(readOnly, readWrite)
+        .setResources(Math.ceil(cost.instructions() * 1.3), cost.diskReadBytes() + 2_000, cost.writeBytes() + 2_000);
+    const sent = await server.sendTransaction(signCall(assembleCall(wanted.tx, { ...like.signed, transactionData }), relayer));
+    if (sent.status !== 'PENDING') throw new Error(`Not accepted: ${sent.status} ${sent.errorResult?.toXDR('base64') ?? ''}`);
+    const done = await server.pollTransaction(sent.hash, { attempts: 60, sleepStrategy: () => 1000 });
+    if (done.status !== rpc.Api.GetTransactionStatus.FAILED) throw new Error(`Transaction ${sent.hash} ended as ${done.status}, not refused.`);
+    return sent.hash;
 }
 
 async function read(relayer: Keypair, contract: string, fn: string, args: xdr.ScVal[]): Promise<unknown> {
@@ -278,6 +320,9 @@ async function main(): Promise<void> {
         });
         const listed = await invoke(relayer, payTo(merchant.publicKey(), 5), signHelper);
         const unlistedRefused = await refused(() => invoke(relayer, payTo(cafe.publicKey(), 5), signHelper));
+        // Both refusals once more, on the ledger: a recipient off the list, and more than is left of the day's 15.
+        const unlistedOnLedger = await sendRefused(relayer, payTo(cafe.publicKey(), 5), payTo(merchant.publicKey(), 5), signHelper);
+        const overLimitOnLedger = await sendRefused(relayer, payTo(merchant.publicKey(), 11), payTo(merchant.publicKey(), 5), signHelper);
         // The helper must not be able to put the cafe on its own list.
         const addArgs = allowanceRecipientArgs({ recipient: cafe.publicKey(), ruleId, account: main });
         const selfAddRefused = await refused(() => invoke(relayer, { contract: recipientAllowlistPolicy, fn: 'add_recipient', args: addArgs }, signHelper));
@@ -290,7 +335,7 @@ async function main(): Promise<void> {
         report.recipientList = {
             ruleId, grant: grant.hash, grantFeeXlm: grant.feeXlm,
             pay: listed.hash, payFeeXlm: listed.feeXlm, payInstructions: listed.instructions, payTxBytes: listed.txBytes,
-            unlistedRefused, selfAddRefused, ownerAdd: ownerAdd.hash, ownerAddFeeXlm: ownerAdd.feeXlm,
+            unlistedRefused, unlistedOnLedger, overLimitOnLedger, selfAddRefused, ownerAdd: ownerAdd.hash, ownerAddFeeXlm: ownerAdd.feeXlm,
             payAfterAdd: cafePay.hash, recipientsAfterAdd: recipients, revoke: revoke.hash, cafeGotXlm,
         };
         listOk = unlistedRefused && selfAddRefused && cafeGotXlm === 5

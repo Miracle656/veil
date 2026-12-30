@@ -32,7 +32,7 @@ On mainnet the sources are Reflector's CEX and DEX feed, RedStone's SEP-40 adapt
 
 ## Why
 
-Every lending or trading app needs a price it can trust. A single oracle is one point of failure: if it stalls, gets a unit wrong or is manipulated, the app acts on a bad price. No deployed SEP-40 contract on Stellar takes the median of several providers (research, 15 December 2026). The guard is that contract, and Veil's own perps market will be priced by it.
+Every lending or trading app needs a price it can trust. A single oracle is one point of failure: if it stalls, gets a unit wrong or is manipulated, the app acts on a bad price. Other contracts on Stellar mainnet combine oracles too, each with an admin or an owner who can change it (read on 30 December 2026; before that this record said there were none): Alula's `CBZDQPVYDAQ25YBHC6NI4BWGMUAUODSAD57XCCSX4R6UUW7XL7FR7VWW`, Templar's `CBTCHY4LFA5K3SDCOSUCZWO6VNKL4M7WRVXSRCXGVJGEZTX4D3DGGI4X` and XOXNO's `CBGUF2G2Q7HCVCWYISDXBHPVBGMYNXA7PG2VET66YBZX6IKOOV27NSMV`. The guard reads three providers, needs two of them to agree, speaks SEP-40, and has no admin. Veil's own perps markets are priced by it.
 
 ## Rules that must hold
 
@@ -89,5 +89,5 @@ Veil's own contract, not audited. It holds no funds and has no admin.
 
 ## Not built
 
-- A screen in the app that shows guarded prices.
+- A screen of its own for guarded prices. The perps screen shows the guard's readings for XLM, BTC and ETH.
 - Pyth as a fourth source.
