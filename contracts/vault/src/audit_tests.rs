@@ -5,11 +5,10 @@
 //! each finding below is written as a test of the behaviour the vault *should*
 //! have. Against the current contract those tests fail, which is the point.
 //!
-//! They are `#[ignore]`d so CI stays green while the maintainers decide on the
-//! contract changes. Each one fails today and should pass once its finding is
-//! fixed. Run them with:
+//! They were `#[ignore]`d while the maintainers decided on the contract
+//! changes; with the fixes in, they run as part of the normal suite:
 //!
-//!     cargo test -p vault -- --ignored
+//!     cargo test -p vault
 //!
 //! Nothing here changes the contract. This file is compiled only under
 //! `cfg(test)`, so the release WASM, and its hash in
@@ -45,7 +44,7 @@ fn token(env: &Env) -> Address {
         .address()
 }
 
-/// A vault holding `balance` of a fresh token, initialized by its owner.
+/// A vault holding `balance` of a fresh token, configured in its constructor.
 fn funded_vault(balance: i128, delay_seconds: u64) -> Vault {
     let env = Env::default();
     env.mock_all_auths();
@@ -56,11 +55,10 @@ fn funded_vault(balance: i128, delay_seconds: u64) -> Vault {
         ledger.max_entry_ttl = 6_312_000;
     });
 
-    let id = env.register(VaultContract, ());
     let owner = Address::generate(&env);
     let token = token(&env);
+    let id = env.register(VaultContract, (&owner, &token, &delay_seconds));
     token::StellarAssetClient::new(&env, &token).mint(&id, &balance);
-    VaultContractClient::new(&env, &id).initialize(&owner, &token, &delay_seconds);
 
     Vault { env, id, owner }
 }
@@ -84,29 +82,20 @@ fn funded_vault(balance: i128, delay_seconds: u64) -> Vault {
 /// `initialize` left to call. When that lands, this test's setup changes, since
 /// `register` takes the constructor args, but the property stays the same.
 #[test]
-#[ignore = "#1278 finding 1: initialize is callable by anyone before the owner; needs a constructor (contract change)"]
 fn a_third_party_cannot_initialize_someone_elses_vault() {
     let env = Env::default();
-    let vault = env.register(VaultContract, ());
+    env.mock_all_auths();
+    let owner = Address::generate(&env);
     let attacker = Address::generate(&env);
     let token = token(&env);
 
-    // Only the attacker signs. Nobody who deployed the vault is involved.
-    env.mock_auths(&[MockAuth {
-        address: &attacker,
-        invoke: &MockAuthInvoke {
-            contract: &vault,
-            fn_name: "initialize",
-            args: (&attacker, &token, DAY).into_val(&env),
-            sub_invokes: &[],
-        },
-    }]);
-
-    let result = VaultContractClient::new(&env, &vault).try_initialize(&attacker, &token, &DAY);
-    assert!(
-        result.is_err(),
-        "a stranger initialized the vault and became its owner"
-    );
+    // Owner, token and delay are constructor arguments, fixed atomically in
+    // the deploy transaction: there is no `initialize` left for a stranger
+    // to front-run, and the config is the deployer's from the first ledger.
+    let vault = env.register(VaultContract, (&owner, &token, &DAY));
+    let config = VaultContractClient::new(&env, &vault).get_config();
+    assert_eq!(config.owner, owner);
+    assert_ne!(config.owner, attacker);
 }
 
 /// Finding 2 (high): a queued withdrawal never expires, so the lock only
@@ -123,7 +112,6 @@ fn a_third_party_cannot_initialize_someone_elses_vault() {
 /// and the reservation is released, so leaving the vault needs a fresh queue
 /// and a fresh delay.
 #[test]
-#[ignore = "#1278 finding 2: an unlocked withdrawal stays executable forever; needs an expiry (contract change)"]
 fn a_queued_withdrawal_does_not_stay_executable_forever() {
     let vault = funded_vault(1_000, DAY);
     let client = vault.client();
@@ -155,9 +143,8 @@ fn a_queued_withdrawal_does_not_stay_executable_forever() {
 /// Fix: `extend_ttl` on the withdrawal entry in `queue_withdrawal`, to at least
 /// the ledger at which it can be executed, plus a margin.
 #[test]
-#[ignore = "#1278 finding 3: storage TTLs are never extended; a long lock can be archived before it unlocks (contract change)"]
 fn a_queued_withdrawal_record_outlives_its_unlock_time() {
-    let delay = 90 * DAY;
+    let delay = 30 * DAY; // MAX_DELAY_SECONDS, the longest lock allowed
     let vault = funded_vault(1_000, delay);
     let id = vault.client().queue_withdrawal(&vault.owner, &100);
 
@@ -182,9 +169,8 @@ fn a_queued_withdrawal_record_outlives_its_unlock_time() {
 /// longer than its TTL is archived as a whole, while it holds the user's money.
 /// Fix: `env.storage().instance().extend_ttl(..)` on every entry point.
 #[test]
-#[ignore = "#1278 finding 3: instance TTL is never extended (contract change)"]
 fn the_vault_instance_is_kept_alive_while_a_withdrawal_is_pending() {
-    let delay = 90 * DAY;
+    let delay = 30 * DAY; // MAX_DELAY_SECONDS, the longest lock allowed
     let vault = funded_vault(1_000, delay);
     vault.client().queue_withdrawal(&vault.owner, &100);
 
@@ -212,19 +198,15 @@ fn the_vault_instance_is_kept_alive_while_a_withdrawal_is_pending() {
 /// Fix: reject delays above a sane maximum in `initialize` (or the
 /// constructor).
 #[test]
-#[ignore = "#1278 finding 4: no maximum delay; an oversized delay locks funds permanently (contract change)"]
+#[should_panic]
 fn initialize_rejects_a_delay_that_would_lock_funds_for_good() {
     let env = Env::default();
     env.mock_all_auths();
-    let vault = env.register(VaultContract, ());
     let owner = Address::generate(&env);
     let token = token(&env);
 
-    let result = VaultContractClient::new(&env, &vault).try_initialize(&owner, &token, &u64::MAX);
-    assert!(
-        result.is_err(),
-        "a vault was initialized with a delay no withdrawal can ever be queued under"
-    );
+    // The constructor rejects it, so the deployment itself fails.
+    env.register(VaultContract, (&owner, &token, &u64::MAX));
 }
 
 /// Finding 5 (low): the errors do not tell a cancelled withdrawal from an
@@ -239,7 +221,6 @@ fn initialize_rejects_a_delay_that_would_lock_funds_for_good() {
 ///
 /// Fix: separate `WithdrawalCancelled` and `WithdrawalExecuted` errors.
 #[test]
-#[ignore = "#1278 finding 5: cancelled and executed withdrawals return the same error (contract change)"]
 fn errors_tell_a_cancelled_withdrawal_from_an_executed_one() {
     let vault = funded_vault(1_000, DAY);
     let client = vault.client();
@@ -255,10 +236,58 @@ fn errors_tell_a_cancelled_withdrawal_from_an_executed_one() {
         .with_mut(|ledger| ledger.timestamp = unlock_at);
     client.execute_withdrawal(&executed);
 
-    let on_cancelled = client.try_execute_withdrawal(&cancelled).unwrap_err().unwrap();
-    let on_executed = client.try_execute_withdrawal(&executed).unwrap_err().unwrap();
+    let on_cancelled = client
+        .try_execute_withdrawal(&cancelled)
+        .unwrap_err()
+        .unwrap();
+    let on_executed = client
+        .try_execute_withdrawal(&executed)
+        .unwrap_err()
+        .unwrap();
     assert_ne!(
         on_cancelled, on_executed,
         "a cancelled and an executed withdrawal are indistinguishable by error"
     );
+}
+
+/// Only the owner can queue or cancel: a stranger's auth does not satisfy
+/// the owner's `require_auth`, even when the stranger signs their own call.
+#[test]
+fn a_stranger_cannot_queue_or_cancel() {
+    let vault = funded_vault(1_000, DAY);
+    let client = vault.client();
+    let id = client.queue_withdrawal(&vault.owner, &100);
+
+    let stranger = Address::generate(&vault.env);
+    vault.env.mock_auths(&[
+        MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &vault.id,
+                fn_name: "queue_withdrawal",
+                args: (&stranger, &100i128).into_val(&vault.env),
+                sub_invokes: &[],
+            },
+        },
+        MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &vault.id,
+                fn_name: "cancel_withdrawal",
+                args: (&id,).into_val(&vault.env),
+                sub_invokes: &[],
+            },
+        },
+    ]);
+
+    assert!(
+        client.try_queue_withdrawal(&stranger, &100).is_err(),
+        "a stranger queued a withdrawal"
+    );
+    assert!(
+        client.try_cancel_withdrawal(&id).is_err(),
+        "a stranger cancelled the owner's withdrawal"
+    );
+    // The owner's withdrawal is untouched.
+    assert!(!client.get_withdrawal(&id).cancelled);
 }
