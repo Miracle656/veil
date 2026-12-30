@@ -39,6 +39,7 @@ import { getNetwork } from './network'
 import { technicalDetail } from './txFailed'
 import { probeAccount, simulateRead } from './sorobanRead'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { whenFree } from './rpcAsk'
 
 /** The registry on whichever network the browser is pointed at. */
 export function namesContractId(): string | null {
@@ -272,7 +273,7 @@ export async function checkNameAvailability(
       .setTimeout(TX_VALID_SECONDS)
       .build()
 
-    const sim = await rpc.simulateTransaction(tx)
+    const sim = await whenFree(() => rpc.simulateTransaction(tx))
     if (!SorobanRpc.Api.isSimulationError(sim)) return 'available'
 
     const verdict = interpretOpenNameFailure(

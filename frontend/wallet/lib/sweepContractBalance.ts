@@ -13,6 +13,7 @@ import type { WebAuthnSignature } from '@veil/sdk'
 import { inclusionFee } from './fees'
 import { invokeAsWallet } from './walletInvoke'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { whenFree } from './rpcAsk'
 
 /**
  * Sweeps the full XLM balance from the `C…` contract's SAC account to the `G…`
@@ -56,7 +57,7 @@ export async function sweepContractBalance(
     .setTimeout(TX_VALID_SECONDS)
     .build()
 
-  const balanceSim = await rpc.simulateTransaction(balanceTx)
+  const balanceSim = await whenFree(() => rpc.simulateTransaction(balanceTx))
   if (SorobanRpc.Api.isSimulationError(balanceSim)) {
     console.error('[sweep] balance check failed:', balanceSim.error)
     throw new Error('Your wallet’s balance could not be read just now, so nothing was sent. Try again in a moment.')

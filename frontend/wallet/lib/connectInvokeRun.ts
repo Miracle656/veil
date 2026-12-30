@@ -37,6 +37,7 @@ import { buildSignAuthEntry, getFeePayerKeypair } from './passkeySigner'
 import { ensureWalletDeployed, getUsableDeployment } from './walletDeployment'
 import { invokeAsWallet } from './walletInvoke'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { whenFree } from './rpcAsk'
 
 export type InvokeRequest = Extract<ConnectRequest, { type: 'invoke' }>
 
@@ -124,7 +125,7 @@ export async function previewInvoke(request: InvokeRequest, wallet: string, app:
     .setTimeout(TX_VALID_SECONDS)
     .build()
 
-  const sim = await rpc.simulateTransaction(tx)
+  const sim = await whenFree(() => rpc.simulateTransaction(tx))
   if (SorobanRpc.Api.isSimulationError(sim)) {
     // The contract refused, or the function or its arguments are wrong. Why is
     // for the app's own developer, in the console.

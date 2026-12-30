@@ -32,6 +32,7 @@ import { pairOf, type PerpsMarketInfo } from './perpsMarkets'
 import type { GuardAsset } from './priceGuard'
 import { TransactionFailedError } from './txFailed'
 import { TX_VALID_SECONDS } from './txValidity'
+import { whenFree } from './rpcAsk'
 
 /** USDC has 7 decimals: 1 USDC is 10,000,000 units. */
 export const USDC_DECIMALS = 7
@@ -379,7 +380,7 @@ async function simulate(net: Net, market: string, fn: string, ...args: xdr.ScVal
     .addOperation(new Contract(market).call(fn, ...args))
     .setTimeout(30)
     .build()
-  const sim = await server.simulateTransaction(tx)
+  const sim = await whenFree(() => server.simulateTransaction(tx))
   if (SorobanRpc.Api.isSimulationError(sim)) throw new PerpsCallError(sim.error)
   if (!SorobanRpc.Api.isSimulationSuccess(sim) || !sim.result) throw new PerpsCallError('The perps market did not answer.')
   return sim.result.retval

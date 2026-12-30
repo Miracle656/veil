@@ -82,6 +82,7 @@ import {
   markFirstSpendCompleted,
 } from '@/lib/platformLimitation'
 import { formatTokenAmount, formatTxAmount } from '@/lib/formatTxAmount'
+import { whenFree } from '@/lib/rpcAsk'
 
 const network = getNetwork()
 /** What paying a deposit address takes on this network. */
@@ -978,7 +979,7 @@ function SendPage() {
         await applyTxDeadline(builder, horizonServer)
         const tx = builder.build()
 
-        const sim = await rpcServer.simulateTransaction(tx)
+        const sim = await whenFree(() => rpcServer.simulateTransaction(tx))
         if (SorobanRpc.Api.isSimulationError(sim)) {
           throw notSent(sim.error)
         }

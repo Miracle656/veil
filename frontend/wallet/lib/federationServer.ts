@@ -53,6 +53,7 @@ import {
   scValToNative,
   TransactionBuilder,
 } from '@stellar/stellar-sdk'
+import { whenFree } from './rpcAsk'
 
 /**
  * Network config is read here rather than from `./network`.
@@ -232,7 +233,7 @@ export async function resolveOnChain(name: string): Promise<string | null> {
         .setTimeout(30)
         .build()
 
-      const sim = await server.simulateTransaction(tx)
+      const sim = await whenFree(() => server.simulateTransaction(tx))
       if (!SorobanRpc.Api.isSimulationSuccess(sim) || !sim.result) {
         // The chain answered and the answer was "no". That is a real result,
         // not a transport problem, so no other provider would say otherwise.

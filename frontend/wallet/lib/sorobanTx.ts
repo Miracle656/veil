@@ -7,6 +7,7 @@ import {
   LOOK_LIMIT_MS, SEND_LIMIT_MS, SEQUENCE_USED_POLLS, UnconfirmedTransactionError, sequenceUsed, withTimeLimit,
 } from './txUnconfirmed'
 import { describeFailure } from './walletInvoke'
+import { whenFree } from './rpcAsk'
 
 export { UnconfirmedTransactionError } from './txUnconfirmed'
 
@@ -50,7 +51,7 @@ export async function signAndSubmitSorobanXdr(params: {
   const built = TransactionBuilder.fromXDR(params.xdr, params.networkPassphrase)
 
   // Ensure Soroban footprint/resources are assembled before submit.
-  const sim = await rpc.simulateTransaction(built)
+  const sim = await whenFree(() => rpc.simulateTransaction(built))
   if (SorobanRpc.Api.isSimulationError(sim)) {
     throw notSent(sim.error)
   }

@@ -23,6 +23,7 @@ import {
 } from '@stellar/stellar-sdk';
 
 import { assembleCall, signCall } from '@veil/testnet-fees';
+import { whenFree } from '../rpcAsk';
 
 /** A question a node does not answer in this time has failed: a dropped connection can leave one open for minutes. */
 const ANSWER_LIMIT_MS = 20_000;
@@ -126,7 +127,7 @@ export async function prepareCall(
       .build();
 
   let tx = build();
-  let sim = await server.simulateTransaction(tx);
+  let sim = await whenFree(() => server.simulateTransaction(tx));
   if (rpc.Api.isSimulationError(sim)) throw refusal('The network refused this call', sim);
 
   let auth = sim.result?.auth ?? [];
@@ -135,7 +136,7 @@ export async function prepareCall(
     const signed: xdr.SorobanAuthorizationEntry[] = [];
     for (const entry of auth) signed.push(isWalletEntry(entry) ? await signAuth(entry, expiration) : entry);
     tx = build(signed);
-    sim = await server.simulateTransaction(tx);
+    sim = await whenFree(() => server.simulateTransaction(tx));
     if (rpc.Api.isSimulationError(sim)) throw refusal("The wallet's signatures were refused", sim);
     auth = signed;
   }

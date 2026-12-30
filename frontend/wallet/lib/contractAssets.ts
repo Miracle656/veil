@@ -32,6 +32,7 @@ import { getNativeAssetContractId, getNetwork, getUsdcIssuer } from './network'
 import { rpcOptions } from './rpcOptions'
 import type { WalletAsset } from './walletTypes'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { whenFree } from './rpcAsk'
 
 /** Assets worth checking even when the fee-payer holds none of them. */
 function baselineAssets(): { code: string; issuer: string }[] {
@@ -56,7 +57,7 @@ async function sacBalance(
     .setTimeout(TX_VALID_SECONDS)
     .build()
 
-  const sim = await rpc.simulateTransaction(tx)
+  const sim = await whenFree(() => rpc.simulateTransaction(tx))
   if (SorobanRpc.Api.isSimulationError(sim)) return null
   const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result
   if (!result?.retval) return null

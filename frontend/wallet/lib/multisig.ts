@@ -24,6 +24,7 @@ import { getMultisigWasmHash } from './multisigConfig';
 import { xlmToStroops } from './vault';
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { whenFree } from './rpcAsk';
 
 const network = getNetwork();
 const RPC_URL = network.rpcUrl;
@@ -153,7 +154,7 @@ async function readContract(server: SorobanRpc.Server, contract: Contract, metho
     .addOperation(contract.call(method, ...args))
     .setTimeout(TX_VALID_SECONDS)
     .build();
-  const sim = await server.simulateTransaction(tx);
+  const sim = await whenFree(() => server.simulateTransaction(tx));
   if (SorobanRpc.Api.isSimulationError(sim)) throw new Error(`Could not read ${method} from the multisig.`);
   return scValToNative((sim as any).result.retval);
 }
@@ -369,7 +370,7 @@ export async function fetchMultisigDetails(contractId: string): Promise<Multisig
     .addOperation(contract.call('get_owners'))
     .setTimeout(TX_VALID_SECONDS)
     .build();
-  const ownersSim = await server.simulateTransaction(ownersTx);
+  const ownersSim = await whenFree(() => server.simulateTransaction(ownersTx));
   if (SorobanRpc.Api.isSimulationError(ownersSim)) throw new Error("Could not simulate get_owners");
   const owners = scValToNative((ownersSim as any).result.retval) as string[];
 
@@ -378,7 +379,7 @@ export async function fetchMultisigDetails(contractId: string): Promise<Multisig
     .addOperation(contract.call('get_threshold'))
     .setTimeout(TX_VALID_SECONDS)
     .build();
-  const thresholdSim = await server.simulateTransaction(thresholdTx);
+  const thresholdSim = await whenFree(() => server.simulateTransaction(thresholdTx));
   if (SorobanRpc.Api.isSimulationError(thresholdSim)) throw new Error("Could not simulate get_threshold");
   const threshold = Number(scValToNative((thresholdSim as any).result.retval));
 
@@ -389,7 +390,7 @@ export async function fetchMultisigDetails(contractId: string): Promise<Multisig
     .addOperation(sac.call('balance', nativeToScVal(contractId, { type: 'address' })))
     .setTimeout(TX_VALID_SECONDS)
     .build();
-  const balanceSim = await server.simulateTransaction(balanceTx);
+  const balanceSim = await whenFree(() => server.simulateTransaction(balanceTx));
   let balanceXlm = "0.0000000";
   if (!SorobanRpc.Api.isSimulationError(balanceSim)) {
     const balanceStroops = scValToNative((balanceSim as any).result.retval) as bigint;
@@ -514,7 +515,7 @@ export async function getProposalsOnChain(contractId: string): Promise<ProposalD
     .setTimeout(TX_VALID_SECONDS)
     .build();
 
-  const sim = await server.simulateTransaction(countTx);
+  const sim = await whenFree(() => server.simulateTransaction(countTx));
   if (SorobanRpc.Api.isSimulationError(sim)) return [];
   const proposalCount = Number(scValToNative((sim as any).result.retval));
 
@@ -525,7 +526,7 @@ export async function getProposalsOnChain(contractId: string): Promise<ProposalD
       .setTimeout(TX_VALID_SECONDS)
       .build();
 
-    const propSim = await server.simulateTransaction(propTx);
+    const propSim = await whenFree(() => server.simulateTransaction(propTx));
     if (!SorobanRpc.Api.isSimulationError(propSim)) {
       const retval = (propSim as any).result.retval;
       if (retval) {

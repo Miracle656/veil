@@ -50,7 +50,7 @@ async function getWalletNonce(
       .addOperation(new Contract(contractAddress).call('get_nonce'))
       .setTimeout(TX_VALID_SECONDS)
       .build()
-    const sim = await rpc.simulateTransaction(probeTx)
+    const sim = await whenFree(() => rpc.simulateTransaction(probeTx))
     if (SorobanRpc.Api.isSimulationError(sim)) return null
     const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result
     if (!result?.retval) return null
@@ -73,6 +73,7 @@ import { getNetwork } from './network'
 import { buildSignAuthEntry } from './passkeySigner'
 import { WalletNotActivatedError, getUsableDeployment } from './walletDeployment'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { whenFree } from './rpcAsk'
 
 const SESSION_STORAGE_KEY = 'veil_walletconnect_sessions'
 const METHODS = [
@@ -398,7 +399,7 @@ export async function readRequest(event: any): Promise<RequestReading> {
 async function neededAuth(rpc: SorobanRpc.Server, tx: Transaction): Promise<xdr.SorobanAuthorizationEntry[]> {
   // Small CPU leeway for host-function ECDSA verification not modeled by
   // recording-mode simulation.
-  const sim = await rpc.simulateTransaction(tx, { cpuInstructions: 5_000_000 } as any)
+  const sim = await whenFree(() => rpc.simulateTransaction(tx, { cpuInstructions: 5_000_000 } as any))
   if (SorobanRpc.Api.isSimulationError(sim)) throw notSent(sim.error)
   return (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result?.auth ?? []
 }
@@ -502,7 +503,7 @@ async function signXdrPayload(
     .setTimeout(TX_VALID_SECONDS)
     .build()
 
-  const sim2 = await rpc.simulateTransaction(signedTx)
+  const sim2 = await whenFree(() => rpc.simulateTransaction(signedTx))
   if (SorobanRpc.Api.isSimulationError(sim2)) {
     // Name the wallet-contract failure when we can. The raw HostError is two
     // thousand characters of diagnostic log with `Error(Contract, #N)` buried in

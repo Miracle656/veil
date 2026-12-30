@@ -101,6 +101,7 @@ jest.mock('@stellar/stellar-sdk', () => {
 })
 
 // ── Import the module under test *after* mocks are in place ──────────────────
+import { BUSY_MESSAGE } from '../rpcAsk'
 import { signAndSubmitSorobanXdr } from '../sorobanTx'
 import { FAILED_MESSAGE, NOT_SENT_MESSAGE } from '../txFailed'
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
@@ -111,6 +112,8 @@ import { rpc as SorobanRpc } from '@stellar/stellar-sdk'
 const PASSPHRASE = 'Public Global Stellar Network ; September 2015'
 const TEST_XDR = 'AAAA_FAKE_XDR'
 const TEST_HASH = 'abc123def456'
+/** What stellar-rpc answers when too many simulations are waiting. */
+const NODE_FULL = { code: -32004, message: 'preflight queue full; retry later' }
 
 function baseParams(overrides: Record<string, unknown> = {}) {
   const kp = Keypair.random()
@@ -146,6 +149,28 @@ describe('signAndSubmitSorobanXdr', () => {
     mockSimulate.mockResolvedValue({ error: 'host invocation failed' })
 
     await expect(signAndSubmitSorobanXdr(baseParams())).rejects.toMatchObject({ message: NOT_SENT_MESSAGE, detail: 'Simulation failed: host invocation failed' })
+    expect(mockSendTransaction).not.toHaveBeenCalled()
+  })
+
+  it('asks a node that is too full again, and then sends it once', async () => {
+    happyPath()
+    mockSimulate.mockRejectedValueOnce(NODE_FULL)
+    jest.useFakeTimers()
+    const sent = signAndSubmitSorobanXdr(baseParams())
+    await jest.runAllTimersAsync()
+    jest.useRealTimers()
+    await expect(sent).resolves.toBe(TEST_HASH)
+    expect(mockSimulate).toHaveBeenCalledTimes(2)
+    expect(mockSendTransaction).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends nothing while the node stays too full', async () => {
+    mockSimulate.mockRejectedValue(NODE_FULL)
+    jest.useFakeTimers()
+    const refused = expect(signAndSubmitSorobanXdr(baseParams())).rejects.toThrow(BUSY_MESSAGE)
+    await jest.runAllTimersAsync()
+    jest.useRealTimers()
+    await refused
     expect(mockSendTransaction).not.toHaveBeenCalled()
   })
 
