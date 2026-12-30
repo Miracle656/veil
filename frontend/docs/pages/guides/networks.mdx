@@ -19,7 +19,7 @@ Stellar offers three networks for development and production. This guide helps y
 | **Real XLM** | No (free) | No (free) | Yes (real money) |
 | **Use Case** | Experimental features | App development & QA | Production dApps |
 | **Friendbot** | Yes | Yes | No (must buy XLM) |
-| **RPC Endpoint** | soroban-futurenet.stellar.org | soroban-testnet.stellar.org | No public host — paid provider (see [Mainnet RPC](#mainnet-rpc-is-paid-and-why-the-wallet-proxies-it)) |
+| **RPC Endpoint** | soroban-futurenet.stellar.org | soroban-testnet.stellar.org | None run by Stellar — use a provider (see [Mainnet RPC](#mainnet-rpc-is-paid-and-why-the-wallet-proxies-it)) |
 | **Horizon API** | horizon-futurenet.stellar.org | horizon-testnet.stellar.org | horizon.stellar.org |
 | **Network ID** | `StellarFuturenetNetwork` | `Test SDF Network` | `Public Global Stellar` |
 | **Fee Rate** | ~100 stroops/tx | ~100 stroops/tx | ~100 stroops/tx |
@@ -150,7 +150,7 @@ Most Veil development happens on Testnet. It has stable features and monthly res
 ```bash
 # Environment variables for Mainnet
 export STELLAR_NETWORK="mainnet"
-# There is NO public mainnet Soroban RPC. Point this at your own paid/keyed
+# Stellar runs no public Soroban RPC for mainnet. Point this at your own paid/keyed
 # provider endpoint (see "Mainnet RPC is paid" below). Horizon, by contrast,
 # does have a free public host.
 export SOROBAN_RPC_HOST="$MAINNET_RPC_URL"
@@ -163,15 +163,16 @@ export NETWORK_PASSPHRASE="Public Global Stellar Network ; September 2015"
 
 Unlike Futurenet and Testnet, **Stellar runs no free public Soroban RPC for
 mainnet.** There is no `soroban-mainnet.stellar.org` host — following any table
-that lists one lands on a dead DNS name. Mainnet Soroban RPC is a paid, keyed
-service. Practical providers:
+that lists one lands on a dead DNS name. Some providers run free public ones
+with limits, such as `https://mainnet.sorobanrpc.com`. For an app of your own,
+use a keyed service:
 
 - [QuickNode](https://www.quicknode.com/chains/xlm)
 - [Blockdaemon](https://www.blockdaemon.com/protocols/stellar)
 - [Validation Cloud](https://www.validationcloud.io/)
 - Self-hosted [Stellar RPC](https://developers.stellar.org/docs/data/rpc/admin-guide)
 
-Because that endpoint carries an account key, the Veil wallet never ships it to
+Because such an endpoint carries an account key, the Veil wallet never ships it to
 the browser. It lives in a **server-only** variable and is reached through a
 same-origin proxy, `app/api/rpc/mainnet/route.ts`:
 
@@ -185,11 +186,10 @@ same-origin proxy, `app/api/rpc/mainnet/route.ts`:
   `getEvents`, `getTransaction`, `getTransactions`, `simulateTransaction`,
   `sendTransaction`) and rejects anything else with `403`, so a public endpoint
   can't be used to drain the quota. The upstream URL is never echoed in an error.
-- **The UI checks before offering mainnet.** `GET /api/rpc/mainnet` returns
-  `{"configured": <bool>}` — `true` when a URL is set, `false` otherwise. The
-  network switcher uses this to decide whether to offer the mainnet toggle at
-  all; when unset, `POST` replies `503` and the wallet stays on testnet rather
-  than failing halfway through a transaction.
+- **It works without a provider of your own.** The proxy tries the URLs you set
+  first, then four free public RPCs (`lib/rpcFailover.ts`).
+  `GET /api/rpc/mainnet` says how many it has:
+  `{"configured": true, "upstreams": 5}`.
 
 For **local development** against your own unkeyed or self-hosted RPC, an
 explicit `NEXT_PUBLIC_MAINNET_RPC_URL` overrides the proxy so the browser talks
@@ -214,7 +214,7 @@ Mainnet has no Friendbot. You must buy XLM from an exchange:
 
 ```bash
 # Deploy Veil contract to Mainnet (REAL XLM WILL BE CHARGED)
-# $MAINNET_RPC_URL is your own paid provider endpoint — there is no public one.
+# $MAINNET_RPC_URL is your own provider's endpoint — Stellar runs no public one.
 soroban contract deploy \
   --wasm target/wasm32-unknown-unknown/release/veil_wallet.wasm \
   --rpc-url "$MAINNET_RPC_URL" \
@@ -353,7 +353,7 @@ npm run test:integration
 # - Mainnet simulation ✓
 
 export STELLAR_NETWORK="mainnet"
-export SOROBAN_RPC_HOST="$MAINNET_RPC_URL"   # your paid provider — no public host
+export SOROBAN_RPC_HOST="$MAINNET_RPC_URL"   # a provider's endpoint: Stellar runs none
 
 # Deploy with caution
 soroban contract deploy --network-passphrase "Public Global Stellar Network ; September 2015"
@@ -396,7 +396,7 @@ case "$1" in
     ;;
   mainnet)
     export STELLAR_NETWORK="mainnet"
-    # No public mainnet RPC — set MAINNET_RPC_URL to your paid provider endpoint.
+    # Stellar runs none for mainnet — set MAINNET_RPC_URL to a provider's endpoint.
     export SOROBAN_RPC_HOST="$MAINNET_RPC_URL"
     export NETWORK_PASSPHRASE="Public Global Stellar Network ; September 2015"
     ;;
@@ -418,7 +418,7 @@ source ~/.stellar-network testnet
 
 source ~/.stellar-network mainnet
 # ✓ Network set to: mainnet
-# ✓ RPC: $MAINNET_RPC_URL   (your paid provider — no public host)
+# ✓ RPC: $MAINNET_RPC_URL   (a provider's endpoint)
 ```
 
 ## Network Status & Monitoring

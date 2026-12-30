@@ -104,7 +104,8 @@ payment occurred.
 ## Mainnet stealth cost
 
 **No measured mainnet stealth-payment figure is present in the repo.** The
-existing mainnet transaction hashes in `docs/SCF_STRATEGY.md` prove ordinary
+existing mainnet transaction hashes in the
+[README](../../README.md#live-on-stellar-mainnet) prove ordinary
 wallet and passkey operations, not stealth payments, and must not be reused as
 stealth cost evidence.
 

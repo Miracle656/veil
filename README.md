@@ -12,12 +12,12 @@ wallets, so their owners need no XLM. With real money a wallet needs a little
 XLM, except to receive USDC from Base: Veil pays for that.
 
 It is for people who want to hold and send digital dollars without learning
-crypto first. Since October, 29 accounts, ours included, have used it
-[with real money](#real-use) on mainnet. New in the hackathon below, and on testnet, it is
-also for the AI agents they let spend for them: the wallet itself holds an agent to a daily
-limit and a list of shops. Veil runs on the web at [app.useveilapp.xyz](https://app.useveilapp.xyz)
-and as an Android app. Its first contracts are live on Stellar mainnet, and so is the
-[price guard](#price-guard) built for this hackathon.
+crypto first. New in the hackathon below, and on testnet, it is also for the AI
+agents they let spend for them: the wallet itself holds an agent to a daily limit
+and a list of shops. Veil runs on the web at [app.useveilapp.xyz](https://app.useveilapp.xyz)
+and as an Android app. Since 12 October 2026 at least 29 accounts, our own and our
+testers' among them, have [used it with real money](#real-use). Its first contracts are
+live on Stellar mainnet, and so is the [price guard](#price-guard) built for this hackathon.
 
 **For Stellar Hacks: Full Orbit.** [What we built during the hackathon](#built-for-full-orbit)
 and [how to run it](#how-to-run) come first. What Veil had before 14 December
@@ -970,17 +970,20 @@ git's history, so it needs a full clone, without `--depth`. A weekly workflow
 
 ### Real use
 
-People use the wallet with real money. Since 12 October 2026 Veil's fee goes out in the
-same transaction as the payment or swap it belongs to, so the ledger keeps the count: 220
-transactions by 29 accounts, ours included, up to 30 December 2026. Count them again,
-from the repository root, with nothing to install:
+Veil is used with real money. When Veil takes its fee, the fee is in the same transaction
+as the payment or swap, so anybody can count those on the public ledger: 220 transactions
+by 29 accounts, from 12 October 2026, the day of the first fee, to 30 December 2026. Our own
+accounts and our testers' are among the 29, and 12 of the 29 came back in another month.
+Count them yourself from the repository root, with Node.js 20.9 or later and nothing to
+install:
 
 ```bash
 node scripts/mainnet-use.mjs
 ```
 
-It is a low count, because money that comes in carries no fee. The wallet is from before the
-hackathon: this shows who Veil is for, not what was built for it.
+The real number is higher. Money received, payments from or to a wallet contract (`C…`) and
+most swaps carry no fee, so they are not counted. 197 of the 220 are from before 14 December
+2026: the count shows that Veil is in use, not what we built for the hackathon.
 
 ## Before the hackathon
 

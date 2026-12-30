@@ -1,5 +1,5 @@
 {
-  "_comment": "What is actually deployed, per network. Checked against the ledger by scripts/verify-deployed-hashes.mjs (.github/workflows/deployed-hashes.yml). Deployed contracts cannot be upgraded, so these hashes change only when a new factory is deployed; contracts/expected-hashes.json tracks the current build and may legitimately differ.",
+  "_comment": "What is actually deployed, per network. Checked against the ledger by scripts/verify-deployed-hashes.mjs (.github/workflows/deployed-hashes.yml). The v1 wallet and its factory cannot be upgraded, so their hashes change only when a new factory is deployed; contracts/expected-hashes.json tracks the current build and may legitimately differ.",
   "mainnet": {
     "network_passphrase": "Public Global Stellar Network ; September 2015",
     "rpc_url": "https://mainnet.sorobanrpc.com",

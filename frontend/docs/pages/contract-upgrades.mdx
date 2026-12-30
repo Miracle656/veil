@@ -7,10 +7,10 @@ import { Callout } from 'nextra/components'
 
 # Contract Immutability & Upgrades
 
-A foundational property of Veil's on-chain architecture is **contract immutability**: once deployed on Stellar, contracts cannot be upgraded in place.
+A foundational property of Veil's v1 wallet, the one on mainnet, is **contract immutability**: once deployed on Stellar, a wallet and its factory cannot be upgraded in place.
 
 <Callout type="warning">
-  **No existing wallet can be upgraded, by anyone.** No wallet contract, deployed or in source, has an upgrade entrypoint (`update_current_contract_wasm` or an `upgrade` function). The factory deployed on mainnet has no way to change its wallet code either. Every deployed wallet runs the exact bytecode it was deployed with, permanently. Neither its owner, the factory admin, nor Veil can change it.
+  **No wallet on mainnet can be upgraded, by anyone.** The v1 wallet has no upgrade entrypoint, deployed or in source (`update_current_contract_wasm` or an `upgrade` function). The factory deployed on mainnet has no way to change its wallet code either. Every deployed wallet runs the exact bytecode it was deployed with, permanently. Neither its owner, the factory admin, nor Veil can change it.
 </Callout>
 
 There is one nuance, and this page keeps the two sides of it apart:
@@ -24,7 +24,7 @@ This page explains how the contracts are structured, what immutability means for
 
 ## The Reality: Immutability by Design
 
-While the Soroban environment provides host primitives for in-place contract replacement (`env.deployer().update_current_contract_wasm`), Veil contracts deliberately do **not** implement or expose upgrade functions.
+While the Soroban environment provides host primitives for in-place contract replacement (`env.deployer().update_current_contract_wasm`), the v1 wallet and its factory deliberately do **not** implement or expose upgrade functions.
 
 ### Documented Assumptions vs. Actual Implementation
 
@@ -205,15 +205,14 @@ Once the new factory is initialized:
 
 ---
 
-## Future Roadmap: Contracts v2 (Planned)
+## Contracts v2, on Testnet
 
-A future evolution of Veil contracts (tracked in `docs/CONTRACTS_V2.md`) explores self-custodial upgradeability while maintaining security:
+The v2 wallet ([`contracts-v2/`](https://github.com/Miracle656/veil/tree/main/contracts-v2)) has run on testnet since 8 December 2026. It is built on OpenZeppelin's smart accounts, and only its owner can upgrade it:
 
-- **Self-Custodial Wallet Upgrades:** If an `upgrade(new_wasm_hash)` entrypoint is introduced to the wallet contract, it will **only** be authorized by that wallet's registered signers (via WebAuthn `__check_auth`). **Never by an operator key.**
+- **Self-Custodial Wallet Upgrades:** `upgrade` needs the wallet's own authorization, which is both of its keys. **Never an operator key.**
 - **Factory Hash Update:** *Written, not deployed.* The factory source on `main` now has an admin-gated `set_wasm_hash(new_hash)`, so once a factory built from it is deployed, later wallet deployments can receive updated code without changing that factory's address. It does not alter already-deployed wallets or any wallet address, and it does not exist in the mainnet factory.
-- **Account Abstraction Standard:** Evaluating standard smart account frameworks (e.g. OpenZeppelin Soroban smart accounts) to provide standardized upgrade and migration patterns.
 
-Until Contracts v2 is formally implemented, tested, and deployed, **all deployed Veil contracts remain strictly immutable**. Even after that, no wallet that already exists today can be upgraded. Its owner can only move funds to a new wallet.
+**Every v1 wallet, and its factory, stays as it is.** Its owner can only move funds to a new wallet. The Veil Names registry and the Veil-ians collection can be upgraded by their admin: see [Veil Names](/names).
 
 ---
 

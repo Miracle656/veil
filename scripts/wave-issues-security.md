@@ -1,14 +1,13 @@
 # Wave batch 13 — Security hardening (DRAFT, not published)
 
-**Source:** verification of the 2026-09-17 pre-mainnet audit, re-checked against `origin/main` @ `935dfed` on 2026-09-18. **Repo:** `Miracle656/veil`. **IDs:** V162–V175 (V131–V149 are the privacy batch; V150–V161 are held back — see below). **Points:** Easy 100 · Intermediate 150 · Advanced 200.
+**Source:** verification of the 2026-09-17 pre-mainnet audit, re-checked against `origin/main` @ `935dfed` on 2026-09-18. **Repo:** `Miracle656/veil`. **IDs:** V162–V175 (V131–V149 are the privacy batch). **Points:** Easy 100 · Intermediate 150 · Advanced 200.
 
 **Before publishing:** create the `epic:hardening` label (it does not exist yet). The publish step appends the contributor Telegram footer, as with earlier batches.
 
-## What is NOT in this file
+## What this batch is
 
-Twelve findings from the same review are **deliberately absent**. They describe defects that are exploitable against users on mainnet right now, and this repository is public — filing them here would publish a working recipe before the fix exists. They are drafted, with the same issue format and IDs V150–V161, in the untracked `security-review/` directory, and should be fixed in private branches (or via GitHub private security advisories) and only then, if at all, opened as public issues.
-
-Everything below is safe to publish: it is defence-in-depth, dependency currency, CI supply chain, and correctness work that does not hand anyone an attack.
+Defence-in-depth, dependency currency, CI supply chain, and correctness work. Security
+reports are handled privately: see [SECURITY.md](../SECURITY.md).
 
 ## Ground rules shared by every issue in this batch
 

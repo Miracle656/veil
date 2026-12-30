@@ -379,7 +379,7 @@ await wallet.removeSigner(feePayer, 1)
 ```
 
 <Callout type="warning">
-Do not remove the last signer — this will lock the contract permanently unless a guardian is configured.
+The contract refuses to remove the last signer (`CannotRemoveLastSigner`). Add a new one first, or use `rotateSigner`.
 </Callout>
 
 ---

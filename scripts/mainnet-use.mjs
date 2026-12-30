@@ -4,11 +4,11 @@
  *
  *   node scripts/mainnet-use.mjs
  *
- * Since 12 October 2026 Veil's fee goes out in the same transaction as the payment,
- * swap or new account it belongs to, and always to one account (VEIL_FEE_ACCOUNT in
- * frontend/wallet/lib/platformFee.ts). So a transaction that paid it was made with Veil.
+ * When Veil takes its fee, the fee is in the same transaction as the payment, swap or new
+ * account, and goes to one account (VEIL_FEE_ACCOUNT in frontend/wallet/lib/platformFee.ts).
+ * The first was on 12 October 2026. Money received, payments from or to a wallet contract
+ * and most swaps carry no fee, so Veil is used more than this count shows.
  *
- * The count is a low one: what carries no fee, such as money received, is not in it.
  * It prints totals, never an address. Read-only, from Horizon: no key, nothing to install.
  */
 import { pathToFileURL } from 'node:url';
@@ -42,8 +42,10 @@ export function countUse(records) {
     }
   }
   const sizes = ({ transactions, accounts }) => ({ transactions: transactions.size, accounts: accounts.size });
+  const monthsOf = (account) => Object.values(months).filter(({ accounts }) => accounts.has(account)).length;
   return {
     ...sizes(all),
+    returning: [...all.accounts].filter((account) => monthsOf(account) > 1).length,
     months: Object.fromEntries(Object.entries(months).sort().map(([month, total]) => [month, sizes(total)])),
   };
 }
@@ -53,7 +55,7 @@ async function readPayments() {
   const records = [];
   let url = `${HORIZON}/accounts/${VEIL_FEE_ACCOUNT}/payments?join=transactions&order=desc&limit=200`;
   for (;;) {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
     if (!res.ok) throw new Error(`Horizon answered ${res.status}`);
     const { _embedded, _links } = await res.json();
     records.push(..._embedded.records);
@@ -64,8 +66,15 @@ async function readPayments() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { transactions, accounts, months } = countUse(await readPayments());
-  console.log(`Stellar mainnet, ${FEE_SINCE} to ${new Date().toISOString().slice(0, 10)}`);
-  console.log(`${transactions} transactions carried Veil's fee, from ${accounts} accounts\n`);
-  console.table(months);
+  try {
+    const { transactions, accounts, returning, months } = countUse(await readPayments());
+    console.log(`Stellar mainnet, ${FEE_SINCE} to ${new Date().toISOString().slice(0, 10)}`);
+    console.log(`${transactions} transactions carried Veil's fee, from ${accounts} accounts`);
+    console.log(`${returning} of those accounts did so in more than one month\n`);
+    console.table(months);
+  } catch (error) {
+    const reason = error.cause?.code ?? error.message;
+    console.error(`Could not read the ledger from Horizon (${reason}). Try again in a minute.`);
+    process.exitCode = 1;
+  }
 }

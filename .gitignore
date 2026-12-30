@@ -60,8 +60,7 @@ frontend/wallet/__shot.mjs
 *.keystore
 *.p12
 
-# Security review working files. This repository is public; verification notes
-# and embargoed issue drafts describe unfixed defects and must not be pushed.
+# Security review working files. Reports are handled privately: see SECURITY.md.
 security-review/
 veil-assessment-*.pdf
 

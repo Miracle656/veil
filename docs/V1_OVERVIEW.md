@@ -180,7 +180,7 @@ All transactions built by the agent are returned unsigned to the frontend, where
 
 | Layer          | Technology                                                        |
 | -------------- | ----------------------------------------------------------------- |
-| Smart contract | Rust, Soroban SDK, p256 crate (ECDSA), sha2                       |
+| Smart contract | Rust, Soroban SDK (host functions `secp256r1_verify` and `sha256`) |
 | Authentication | WebAuthn / FIDO2 (ES256 / P-256)                                  |
 | Client SDK     | TypeScript, React hooks, @stellar/stellar-sdk v15, Web Crypto API |
 | Wallet app     | Next.js 14 App Router, next-pwa                                   |

@@ -282,7 +282,7 @@ const sig = await wallet.signAuthEntry(signaturePayload);
 
 ## Signature format
 
-The contract's `__check_auth` expects the signature field to be a `Vec<Val>` with four elements:
+The contract's `__check_auth` expects the signature field to be a `Vec<Val>` with five elements:
 
 | Index | Type         | Description                                                                          |
 | ----- | ------------ | ------------------------------------------------------------------------------------ |
@@ -290,3 +290,4 @@ The contract's `__check_auth` expects the signature field to be a `Vec<Val>` wit
 | 1     | `Bytes`      | WebAuthn `authenticatorData`                                                         |
 | 2     | `Bytes`      | WebAuthn `clientDataJSON` (must contain `base64url(signature_payload)` as challenge) |
 | 3     | `BytesN<64>` | Raw P-256 ECDSA signature (`r \|\| s`)                                               |
+| 4     | `u64`        | The wallet's counter, from `get_nonce()`                                             |
