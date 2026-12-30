@@ -291,8 +291,7 @@ export async function payAndFetch(
       }
       const held = await spendingUnits(currency)
       if (held === null || held < units) {
-        const where = currency === 'EURC' ? 'Get some from Circle’s faucet, below.' : 'Use "Get test USDC" below.'
-        throw new X402Refused(`Your spending account needs ${unitsToUsdc(units)} test ${currency}. ${where}`, 'no_funds')
+        throw new X402Refused(`Your spending account needs ${unitsToUsdc(units)} test ${currency}. Get some first.`, 'no_funds')
       }
     },
   })

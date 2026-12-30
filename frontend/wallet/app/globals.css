@@ -426,6 +426,37 @@ body {
 .veil-rows--text dd { font-weight: 400; text-align: left; }
 @media (min-width: 640px) { .veil-rows--text > div { display: grid; grid-template-columns: 170px minmax(0, 1fr); } }
 @media (max-width: 639px) { .veil-rows--text > div { display: grid; gap: 4px; } }
+/* Stops one under another, joined by a line: solid where it has been, and
+   moving where it is. */
+.veil-way { --stop: 56px; list-style: none; }
+.veil-way li { position: relative; display: grid; grid-template-columns: var(--stop) minmax(0, 1fr); align-items: center; gap: 18px; padding-bottom: 26px; }
+.veil-way li:last-child { padding-bottom: 0; }
+.veil-way li:not(:last-child)::after { content: ''; position: absolute; top: var(--stop); bottom: 0; left: calc(var(--stop) / 2 - 1px); width: 2px; background: var(--edge); }
+.veil-way__stop { display: grid; place-items: center; width: var(--stop); height: var(--stop); border: 1.5px solid var(--edge); border-radius: 50%; transition: border-color 300ms var(--ease), box-shadow 300ms var(--ease); }
+.veil-way strong { font-size: 1.1875rem; font-weight: 600; letter-spacing: -0.01em; }
+/* A stop that is known by what is said there: GET, 402. */
+.veil-way__stop b { font-family: var(--font-anton), Anton, Impact, sans-serif; font-size: 1.125rem; font-weight: 400; letter-spacing: 0.01em; }
+.veil-way button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; margin: -6px 0; cursor: pointer; }
+.veil-way button svg { transition: transform 200ms var(--ease); }
+.veil-way button:not([aria-disabled]):hover svg { transform: translateY(3px); }
+.veil-way button[aria-disabled] { cursor: not-allowed; }
+.veil-way li[data-state] .veil-way__stop { border-color: var(--teal); box-shadow: inset 0 0 0 1.5px var(--teal); }
+.veil-way li[data-state='done']::after { background: var(--teal); }
+.veil-way li[data-state='now']::after { background: repeating-linear-gradient(to bottom, var(--teal) 0 7px, transparent 7px 14px) 0 0 / 2px 14px; animation: veil-way-run 700ms linear infinite; }
+@keyframes veil-way-run { to { background-position-y: 14px; } }
+/* The same for the steps of something longer, each with its number. */
+.veil-way--steps { --stop: 40px; }
+.veil-way--steps li { align-items: start; gap: 14px; padding-bottom: 16px; }
+.veil-way--steps li > div { display: grid; align-content: center; justify-items: start; min-height: var(--stop); }
+.veil-way--steps strong { font-size: 1.0625rem; color: var(--muted); }
+.veil-way--steps :is(button, [data-state]) strong { color: var(--fg); }
+.veil-way--steps button { text-align: left; }
+.veil-way--steps button:hover strong { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.veil-way--steps li:has([aria-current='step']) .veil-way__stop { border-color: transparent; background: var(--fg); color: var(--page); box-shadow: none; }
+@media (prefers-reduced-motion: reduce) {
+  .veil-way li[data-state='now']::after { animation: none; }
+  .veil-way__stop, .veil-way button svg { transition: none; }
+}
 /* A table, for figures that are compared down a column. */
 .veil-table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; font-variant-numeric: tabular-nums; text-align: left; white-space: nowrap; }
 .veil-table th { padding: 12px 16px 12px 0; font-size: 0.875rem; font-weight: 400; color: var(--muted); }

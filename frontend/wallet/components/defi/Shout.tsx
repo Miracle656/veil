@@ -9,7 +9,7 @@ import Image from 'next/image'
 import { TOKEN_LOGOS } from '@/components/ui/primitives'
 import { Plant } from '@/components/yield/Plant'
 
-export type ShoutThing = 'card' | 'XLM' | 'USDC' | 'plant'
+export type ShoutThing = 'card' | 'XLM' | 'USDC' | 'EURC' | 'plant'
 
 function Thing({ is }: { is: ShoutThing }) {
   if (is === 'plant') {

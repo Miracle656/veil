@@ -140,15 +140,17 @@ export function MainnetOnly({ title, children }: { title: string; children: Reac
 }
 
 /** Where anyone can see the transaction for themselves. */
-export function TxLink({ hash, network, children = <>See it on Stellar’s ledger</> }: {
+export function TxLink({ hash, network, inline = false, children = <>See it on Stellar’s ledger</> }: {
   hash: string
   /** The network it was sent on, when the wallet may be on another now. */
   network?: VeilNetworkName
+  /** Among other words, and no larger than they are. */
+  inline?: boolean
   children?: ReactNode
 }) {
   return (
-    <a href={explorerTxUrl(hash, network)} target="_blank" rel="noopener noreferrer" className="veil-link">
-      {children} <ArrowUpRight size={18} aria-hidden="true" />
+    <a href={explorerTxUrl(hash, network)} target="_blank" rel="noopener noreferrer" className={inline ? 'veil-inline' : 'veil-link'}>
+      {children}{!inline && <> <ArrowUpRight size={18} aria-hidden="true" /></>}
     </a>
   )
 }

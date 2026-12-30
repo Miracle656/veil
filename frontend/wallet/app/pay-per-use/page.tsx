@@ -7,19 +7,25 @@
  * asks an address what it costs, shows the price, and pays it only if it is
  * inside the limit chosen here: lib/payPerUse.ts and lib/x402.ts. On testnet
  * a person can pay in USDC or in EURC.
+ *
+ * The form's place holds one step after another: what to ask, what it costs,
+ * the payment, and what came back. Beside it stand the four steps of a paid
+ * request, each with what was really said, and what was paid before.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 
-import { Card, PageHeader, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
-import { TxLink } from '@/components/ui/Job'
-import { useInactivityLock } from '@/hooks/useInactivityLock'
-import { explorerTxUrl } from '@/lib/about'
-import { unitsToUsdc } from '@/lib/assistantAllowance'
-import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { EmptyTestWallet } from '@/components/defi/EmptyTestWallet'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
+import { Shout } from '@/components/defi/Shout'
 import { TryTestnet } from '@/components/defi/TryTestnet'
+import { Answer, LedgerLink } from '@/components/payPerUse/Answer'
+import { RequestWay, type Asked } from '@/components/payPerUse/RequestWay'
+import { Job, Stage, TxLink } from '@/components/ui/Job'
+import { Pending } from '@/components/ui/primitives'
+import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { useTestMoney } from '@/hooks/useTestMoney'
+import { unitsToUsdc } from '@/lib/assistantAllowance'
 import { peekFeePayerAddress } from '@/lib/feePayer'
 import { getNetwork } from '@/lib/network'
 import { requirePasskey } from '@/lib/passkeyAuth'
@@ -31,6 +37,7 @@ import {
   currenciesFor,
   entryFor,
   getTestUsdc,
+  limitUnits,
   loadCurrency,
   loadLimit,
   loadPaid,
@@ -41,18 +48,16 @@ import {
   saveLimit,
   spendingAccountAddress,
   spendingUnits,
+  whereOf,
   type PaidEntry,
   type PayCurrency,
   type PriceCheck,
 } from '@/lib/payPerUse'
 import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
-import { describeAnswer } from '@/lib/payPerUseAnswer'
+import { X402Refused } from '@/lib/x402'
 
-// A quiet second button, for a step that is not the payment itself.
-const quietButton =
-  'px-4 py-2.5 rounded-pill text-[13px] border border-line text-fg hover:border-gold transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
-const hint = 'text-[12px] leading-relaxed text-muted'
+const DEMO_PATH = '/api/x402/demo'
 
 // A blocked or failed request reaches the page as a bare TypeError. The wallet
 // only lets its pages talk to a fixed list of hosts, so for an outside address
@@ -64,21 +69,31 @@ const message = (e: unknown) =>
       ? e.message
       : String(e)
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const sum = (units: string | bigint) => unitsToUsdc(BigInt(units))
 
-/** What the server says it was paid in. It names the transaction itself, so it becomes a link only when it can be one. */
-function Paid({ by }: { by: string }) {
-  if (!/^[0-9a-f]{64}$/i.test(by)) return by
-  return (
-    <a href={explorerTxUrl(by)} target="_blank" rel="noopener noreferrer" className="veil-inline">
-      See it on Stellar’s ledger
-    </a>
-  )
-}
-
+/** What the spending account holds of the currency: units, null when it cannot hold it yet. */
+type Held = bigint | null | 'reading' | 'unread'
+/** What came of the button pressed last, beside the button. */
 type Notice = { text: string; ok: boolean; hash?: string } | null
+/** What came of a payment. Only `free` is certain to have cost nothing. */
+type Outcome =
+  | { is: 'paid' | 'unsure'; entry: PaidEntry; status?: number; answer: string | null }
+  | { is: 'free'; status?: number; answer: string | null }
+  | { is: 'unknown'; text: string; hash: string }
+
+const Title = ({ coin = 'USDC', children }: { coin?: PayCurrency; children?: ReactNode }) => (
+  <>
+    <Shout lines={['Pay per', 'use *']} thing={coin} />
+    <p className="veil-lead">
+      Some web addresses charge a little each time, instead of a subscription. Veil shows you the price first, and
+      never pays more than your limit.
+    </p>
+    {children}
+  </>
+)
 
 /** What it draws depends on the network, which the server cannot know. */
-export default onceOnNetwork(PayPerUsePage, <PageHeader title="Pay per use" />)
+export default onceOnNetwork(PayPerUsePage, <Job title={<Title />} step="wait">{null}</Job>)
 
 function PayPerUsePage() {
   const router = useRouter()
@@ -95,19 +110,20 @@ function PayPerUsePage() {
   const [url, setUrl] = useState('')
   const [price, setPrice] = useState<PriceCheck | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [approved, setApproved] = useState(false)
   const [notice, setNotice] = useState<Notice>(null)
-  const [answer, setAnswer] = useState<string | null>(null)
+  const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [paid, setPaid] = useState<PaidEntry[]>([])
-  const [held, setHeld] = useState<bigint | null | undefined>(undefined)
+  const [held, setHeld] = useState<Held>('reading')
   const [copied, setCopied] = useState(false)
 
+  // Two currencies can be read at once, and the one chosen last is shown.
+  const lastRead = useRef(0)
   const refreshHeld = useCallback(async (of: PayCurrency) => {
-    try {
-      setHeld(await spendingUnits(of))
-    } catch {
-      // Unknown, not zero.
-      setHeld(undefined)
-    }
+    const read = ++lastRead.current
+    // Unknown, not zero.
+    const units = await spendingUnits(of).catch(() => 'unread' as const)
+    if (read === lastRead.current) setHeld(units)
   }, [])
 
   useEffect(() => {
@@ -118,7 +134,7 @@ function PayPerUsePage() {
     setWallet(address)
     setLimit(loadLimit(walletLocal))
     setPaid(loadPaid(walletLocal, address))
-    if (isTestnet) setUrl(`${window.location.origin}/api/x402/demo`)
+    if (isTestnet) setUrl(`${window.location.origin}${DEMO_PATH}`)
     const chosen = loadCurrency(walletLocal, network.name)
     setCurrency(chosen)
     void refreshHeld(chosen)
@@ -126,11 +142,22 @@ function PayPerUsePage() {
 
   const testMoney = useTestMoney(isTestnet && wallet ? peekFeePayerAddress() : null, () => void refreshHeld(currency))
 
+  if (!available) {
+    return (
+      <Job title={<Title />} step="closed" side={<RequestWay asked={{}} />}>
+        <Stage is="check" title="Try it first" go={<TryTestnet />}>
+          <p className="veil-text">It runs on testnet only for now, where Veil has an address of its own to pay.</p>
+        </Stage>
+      </Job>
+    )
+  }
+
   const chooseCurrency = (c: PayCurrency) => {
     setCurrency(c)
     saveCurrency(walletLocal, c)
     setPrice(null)
-    setHeld(undefined)
+    setNotice(null)
+    setHeld('reading')
     setCopied(false)
     void refreshHeld(c)
   }
@@ -142,9 +169,14 @@ function PayPerUsePage() {
       await work()
     } catch (e) {
       // The draw from the allowance may have gone through, so the same payment is not offered again.
-      const unknown = e instanceof UnconfirmedTransactionError && !e.tooLate
-      if (unknown) setPrice(null)
-      setNotice({ text: message(e), ok: false, hash: unknown ? e.hash : undefined })
+      if (e instanceof UnconfirmedTransactionError && !e.tooLate) {
+        setPrice(null)
+        setOutcome({ is: 'unknown', text: message(e), hash: e.hash })
+      } else {
+        setNotice({ text: message(e), ok: false })
+        // It said what is missing, so the button that gets it has to be there.
+        if (e instanceof X402Refused && e.code === 'no_funds') void refreshHeld(currency)
+      }
     } finally {
       setBusy(null)
     }
@@ -152,7 +184,6 @@ function PayPerUsePage() {
 
   const onCheck = () =>
     run('check', async () => {
-      setAnswer(null)
       setPrice(null)
       setPrice(await checkPrice(url.trim(), limit, currency))
     })
@@ -160,29 +191,19 @@ function PayPerUsePage() {
   const onPay = () =>
     run('pay', async () => {
       if (!wallet) return
-      setAnswer(null)
+      setApproved(false)
       await requirePasskey()
+      setApproved(true)
       const result = await payAndFetch(wallet, url.trim(), limit, currency)
       const entry = entryFor(url.trim(), result, Date.now())
       if (entry) setPaid(recordPaid(walletLocal, wallet, entry))
       // Paid or not is known from here on, whatever happens to the answer.
-      setPrice(null)
       void refreshHeld(currency)
+      const status = result.response?.status
       const text = result.response ? await result.response.text().catch(() => null) : null
-      if (text !== null) setAnswer(text.slice(0, 4000))
-      if (!result.paid) {
-        setNotice({ text: 'It did not ask for payment this time, so nothing was paid.', ok: true })
-      } else if (entry?.confirmed) {
-        setNotice({
-          text: `Paid ${unitsToUsdc(BigInt(entry.amountUnits))} ${entry.currency ?? 'USDC'}.${text === null ? ' Its answer could not be read.' : ''}`,
-          ok: true,
-        })
-      } else {
-        setNotice({
-          text: 'The payment was sent, but the server did not confirm it. Check the list below and your activity before paying again.',
-          ok: false,
-        })
-      }
+      const answer = text === null ? null : text.slice(0, 4000)
+      setPrice(null)
+      setOutcome(entry ? { is: entry.confirmed ? 'paid' : 'unsure', entry, status, answer } : { is: 'free', status, answer })
     })
 
   const onTestUsdc = () =>
@@ -212,256 +233,253 @@ function PayPerUsePage() {
     }
   }
 
-  const shown = answer === null ? null : describeAnswer(answer)
+  const priced = price?.kind === 'priced' ? price : null
+  const costs = priced && `${sum(priced.offer.amount)} ${currency}`
+  const step = outcome ? outcome.is : busy === 'pay' ? 'pay' : priced ? 'check' : 'form'
+  const again = () => { setOutcome(null); setNotice(null) }
 
-  if (!available) {
-    return (
-      <>
-        <PageHeader
-          title="Pay per use"
-          lead="Some web addresses ask for a small payment each time you use them. Veil shows you the price first, and pays it only inside a limit you choose. It runs on testnet only for now."
+  // What there is to spend, against what one request may cost: the price once it is known, and the limit until then.
+  const known = typeof held === 'bigint' || held === null
+  const short = isTestnet && known && (held ?? 0n) < (priced ? BigInt(priced.offer.amount) : limitUnits(limit) ?? 0n)
+
+  const asked: Asked = outcome
+    ? outcome.is === 'unknown'
+      ? { where: whereOf(url) }
+      : {
+          where: whereOf(url),
+          status: outcome.status,
+          ...(outcome.is !== 'free' && {
+            price: `${sum(outcome.entry.amountUnits)} ${outcome.entry.currency}`,
+            paid: <>{sum(outcome.entry.amountUnits)} {outcome.entry.currency}{outcome.entry.transaction && <>. <LedgerLink hash={outcome.entry.transaction} /></>}</>,
+          }),
+        }
+    : { where: busy === 'check' || price ? whereOf(url) : undefined, price: costs ?? undefined, status: price?.kind === 'free' ? price.status : undefined }
+
+  const said = notice && (
+    <p role={notice.ok ? 'status' : 'alert'} className={notice.ok ? 'veil-hint' : 'veil-error'}>
+      {notice.text}
+      {notice.hash && <> <LedgerLink hash={notice.hash} /></>}
+    </p>
+  )
+
+  // How to get what is missing. Testnet only.
+  const funds = short && currency === 'EURC' && (
+    <div className="veil-form__part">
+      {held === null ? (
+        <p>First let your spending account hold EURC. This adds it to the account; it costs a little test XLM.</p>
+      ) : (
+        <>
+          <p>
+            Test EURC comes from Circle’s faucet. Choose Stellar Testnet and EURC there, and paste your spending
+            account’s address:
+          </p>
+          <p className="veil-mono break-all">{spendingAccountAddress()}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="veil-chip" onClick={onCopyAddress}>{copied ? 'Copied' : 'Copy the address'}</button>
+            <a className="veil-chip" href={CIRCLE_FAUCET_URL} target="_blank" rel="noopener noreferrer">Open Circle’s faucet</a>
+          </div>
+        </>
+      )}
+    </div>
+  )
+  const getFunds = !short ? null : currency === 'USDC' ? (
+    <button type="button" className="btn-gold" disabled={busy !== null || testMoney.empty} onClick={onTestUsdc}>
+      {busy === 'faucet' ? 'Getting test USDC…' : 'Get 0.05 test USDC'}
+    </button>
+  ) : held === null ? (
+    <button type="button" className="btn-gold" disabled={busy !== null} onClick={onAllowEurc}>
+      {busy === 'trustline' ? 'Adding EURC…' : 'Let my spending account hold EURC'}
+    </button>
+  ) : (
+    <button type="button" className="btn-gold" disabled={busy !== null} onClick={() => void refreshHeld('EURC')}>
+      Look for it again
+    </button>
+  )
+
+  const form = (
+    <div className="veil-form on-sand">
+      <div>
+        <label htmlFor="x402-url" className="veil-label">Web address</label>
+        <input
+          id="x402-url"
+          type="url"
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          placeholder="https://…"
+          value={url}
+          readOnly={busy !== null}
+          onChange={(e) => { setUrl(e.target.value); setPrice(null) }}
+          className="input-field"
         />
-        <TryTestnet />
-      </>
+        {isTestnet && url.endsWith(DEMO_PATH) && (
+          <p className="veil-hint">Veil’s own demo. It sells one answer for a tenth of a US cent.</p>
+        )}
+      </div>
+      <div>
+        <p className="veil-form__line">
+          <span>Pay in</span>
+          <span className="font-normal text-muted">
+            {held === 'reading' ? <Pending /> : held === 'unread' ? 'Balance not read' : held === null ? `No ${currency} yet` : `${sum(held)} ${currency} to spend`}
+          </span>
+        </p>
+        <div role="radiogroup" aria-label="Pay in" className="veil-seg veil-seg--wide">
+          {currencies.map((c) => (
+            <button key={c} type="button" role="radio" aria-checked={currency === c} disabled={busy !== null} onClick={() => chooseCurrency(c)}>
+              {c === 'USDC' ? 'USDC (dollars)' : 'EURC (euros)'}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div>
+        <p className="veil-form__line">
+          <span>The most one request may cost</span>
+          <span className="font-normal text-muted">{currency}</span>
+        </p>
+        <div role="radiogroup" aria-label="The most one request may cost" className="veil-seg veil-seg--wide">
+          {LIMIT_CHOICES_USDC.map((c) => (
+            <button
+              key={c}
+              type="button"
+              role="radio"
+              aria-checked={limit === c}
+              disabled={busy !== null}
+              onClick={() => { setLimit(c); saveLimit(walletLocal, c); setPrice(null) }}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+      </div>
+      {funds}
+      {price?.kind === 'free' && (
+        <p role="status" className="veil-text">
+          This address did not ask for payment (it answered {price.status}). There is nothing to pay.
+        </p>
+      )}
+      {price?.kind === 'refused' && <p role="alert" className="veil-error">Veil will not pay this. {price.message}</p>}
+      {said}
+      <div className="veil-form__go">
+        {getFunds}
+        <button type="button" className={getFunds ? 'btn-ghost' : 'btn-gold'} disabled={busy !== null || !url.trim()} onClick={onCheck}>
+          {busy === 'check' ? 'Asking…' : 'Check the price'}
+        </button>
+      </div>
+    </div>
+  )
+
+  const check = priced && (
+    <Stage
+      is="check"
+      title="It costs"
+      amount={sum(priced.offer.amount)}
+      unit={currency}
+      go={
+        <>
+          {getFunds}
+          <button type="button" className={getFunds ? 'btn-ghost' : 'btn-gold'} disabled={busy !== null || short} onClick={onPay}>
+            Pay {costs} and get it
+          </button>
+          <button type="button" className="btn-ghost" disabled={busy !== null} onClick={() => { setPrice(null); setNotice(null) }}>
+            Back
+          </button>
+        </>
+      }
+    >
+      <p className="veil-text">
+        Your approval is valid for about {priced.offer.maxTimeoutSeconds} seconds and can only move this amount to this address.
+      </p>
+      <dl className="veil-rows">
+        <div><dt>Web address</dt><dd>{whereOf(url)}</dd></div>
+        <div><dt>Your limit</dt><dd>{limit} {currency}</dd></div>
+        <div><dt>To spend</dt><dd>{held === 'reading' ? <Pending /> : held === 'unread' ? 'Not read' : held === null ? `No ${currency} yet` : `${sum(held)} ${currency}`}</dd></div>
+      </dl>
+      {priced.description && <p className="veil-hint">It says: “{priced.description}”</p>}
+      {funds}
+      {said}
+    </Stage>
+  )
+
+  const wait = (
+    <Stage is="wait" title={approved ? 'Paying' : 'Waiting for your passkey'} amount={priced ? sum(priced.offer.amount) : undefined} unit={currency}>
+      <p className="veil-text">
+        {approved ? 'The payment goes with the request. The answer comes once it is on Stellar’s ledger.' : 'Approve it, and Veil pays and asks again.'}
+      </p>
+    </Stage>
+  )
+
+  const onceMore = (words: string) => <button type="button" className="btn-gold" onClick={again}>{words}</button>
+  const came = outcome && (
+    outcome.is === 'unknown' ? (
+      <Stage is="check" title="Not known yet" go={onceMore('Back')}>
+        <p role="alert" className="veil-text">{outcome.text}</p>
+        <p><TxLink hash={outcome.hash} /></p>
+      </Stage>
+    ) : outcome.is === 'free' ? (
+      <Stage is="check" title="Nothing to pay" go={onceMore('Ask for something else')}>
+        <p role="status" className="veil-text">It did not ask for payment this time, so nothing was paid.</p>
+        {outcome.answer !== null && <Answer text={outcome.answer} />}
+      </Stage>
+    ) : outcome.is === 'unsure' ? (
+      <Stage is="check" title="Sent, not confirmed" go={onceMore('Back')}>
+        <p role="alert" className="veil-text">
+          The payment was sent, but the server did not confirm it. Look at what you have paid, and at your activity, before paying again.
+        </p>
+        {outcome.answer !== null && <Answer text={outcome.answer} />}
+      </Stage>
+    ) : (
+      <Stage is="done" title={outcome.answer === null ? 'Paid' : 'It answered'} go={onceMore('Ask for another')}>
+        <p role="status" className="veil-text">
+          Paid {sum(outcome.entry.amountUnits)} {outcome.entry.currency ?? 'USDC'}.{outcome.answer === null && ' Its answer could not be read.'}
+        </p>
+        {outcome.answer !== null && <Answer text={outcome.answer} />}
+      </Stage>
     )
-  }
+  )
 
   return (
     <>
-      <PageHeader title="Pay per use" />
-
-      <div className="mt-[26px] max-w-[560px] flex flex-col gap-5">
-        <EmptyTestWallet money={testMoney} />
-        <Card>
-          <p className="text-[15px] font-semibold text-fg mb-2">Pay only for what you use</p>
-          <p className="text-[13px] leading-relaxed text-muted">
-            Some web addresses ask for a small payment each time you use them, instead of a subscription. Veil asks the
-            address what it costs, shows you the price, and pays it only if it is inside the limit you choose below,
-            in USDC{currencies.length > 1 ? ' or EURC' : ''}. It pays once per request and never more than the price shown.
-          </p>
-        </Card>
-
-        {isTestnet && (
-          <p className="text-[12px] text-up" role="status">
-            You are on testnet. Everything here uses test USDC and test EURC, which have no value.
-          </p>
-        )}
-
-        {notice && (
-          <Card className={notice.ok ? 'border-[rgba(45,212,191,0.35)]' : 'border-[rgba(220,38,38,0.35)]'}>
-            <p
-              className={`text-[13px] leading-relaxed break-words ${notice.ok ? 'text-fg' : 'text-red-400'}`}
-              role={notice.ok ? 'status' : 'alert'}
-            >
-              {notice.text}
-              {notice.hash && <> <TxLink hash={notice.hash} /></>}
-            </p>
-          </Card>
-        )}
-
-        <Card>
-          {currencies.length > 1 && (
-            <>
-              <SectionLabel>Pay in</SectionLabel>
-              <div className="flex flex-wrap gap-2 mt-3 mb-5" role="radiogroup" aria-label="Pay in">
-                {currencies.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    role="radio"
-                    aria-checked={currency === c}
-                    onClick={() => chooseCurrency(c)}
-                    className={`px-4 py-2 rounded-pill text-[13px] border transition-colors ${
-                      currency === c
-                        ? 'bg-gold text-near-black border-gold font-semibold'
-                        : 'border-line text-muted hover:text-fg'
-                    }`}
-                  >
-                    {c === 'USDC' ? 'USDC (dollars)' : 'EURC (euros)'}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-          <SectionLabel>Your limit</SectionLabel>
-          <p className="text-[13px] text-muted mt-2 mb-3">The most one request may cost</p>
-          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="The most one request may cost">
-            {LIMIT_CHOICES_USDC.map((c) => (
-              <button
-                key={c}
-                type="button"
-                role="radio"
-                aria-checked={limit === c}
-                onClick={() => { setLimit(c); saveLimit(walletLocal, c); setPrice(null) }}
-                className={`px-4 py-2 rounded-pill text-[13px] border transition-colors ${
-                  limit === c
-                    ? 'bg-gold text-near-black border-gold font-semibold'
-                    : 'border-line text-muted hover:text-fg'
-                }`}
-              >
-                {c} {currency}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex justify-between gap-3 text-[13px] mt-5 pt-4 border-t border-line">
-            <span className="text-muted">Spending account holds</span>
-            <span className="text-fg">
-              {held === undefined
-                ? 'could not be read'
-                : held === null
-                  ? `no ${currency} yet`
-                  : `${unitsToUsdc(held)} ${currency}`}
-            </span>
-          </div>
-          {isTestnet && currency === 'USDC' && (
-            <button type="button" className={`${quietButton} mt-4`} disabled={busy !== null || testMoney.empty} onClick={onTestUsdc}>
-              {busy === 'faucet' ? 'Getting test USDC…' : 'Get 0.05 test USDC'}
-            </button>
-          )}
-          {isTestnet && currency === 'EURC' && held === null && (
-            <>
-              <p className={`${hint} mt-4`}>
-                First let your spending account hold EURC. This adds it to the account; it costs a little test XLM.
-              </p>
-              <button type="button" className={`${quietButton} mt-3`} disabled={busy !== null} onClick={onAllowEurc}>
-                {busy === 'trustline' ? 'Adding EURC…' : 'Let my spending account hold EURC'}
-              </button>
-            </>
-          )}
-          {isTestnet && currency === 'EURC' && held !== null && held !== undefined && (
-            <div className="mt-4">
-              <p className={hint}>
-                Test EURC comes from Circle’s faucet. Choose Stellar Testnet and EURC there, and paste your spending
-                account’s address:
-              </p>
-              <p className="font-mono text-[11px] text-muted break-all mt-2">{spendingAccountAddress()}</p>
-              <div className="flex flex-wrap gap-2 mt-3">
-                <button type="button" className={quietButton} onClick={onCopyAddress}>
-                  {copied ? 'Copied' : 'Copy the address'}
-                </button>
-                <a className={quietButton} href={CIRCLE_FAUCET_URL} target="_blank" rel="noopener noreferrer">
-                  Open Circle’s faucet
-                </a>
-                <button type="button" className={quietButton} disabled={busy !== null} onClick={() => void refreshHeld('EURC')}>
-                  Check again
-                </button>
-              </div>
-            </div>
-          )}
-        </Card>
-
-        <Card>
-          <SectionLabel>An address to pay</SectionLabel>
-          <input
-            id="x402-url"
-            aria-label="An address to pay"
-            type="url"
-            inputMode="url"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            placeholder="https://…"
-            value={url}
-            onChange={(e) => { setUrl(e.target.value); setPrice(null) }}
-            className="w-full mt-3 bg-field border border-line rounded-[14px] px-4 py-3 text-fg text-[14px] outline-none focus:border-gold"
-          />
-          <button
-            type="button"
-            className={`${quietButton} mt-4`}
-            disabled={busy !== null || !url.trim()}
-            onClick={onCheck}
-          >
-            {busy === 'check' ? 'Asking…' : 'Check the price'}
-          </button>
-
-          {price?.kind === 'free' && (
-            <p className={`${hint} mt-4`}>
-              This address did not ask for payment (it answered {price.status}). There is nothing to pay.
-            </p>
-          )}
-
-          {price?.kind === 'refused' && (
-            <p className="text-[13px] leading-relaxed text-red-400 mt-4" role="alert">
-              Veil will not pay this. {price.message}
-            </p>
-          )}
-
-          {price?.kind === 'priced' && (
-            <div className="mt-5 pt-4 border-t border-line">
-              <div className="flex justify-between gap-3 text-[14px]">
-                <span className="text-muted">It costs</span>
-                <strong className="text-fg">{unitsToUsdc(BigInt(price.offer.amount))} {currency}</strong>
-              </div>
-              {price.description && <p className={`${hint} mt-2`}>{price.description}</p>}
-              <p className={`${hint} mt-2 mb-4`}>
-                Your approval is valid for about {price.offer.maxTimeoutSeconds} seconds and can only move this amount to
-                this address.
-              </p>
-              <PrimaryAction disabled={busy !== null} onClick={onPay}>
-                {busy === 'pay' ? 'Paying…' : `Pay ${unitsToUsdc(BigInt(price.offer.amount))} ${currency} and get it`}
-              </PrimaryAction>
-            </div>
-          )}
-        </Card>
-
-        {shown && (
-          <Card>
-            <SectionLabel>What it sent back</SectionLabel>
-            {shown.message ? (
-              <p className="font-lora text-[19px] leading-snug text-fg mt-3">{shown.message}</p>
-            ) : null}
-            {shown.rows.length > 0 && (
-              <div className="flex flex-col divide-y divide-line mt-3">
-                {shown.rows.map((r) => (
-                  <div key={r.label} className="flex justify-between gap-4 py-2 text-[13px]">
-                    <span className="text-muted shrink-0">{r.label}</span>
-                    <span className={`text-fg text-right break-all ${r.mono ? 'font-mono text-[12px]' : ''}`}>
-                      {r.label === 'Transaction' ? <Paid by={r.value} /> : r.value}
-                    </span>
-                  </div>
-                ))}
-              </div>
+      <EmptyTestWallet money={testMoney} />
+      <Job
+        step={step}
+        title={
+          <Title coin={currency}>
+            {isTestnet && (
+              <ul className="veil-facts">
+                <li>On testnet</li>
+                <li>Test money, no value</li>
+              </ul>
             )}
-            {shown.raw !== null && (
-              <details className="mt-3">
-                <summary className="text-[12px] text-muted cursor-pointer">
-                  {shown.message || shown.rows.length ? 'Show exactly what the server sent' : 'What the server sent'}
-                </summary>
-                <pre className="font-mono text-[12px] text-muted whitespace-pre-wrap break-all mt-2">{shown.raw || '(nothing)'}</pre>
-              </details>
-            )}
-          </Card>
-        )}
-
-        <Card>
-          <SectionLabel tone="dim">What you have paid</SectionLabel>
-          {paid.length === 0 ? (
-            <p className={`${hint} mt-3`}>Nothing yet.</p>
-          ) : (
-            <div className="flex flex-col divide-y divide-line mt-2">
-              {paid.map((entry) => (
-                <div key={`${entry.at}-${entry.transaction ?? entry.where}`} className="py-3">
-                  <div className="flex justify-between gap-4 text-[13px]">
-                    <span className="text-fg break-all">{entry.where}</span>
-                    <strong className="text-fg shrink-0">
-                      {unitsToUsdc(BigInt(entry.amountUnits))} {entry.currency ?? 'USDC'}
-                    </strong>
-                  </div>
-                  <p className={`${hint} mt-1`}>
-                    {when(entry.at)} · {entry.confirmed ? 'confirmed' : 'sent, not confirmed by the server'}
-                  </p>
-                  {entry.transaction && (
-                    <p className="mt-1 text-[12px] text-muted break-all">
-                      <Paid by={entry.transaction} />
-                    </p>
-                  )}
+          </Title>
+        }
+        side={
+          <>
+            <RequestWay asked={asked} now={busy === 'check' ? 0 : busy === 'pay' ? 2 : undefined} />
+            {paid.length > 0 && (
+              <section aria-labelledby="paid-before">
+                <h2 id="paid-before" className="veil-h3">What you have paid</h2>
+                <div className="veil-list mt-2">
+                  {paid.map((entry) => (
+                    <div key={`${entry.at}-${entry.transaction ?? entry.where}`} className="veil-row">
+                      <div className="veil-words">
+                        <strong>{entry.where}</strong>
+                        <small>
+                          {when(entry.at)}, {entry.confirmed ? 'confirmed' : 'sent, not confirmed by the server'}
+                          {entry.transaction && <>. <LedgerLink hash={entry.transaction} /></>}
+                        </small>
+                      </div>
+                      <span className="veil-row__end font-semibold text-fg">{sum(entry.amountUnits)} {entry.currency ?? 'USDC'}</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      </div>
+              </section>
+            )}
+          </>
+        }
+      >
+        {came || (step === 'pay' ? wait : check || form)}
+      </Job>
     </>
   )
 }

@@ -107,12 +107,43 @@ async function depositAddresses(visitor) {
   await visitor.did('the list says "Paid" beside Kemi')
 }
 
+async function payPerUse(visitor) {
+  await visitor.open('/pay-per-use')
+  await visitor.makeWallet()
+
+  await visitor.press('Get 0.05 test USDC')
+  await visitor.reads(/Added 0\.05 test USDC/)
+  await visitor.did('got 0.05 test USDC to pay with')
+
+  await visitor.press('Check the price')
+  const price = await visitor.reads(/It costs [\d.]+ USDC/)
+  await visitor.press(/^Pay [\d.]+ USDC and get it$/)
+  const answer = await visitor.reads(/It answered Paid [\d.]+ USDC/)
+  await visitor.did(`"${price}." The wallet paid: "${answer}."`)
+}
+
+async function noSeedPhrase(visitor) {
+  await visitor.open('/v2-test')
+  await visitor.press('Make a test passkey')
+  await visitor.press('Check it')
+  await visitor.press('Create the wallet')
+  await visitor.reads(/The wallet is there/)
+  await visitor.did('made a wallet whose keys come from the passkey')
+
+  await visitor.press('Pay 1 XLM')
+  await visitor.reads(/Fee taken from it None/)
+  const fee = await visitor.reads(/[\d.]+ XLM, paid by (Veil|the test account)/)
+  await visitor.did(`it paid 1 XLM and no fee. The network's fee: ${fee}`)
+}
+
 export const PAGES = {
   perps: { title: 'Perps, priced by three oracles (/perps)', visit: perps },
   yield: { title: 'Yield router (/yield)', visit: yieldRouter },
   agent: { title: 'Agent wallet with real limits (/agent-limits)', visit: agentLimits },
   addresses: { title: 'Deposit addresses (/receive/addresses)', visit: depositAddresses },
+  wallet: { title: 'No seed phrase, no fees (/v2-test)', visit: noSeedPhrase },
+  x402: { title: 'Pay per use (/pay-per-use)', visit: payPerUse },
 }
 
 /** Every page that a visit opens. The last stands for the one behind Kemi's link. */
-export const PATHS = ['/perps', '/yield', '/agent-limits', '/receive/addresses', '/pay/kemi?n=testnet']
+export const PATHS = ['/perps', '/yield', '/agent-limits', '/receive/addresses', '/pay/kemi?n=testnet', '/v2-test', '/pay-per-use']

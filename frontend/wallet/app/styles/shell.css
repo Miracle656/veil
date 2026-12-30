@@ -127,7 +127,8 @@ html[data-sidebar='collapsed'] .veil-sidebar .veil-nav-label {
    line above that, and one with the network switch at the top does without. */
 .veil-testnet { display: flex; justify-content: flex-end; align-items: center; min-height: 44px; padding: 0 20px; background: var(--page); font-size: 0.8125rem; line-height: 1; }
 body:has(.veil-topbar, .veil-front) .veil-testnet { position: fixed; z-index: 35; top: 0; right: 20px; height: 64px; padding: 0; background: none; }
-body:has(.veil-front) .veil-testnet { height: 84px; }
+/* That page's own header is not fixed, so the word goes with it. */
+body:has(.veil-front) .veil-testnet { position: absolute; height: 84px; }
 body:has(.veil-topbar) .veil-testnet { right: 54px; }
 body:has(.veil-front__bar [role='radiogroup']) .veil-testnet { display: none; }
 /* What the switch says when the browser kept nothing: under it, and over the page where it stands in a bar. */

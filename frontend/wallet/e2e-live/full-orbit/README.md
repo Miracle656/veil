@@ -15,11 +15,13 @@ follows the README's "Try it" steps with test money:
 | `/yield` | Puts test USDC into a vault, moves it to Blend v2.1, takes it out |
 | `/agent-limits` | Gives an agent a key, a daily limit and one shop. It buys there over x402, a second shop is refused, and the assistant buys lunch |
 | `/receive/addresses` | Makes an address for a customer, pays it from the page behind its link, and waits for "Paid" |
+| `/v2-test` | Makes a v2 wallet with a passkey, and pays from it. No fee is taken from the wallet |
+| `/pay-per-use` | Asks a web address for its price, pays it over x402, and gets the answer |
 
 It then looks every transaction up on Stellar, reads the price guard on mainnet, and prints the links. It takes
 about two minutes, needs no key and no money, and ends with exit code 0 only when all of it worked.
 
-On your own copy it visits one page after the other, which takes about five minutes.
+On your own copy it visits one page after the other, which takes about six minutes.
 
 ```bash
 npm run demo -- http://localhost:3000     # your own copy, started with npm run dev in another terminal

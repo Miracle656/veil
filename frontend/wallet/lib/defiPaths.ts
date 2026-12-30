@@ -10,7 +10,7 @@
  */
 export const DEFI_ONLY_SCREENS = ['/defi', '/perps', '/pools', '/yield', '/agent-limits'] as const
 /** The screens on the v2 test wallet: on testnet whatever network the wallet is on. */
-export const TESTNET_SCREENS = ['/agent-limits'] as const
+export const TESTNET_SCREENS = ['/agent-limits', '/v2-test'] as const
 
 const under = (screens: readonly string[]) => new RegExp(`^(${screens.join('|')})(/|$)`)
 

@@ -1,0 +1,6 @@
+/* The v2 wallet, step by step (app/v2-test/V2Test.tsx): its steps in groups,
+   side by side where they fit. */
+.veil-v2-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); align-items: start; gap: 32px 40px; }
+.veil-v2-steps > section { display: grid; gap: 16px; }
+/* Its first line is long, so its size goes by the room beside the form. */
+@container (min-width: 860px) { .veil-job:has(.veil-v2-steps) .veil-shout { font-size: clamp(3.75rem, calc((100cqi - 516px) / 6.6), 7rem); } }

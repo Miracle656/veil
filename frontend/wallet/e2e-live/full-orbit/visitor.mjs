@@ -3,8 +3,8 @@ import { chromium } from '@playwright/test'
 
 const WAIT = 120_000
 
-/** What went wrong, on the agent's page. */
-const REFUSED = '.veil-agent [role="alert"]'
+/** What went wrong, on the agent's page and in a page's form. */
+const REFUSED = '.veil-agent [role="alert"], .veil-job [role="alert"]'
 
 const oneLine = (text) => text.replace(/\s+/g, ' ').trim()
 
