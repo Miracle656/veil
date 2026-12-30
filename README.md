@@ -12,9 +12,10 @@ wallets, so their owners need no XLM. With real money a wallet needs a little
 XLM, except to receive USDC from Base: Veil pays for that.
 
 It is for people who want to hold and send digital dollars without learning
-crypto first. New in the hackathon below, and on testnet, it is also for the AI
-agents they let spend for them: the wallet itself holds an agent to a daily limit
-and a list of shops. Veil runs on the web at [app.useveilapp.xyz](https://app.useveilapp.xyz)
+crypto first. Since October, 29 accounts, ours included, have used it
+[with real money](#real-use) on mainnet. New in the hackathon below, and on testnet, it is
+also for the AI agents they let spend for them: the wallet itself holds an agent to a daily
+limit and a list of shops. Veil runs on the web at [app.useveilapp.xyz](https://app.useveilapp.xyz)
 and as an Android app. Its first contracts are live on Stellar mainnet, and so is the
 [price guard](#price-guard) built for this hackathon.
 
@@ -967,9 +968,19 @@ against `contracts/deployments.json` in one step. It reads the deployed commit f
 git's history, so it needs a full clone, without `--depth`. A weekly workflow
 (`.github/workflows/deployed-hashes.yml`) runs the same check.
 
-Mainnet activity so far is our own verification transactions, not users. The
-contracts, the web wallet and the mobile app are real and working; the traction
-is not there yet.
+### Real use
+
+People use the wallet with real money. Since 12 October 2026 Veil's fee goes out in the
+same transaction as the payment or swap it belongs to, so the ledger keeps the count: 220
+transactions by 29 accounts, ours included, up to 30 December 2026. Count them again,
+from the repository root, with nothing to install:
+
+```bash
+node scripts/mainnet-use.mjs
+```
+
+It is a low count, because money that comes in carries no fee. The wallet is from before the
+hackathon: this shows who Veil is for, not what was built for it.
 
 ## Before the hackathon
 
