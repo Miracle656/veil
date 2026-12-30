@@ -157,7 +157,7 @@
       "items": [
         {
           "title": "Veil no tiene ninguna llave de tu billetera",
-          "body": "Tu billetera es un contrato en Stellar que solo tu passkey puede autorizar. No podemos mover tu dinero, congelarlo ni firmar por ti."
+          "body": "El contrato de tu billetera en Stellar solo responde a tu passkey, y la llave de tu cuenta de cada día se crea en tu dispositivo. No podemos mover tu dinero, congelarlo ni firmar por ti."
         },
         {
           "title": "Los contratos se pueden reconstruir y comparar",
@@ -206,11 +206,11 @@
       "items": [
         {
           "q": "¿Necesito saber algo de cripto?",
-          "a": "No. Inicias sesión con una passkey, que desbloqueas con tu rostro, tu huella o tu PIN, y tu saldo se muestra en tu propia moneda. No hay frase semilla que anotar ni token de gas que comprar."
+          "a": "No. Inicias sesión con una passkey, que desbloqueas con tu rostro, tu huella o tu PIN, y tu saldo se muestra en tu propia moneda. No hay frase semilla que anotar. Con dinero real, la billetera necesita un poco de XLM, la moneda de Stellar, para abrir su cuenta y pagar las comisiones de la red."
         },
         {
           "q": "¿El dinero es realmente mío?",
-          "a": "Sí. Tus fondos están en un contrato que solo tu passkey puede autorizar. Veil no tiene ninguna llave que pueda moverlos. La otra cara: nadie, tampoco nosotros, puede revertir un pago que aprobaste."
+          "a": "Sí. Tu billetera tiene un contrato que solo tu passkey puede autorizar, y una cuenta normal de Stellar para el dinero de cada día, cuya llave se crea en tu dispositivo. Veil no tiene ninguna llave que pueda mover ninguno de los dos. La otra cara: nadie, tampoco nosotros, puede revertir un pago que aprobaste."
         },
         {
           "q": "¿Qué pasa si pierdo mi teléfono?",

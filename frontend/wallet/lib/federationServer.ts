@@ -22,7 +22,7 @@
  * fails for a quarter rather than silently paying whoever bought the name
  * next.
  *
- * Until that contract is deployed there is no registry to read, so every
+ * On a network without that contract there is no registry to read, so every
  * lookup is an honest 404 rather than a fabricated answer.
  *
  * ## ⚠ A Veil name resolves to a `C…` address, and SEP-2 did not plan for that

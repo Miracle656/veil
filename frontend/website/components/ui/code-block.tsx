@@ -15,36 +15,38 @@ export default function CodeBlock() {
 
       {/* Code body */}
       <div className="bg-near-black px-6 py-6 font-mono text-[13.5px] leading-7 overflow-x-auto">
-        {/* import { useInvisibleWallet } from '@veil/sdk' */}
+        {/* import { useInvisibleWallet } from 'invisible-wallet-sdk' */}
         <div>
           <span className="text-lilac">import </span>
           <span className="text-off-white">{'{ '}</span>
           <span className="text-teal">useInvisibleWallet</span>
           <span className="text-off-white">{' } '}</span>
           <span className="text-lilac">from </span>
-          <span className="text-gold">&apos;@veil/sdk&apos;</span>
+          <span className="text-gold">&apos;invisible-wallet-sdk&apos;</span>
         </div>
 
         <div className="h-5" />
 
-        {/* const { register, sign, login } = useInvisibleWallet() */}
+        {/* const { register, login, signAuthEntry } = useInvisibleWallet(config) */}
         <div>
           <span className="text-lilac">const </span>
           <span className="text-off-white">{'{ '}</span>
           <span className="text-teal">register</span>
           <span className="text-off-white">, </span>
-          <span className="text-teal">sign</span>
-          <span className="text-off-white">, </span>
           <span className="text-teal">login</span>
-          <span className="text-off-white">{' } = '}</span>
+          <span className="text-off-white">, </span>
+          <span className="text-teal">signAuthEntry</span>
+          <span className="text-off-white">{' } ='}</span>
+        </div>
+        <div className="pl-4">
           <span className="text-teal">useInvisibleWallet</span>
-          <span className="text-off-white">()</span>
+          <span className="text-off-white">(config)</span>
         </div>
 
         <div className="h-5" />
 
-        {/* // Register a new passkey wallet */}
-        <div><span className="text-warm-grey/70">// Register a new passkey wallet</span></div>
+        {/* // Make a new passkey wallet */}
+        <div><span className="text-warm-grey/70">// Make a new passkey wallet</span></div>
 
         {/* await register('alice') */}
         <div>
@@ -57,14 +59,14 @@ export default function CodeBlock() {
 
         <div className="h-5" />
 
-        {/* // Sign a Soroban auth entry with biometrics */}
-        <div><span className="text-warm-grey/70">// Sign a Soroban auth entry with biometrics</span></div>
+        {/* // Sign a Soroban auth entry with the passkey */}
+        <div><span className="text-warm-grey/70">// Sign a Soroban auth entry with the passkey</span></div>
 
-        {/* await sign(authEntryPayload) */}
+        {/* await signAuthEntry(payload) */}
         <div>
           <span className="text-lilac">await </span>
-          <span className="text-teal">sign</span>
-          <span className="text-off-white">(authEntryPayload)</span>
+          <span className="text-teal">signAuthEntry</span>
+          <span className="text-off-white">(payload)</span>
         </div>
       </div>
     </div>

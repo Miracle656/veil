@@ -11,11 +11,8 @@
  *
  * Spec: https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0002.md
  *
- * Resolution reads `contracts/veil-names` (see `lib/federationServer.ts`),
- * which is not deployed yet — so today every lookup is a truthful 404 rather
- * than an invented answer. The shape is what matters now: a wallet that
- * handles this endpoint correctly today keeps working the moment the registry
- * is live.
+ * Resolution reads `contracts/veil-names`, on mainnet since 8 November 2026
+ * (see `lib/federationServer.ts`). A name nobody holds is a 404.
  *
  * ## Which query types are answered
  *

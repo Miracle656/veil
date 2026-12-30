@@ -11,7 +11,8 @@
  *
  * Those defaults now fail closed, so the stub cannot grant anything even if
  * something is wired to it later. This route is shut on top of that, because
- * the registry that matters is `contracts/veil-names` and it is not deployed.
+ * the registry that matters is `contracts/veil-names`, on mainnet since
+ * 8 November 2026, and this route does not read it.
  *
  * See `lib/namesApiGate.ts` for the reasoning and for what lifting the gate
  * requires.

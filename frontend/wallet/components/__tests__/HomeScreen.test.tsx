@@ -294,6 +294,24 @@ describe('Home', () => {
     expect(screen.queryByRole('button', { name: /to spending wallet/ })).toBeNull()
   })
 
+  // Breaks: the browser asks about notifications, which Veil does not send, seconds after a wallet is made.
+  it('sets up the offline page, and asks for no permission', async () => {
+    const requestPermission = jest.fn(async () => 'default')
+    const register = jest.fn(async () => ({}))
+    Object.assign(window, { Notification: { permission: 'default', requestPermission } })
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { register } })
+    answer = {
+      parts: { activity: [{ id: 'paid', type: 'received', amount: '5', asset: 'XLM', counterparty: 'GFRIEND', timestamp: 1 }] },
+      complete: true,
+    }
+    await open(Home)
+    expect(document.body.textContent).toContain('Received')
+    expect(register).toHaveBeenCalledWith('/sw.js')
+    expect(requestPermission).not.toHaveBeenCalled()
+    Reflect.deleteProperty(window, 'Notification')
+    Reflect.deleteProperty(navigator, 'serviceWorker')
+  })
+
   // Breaks: the other screens send somebody to a button on Home that is not there.
   it('offers to open the spending account when only its address is known here', async () => {
     mockOpen = false

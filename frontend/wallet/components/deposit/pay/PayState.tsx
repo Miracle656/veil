@@ -300,7 +300,9 @@ export function PayState({ request, payments, test, sent }: {
       }
     }
     if (!checked) {
-      // Before the first answer nobody knows whether it was paid, so nothing here offers to pay it.
+      // Before the first answer nobody knows whether it was paid, so nothing here offers to pay it. An
+      // address for any amount can always be paid again, and test money costs nobody anything.
+      const again = open && offer !== null
       return trouble
         ? {
             name: 'no answer',
@@ -315,9 +317,10 @@ export function PayState({ request, payments, test, sent }: {
           }
         : {
             name: 'looking',
-            said: 'Looking for the payment.',
+            said: open ? 'Looking for what came in so far.' : 'Looking for the payment.',
             part: (
-              <Stage is="wait" title="Looking for the payment">
+              <Stage is="wait" title={open ? 'Looking for what came in so far' : 'Looking for the payment'} go={again && pay}>
+                {again && <p className="veil-text">This address can be paid again, so you need not wait.</p>}
                 {late && <p className="veil-text">This page does not know yet whether it was paid.{request.kind !== 'account' && ' For a link that is some days old, looking can take a few minutes.'}</p>}
                 <Asked request={request} />
                 {late && withVeil}

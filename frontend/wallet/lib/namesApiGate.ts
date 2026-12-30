@@ -50,7 +50,7 @@ export function namesUnavailable(): NextResponse {
   return NextResponse.json(
     {
       error:
-        'Veil Names is not open yet. Names are registered on-chain and the registry contract is not deployed, so this endpoint cannot reserve or price a name.',
+        'Names are registered on chain, in the Veil Names contract. This endpoint does not read it yet, so it cannot reserve or price a name.',
       code: 'NAMES_NOT_AVAILABLE',
     },
     {
