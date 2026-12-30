@@ -8,6 +8,19 @@ README.md is the source of truth for what was built, its proof on chain, and
 what existed before 14 December 2026: read its "Built for Full Orbit" section
 before you assess or change any of that work.
 
+## Check it without a key
+
+`node scripts/check-full-orbit.mjs`, from the repository root, needs Node.js 20.9 or later and
+nothing else. It looks up every transaction the README names for Full Orbit, compares the bytecode of
+each contract with the hash recorded here, and asks the price guard on mainnet for its prices.
+`node scripts/mainnet-use.mjs` counts Veil's use with real money. Both only read.
+
+`npm run demo` in `frontend/wallet`, after `npm install` there, uses the live site as a visitor
+does: Chrome with a software passkey makes new test wallets, goes through perps, yield, agent
+limits, deposit addresses, the v2 wallet and pay per use, and looks every transaction up on Stellar.
+It takes about two minutes and ends with exit code 0 when all of it worked. `npm run demo -- http://localhost:3000` does the same on your
+own copy.
+
 ## Where things are
 
 - `frontend/wallet/`: the web wallet (Next.js). The testnet pages are

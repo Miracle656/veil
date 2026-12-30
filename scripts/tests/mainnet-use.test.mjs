@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { countUse, FEE_SINCE, VEIL_FEE_ACCOUNT } from '../mainnet-use.mjs';
+import { countUse, FEE_SINCE, USDC_ISSUER, VEIL_FEE_ACCOUNT } from '../mainnet-use.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -32,6 +32,7 @@ describe('countUse counts the transactions that carried a fee, and who sent them
     assert.deepEqual(countUse(records), {
       transactions: 3,
       accounts: 2,
+      inUsdc: 0,
       returning: 1,
       months: {
         '2026-10': { transactions: 1, accounts: 1 },
@@ -43,6 +44,11 @@ describe('countUse counts the transactions that carried a fee, and who sent them
 
   test('an account that comes back in the same month is not a returning one', () => {
     assert.equal(countUse([fee(), fee()]).returning, 0);
+  });
+
+  test('a fee in USDC is a payment in USDC, and one in XLM may be a swap', () => {
+    const usdc = { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USDC_ISSUER, amount: '0.0200000' };
+    assert.equal(countUse([fee(), fee(usdc)]).inUsdc, 1);
   });
 
   test('a transaction with two fees in it is one transaction', () => {
@@ -60,7 +66,7 @@ describe('countUse counts the transactions that carried a fee, and who sent them
     ['a contract call that pays the same account', { type: 'invoke_host_function' }],
   ]) {
     test(`${what} is not counted`, () => {
-      assert.deepEqual(countUse([fee(change)]), { transactions: 0, accounts: 0, returning: 0, months: {} });
+      assert.deepEqual(countUse([fee(change)]), { transactions: 0, accounts: 0, inUsdc: 0, returning: 0, months: {} });
     });
   }
 });

@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
 
 const HORIZON = 'https://horizon.stellar.org';
 export const VEIL_FEE_ACCOUNT = 'GB3JS2AJZ3FKIGVOOPXDEYYR3XOHQA474WGCYAMNFSGX6OW5HGWCKUZW';
-const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+export const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 /** The day the fee began. The account took other payments before it. */
 export const FEE_SINCE = '2026-10-12';
 
@@ -28,6 +28,7 @@ function isFeeSized({ asset_type, asset_code, asset_issuer, amount }) {
 /** Totals over Horizon's payment records, each joined with its transaction. */
 export function countUse(records) {
   const all = { transactions: new Set(), accounts: new Set() };
+  const inUsdc = new Set();
   const months = {};
   for (const record of records) {
     const { type, to, from, created_at, transaction, transaction_hash, transaction_successful } = record;
@@ -35,6 +36,8 @@ export function countUse(records) {
     if (created_at < FEE_SINCE || !isFeeSized(record)) continue;
     // A fee is never alone in its transaction.
     if (transaction.operation_count < 2) continue;
+    // The fee is in the coin that was sent, and a swap's is always in XLM: a fee in USDC is a payment in USDC.
+    if (record.asset_code === 'USDC') inUsdc.add(transaction_hash);
     const month = (months[created_at.slice(0, 7)] ??= { transactions: new Set(), accounts: new Set() });
     for (const total of [all, month]) {
       total.transactions.add(transaction_hash);
@@ -45,6 +48,7 @@ export function countUse(records) {
   const monthsOf = (account) => Object.values(months).filter(({ accounts }) => accounts.has(account)).length;
   return {
     ...sizes(all),
+    inUsdc: inUsdc.size,
     returning: [...all.accounts].filter((account) => monthsOf(account) > 1).length,
     months: Object.fromEntries(Object.entries(months).sort().map(([month, total]) => [month, sizes(total)])),
   };
@@ -67,9 +71,10 @@ async function readPayments() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const { transactions, accounts, returning, months } = countUse(await readPayments());
+    const { transactions, accounts, inUsdc, returning, months } = countUse(await readPayments());
     console.log(`Stellar mainnet, ${FEE_SINCE} to ${new Date().toISOString().slice(0, 10)}`);
     console.log(`${transactions} transactions carried Veil's fee, from ${accounts} accounts`);
+    console.log(`${inUsdc} of them were payments in USDC`);
     console.log(`${returning} of those accounts did so in more than one month\n`);
     console.table(months);
   } catch (error) {

@@ -278,7 +278,8 @@ in reserve, so it can always pay.
 
 The records are in [deployments.json](deployments.json), the settings in
 [scripts/testnet-perps.json](scripts/testnet-perps.json). Each pool was funded
-with 300 test USDC.
+with 300 test USDC, and with 4,000 more on 30 December 2026, so that positions
+visitors leave open do not fill it.
 
 Read a market (simulation only, no fee), here BTC:
 
