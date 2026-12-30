@@ -1,9 +1,13 @@
 /**
  * Reserve-aware spendable balance calculation.
  *
- * A Stellar account cannot spend down to zero: it must retain (2 + subentries)
- * x the 0.5 XLM base reserve, plus anything already committed as selling
- * liabilities on the DEX.
+ * A Stellar account cannot spend down to zero: it must retain
+ * (2 + subentries + sponsoring - sponsored) x the 0.5 XLM base reserve, plus
+ * anything already committed as selling liabilities on the DEX.
+ *
+ * One account can pay the reserves of another. Entries a sponsor pays for
+ * (num_sponsored) are not taken from this account's balance, and entries this
+ * account pays for on behalf of others (num_sponsoring) are.
  *
  * Ignoring that is invisible on testnet, where a Friendbot account holds
  * 10,000 XLM and the reserve is noise. On mainnet, where balances are small and
@@ -16,12 +20,32 @@
  */
 export type HorizonAccountLike = {
   subentry_count?: number;
+  /** Entries this account pays the reserve for on behalf of other accounts. Missing means 0. */
+  num_sponsoring?: number;
+  /** Entries of this account whose reserve a sponsor pays. Missing means 0. */
+  num_sponsored?: number;
   balances?: Array<{
     asset_type?: string;
     balance?: string;
     selling_liabilities?: string;
   }>;
 };
+
+/** A count from Horizon as a whole number that is never negative; anything else is 0. */
+function count(value: unknown): number {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+/**
+ * How many 0.5 XLM reserves the account itself has to hold:
+ * 2 + subentries + sponsoring - sponsored, never below 0.
+ */
+function reserveEntries(account: HorizonAccountLike): number {
+  const entries =
+    2 + count(account.subentry_count) + count(account.num_sponsoring) - count(account.num_sponsored);
+  return Math.max(0, entries);
+}
 
 /** Native XLM that can actually leave the account, as a decimal string. */
 export function spendableNativeXlm(account: HorizonAccountLike): string {
@@ -31,8 +55,7 @@ export function spendableNativeXlm(account: HorizonAccountLike): string {
   const balance = Number(native.balance);
   if (!Number.isFinite(balance)) return '0';
 
-  const subentries = Number(account.subentry_count ?? 0);
-  const reserve = (2 + subentries) * 0.5;
+  const reserve = reserveEntries(account) * 0.5;
   const liabilities = Number(native.selling_liabilities ?? '0') || 0;
 
   const spendable = balance - reserve - liabilities;
@@ -98,7 +121,7 @@ export type AccountReserveBreakdown = {
   baseAccountReserve: number;
   /** Subentry reserve (subentries * 0.5 XLM) */
   subentryReserve: number;
-  /** Total minimum reserve: (2 + subentries) * 0.5 XLM */
+  /** Total minimum reserve: (2 + subentries + sponsoring - sponsored) * 0.5 XLM, never below 0 */
   totalReserve: number;
   /** Available/spendable XLM (balance - reserve - liabilities, min 0) */
   spendable: string;
@@ -116,11 +139,31 @@ export function calculateAccountReserve(account: HorizonAccountLike): AccountRes
   const subentries = Number(account.subentry_count ?? 0);
   const baseAccountReserve = 2 * BASE_RESERVE_XLM; // 1.0 XLM
   const subentryReserve = subentries * BASE_RESERVE_XLM; // subentries * 0.5 XLM
-  const totalReserve = baseAccountReserve + subentryReserve;
+  const sponsoring = count(account.num_sponsoring);
+  const sponsored = count(account.num_sponsored);
+  const totalReserve = reserveEntries(account) * BASE_RESERVE_XLM;
   const spendable = spendableNativeXlm(account);
 
   let reason = '';
-  if (subentries === 0) {
+  if (sponsoring > 0 || sponsored > 0) {
+    const entries = (n: number) => (n === 1 ? '1 entry' : `${n} entries`);
+    const parts = ['1.0 XLM account base reserve'];
+    if (subentries > 0) {
+      parts.push(
+        `${subentryReserve.toFixed(1)} XLM for ${subentries === 1 ? '1 trustline/subentry' : `${subentries} trustlines/subentries`}`,
+      );
+    }
+    if (sponsoring > 0) {
+      parts.push(
+        `${(sponsoring * BASE_RESERVE_XLM).toFixed(1)} XLM for ${entries(sponsoring)} this account sponsors for other accounts`,
+      );
+    }
+    reason = `${totalReserve.toFixed(1)} XLM locked: ${parts.join(' + ')}`;
+    if (sponsored > 0) {
+      reason += `, less ${(sponsored * BASE_RESERVE_XLM).toFixed(1)} XLM for ${entries(sponsored)} whose reserve a sponsor pays. A sponsor holds that part of the reserve, so it is not taken from this balance`;
+    }
+    reason += '.';
+  } else if (subentries === 0) {
     reason = '1.0 XLM locked for account base reserve (minimum required to maintain the account on Stellar).';
   } else if (subentries === 1) {
     reason = '1.5 XLM locked: 1.0 XLM account base reserve + 0.5 XLM for 1 trustline/subentry (locked, not spent — released if removed).';
